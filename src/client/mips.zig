@@ -161,6 +161,12 @@ fn covered(pixels: []const u8, gain: f32, cut: f32) f32 {
 }
 
 pub fn surface(texture: rl.Texture2D) void {
+    exact(texture);
+
+    if (!assets.mobile and pictured(texture.id) and texture.mipmaps > 1) @import("texpack.zig").squeeze(texture);
+}
+
+pub fn exact(texture: rl.Texture2D) void {
     if (!pictured(texture.id)) return;
     rl.SetTextureFilter(texture, if (texture.mipmaps > 1) rl.TEXTURE_FILTER_TRILINEAR else rl.TEXTURE_FILTER_BILINEAR);
     if (assets.mobile or texture.mipmaps < 2) return;

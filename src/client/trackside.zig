@@ -419,6 +419,8 @@ fn plainArray(set: usize) bool {
     glBindTexture(tex_array, id);
     glproc.texImage3D(tex_array, 0, 0x8058, side, side, @intCast(layer_count[set]), 0, 0x1908, 0x1401, pixels.ptr);
     glproc.generateMipmap(tex_array);
+    @import("texpack.zig").squeezeArray(id, side, @intCast(layer_count[set]));
+    glBindTexture(tex_array, id);
     textures[set] = id;
 
     return true;

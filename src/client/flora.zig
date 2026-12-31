@@ -401,7 +401,7 @@ var levels_of: []u8 = &.{};
 var vbos: [3]c_uint = @splat(0);
 var vbo_now: usize = 0;
 var card: ?rl.Model = null;
-var ready = false;
+pub var ready = false;
 var broken = false;
 var asked = false;
 

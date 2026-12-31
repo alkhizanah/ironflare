@@ -1632,6 +1632,11 @@ const lit_fs_head =
     \\#endif
     \\#endif
     \\uniform vec4 colDiffuse;
+    \\#ifdef PROP_TAG
+    \\const float diffuseTag = PROP_TAG / 255.0;
+    \\#else
+    \\#define diffuseTag colDiffuse.a
+    \\#endif
     \\#ifdef HELD_SUN
     \\const highp vec3 shadowPos = vec3(0.0);
     \\const highp vec3 dynPos = vec3(0.0);
@@ -1667,6 +1672,10 @@ const lit_fs_head =
     \\uniform vec3 sunDir;
     \\uniform vec3 sunColor;
     \\uniform vec3 viewPos;
+    \\#ifdef GROUND_PAGE
+    \\uniform highp float pageDistance;
+    \\#define viewPos (worldPos + vec3(0.0, pageDistance, 0.0))
+    \\#endif
     \\#ifdef HELD_SUN
     \\#define worldPos (viewPos - toEye)
     \\#endif
@@ -1741,14 +1750,22 @@ const lit_fs_head =
     \\#ifdef FRONTIER_STATIC_ROCK
     \\const bool sedimentContact = true;
     \\#else
+    \\#ifdef PROP_TAG
+    \\const bool sedimentContact = false;
+    \\#else
     \\uniform bool sedimentContact;
+    \\#endif
     \\#endif
     \\#ifdef MAP_DRY
     \\const highp vec4 sea = vec4(0.0);
     \\#else
     \\uniform highp vec4 sea;
     \\#endif
+    \\#ifdef PROP_BARE
+    \\const float layered = 0.0;
+    \\#else
     \\uniform float layered;
+    \\#endif
     \\uniform float uvScale;
     \\uniform float layerContrast;
     \\uniform float layerMacro;
@@ -1780,7 +1797,11 @@ const lit_fs_head =
     \\const float sway = 0.0;
     \\#elif defined(PROP_FIXED)
     \\const float skinned = 0.0;
+    \\#ifdef PROP_RIGID
+    \\const float sway = 0.0;
+    \\#else
     \\uniform highp float sway;
+    \\#endif
     \\#else
     \\uniform highp float skinned;
     \\uniform highp float sway;
@@ -2777,20 +2798,11 @@ const lit_fs_ground = lit_fs_frontier_sediment ++
 const lit_fs_relief =
     \\#if !defined(MICRO_FN) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\#define MICRO_FN
+    \\uniform sampler2DArray noiseLib;
     \\vec3 swell(highp vec2 p) {
     \\    highp vec2 c = floor(p);
     \\    vec2 f = p - c;
-    \\    ivec2 i = ivec2(c);
-    \\#ifdef GROUND_RECEIVER
-    \\    // Every corner shares the same cell origin. Unsigned addition gives
-    \\    // the same four wrapped seeds, including cells with negative indices.
-    \\    uint seed = uint(i.x) * 374761393u + uint(i.y) * 668265263u;
-    \\    uvec4 k = seed + uvec4(0u, 374761393u, 668265263u, 1043026656u);
-    \\#else
-    \\    uvec4 k = uvec4(ivec4(i.x, i.x + 1, i.x, i.x + 1)) * 374761393u + uvec4(ivec4(i.y, i.y, i.y + 1, i.y + 1)) * 668265263u;
-    \\#endif
-    \\    k = (k ^ (k >> 13u)) * 1274126177u;
-    \\    vec4 h = vec4((k ^ (k >> 16u)) & 1023u) / 1023.0;
+    \\    vec4 h = texelFetch(noiseLib, ivec3(ivec2(c) & 511, 0), 0);
     \\    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     \\    vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
     \\    float e = h.x - h.y - h.z + h.w;
@@ -2961,11 +2973,7 @@ const lit_fs_relief =
     \\}
     \\vec3 stones(highp vec2 p, float crowd, vec3 sun) {
     \\    highp vec2 c = floor(p);
-    \\    ivec2 i = ivec2(c);
-    \\    uint h = uint(i.x) * 374761393u + uint(i.y) * 668265263u;
-    \\    h = (h ^ (h >> 13u)) * 1274126177u;
-    \\    h ^= h >> 16u;
-    \\    vec4 r = vec4(uvec4(h, h >> 8u, h >> 16u, h >> 24u) & 255u) / 255.0;
+    \\    vec4 r = texelFetch(noiseLib, ivec3(ivec2(c) & 511, 1), 0);
     \\    if (r.x > crowd) return vec3(0.0, 1.0, r.y);
     \\    float size = 0.15 + 0.21 * r.y * r.y;
     \\    vec2 q = p - c - 0.36 - 0.28 * r.zw;
@@ -3426,13 +3434,13 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
 const lit_fs_grain =
     \\#if !defined(GL_ES) && !defined(WEAK_CARD)
     \\    float grainDist = dist;
-    \\    if (colDiffuse.a > 247.5 / 255.0 && colDiffuse.a < 254.5 / 255.0) {
+    \\    if (diffuseTag > 247.5 / 255.0 && diffuseTag < 254.5 / 255.0) {
     \\        highp vec3 dX = dFdx(worldPos), dY = dFdy(worldPos);
     \\        highp vec3 sight = (viewPos - worldPos) / max(dist, 0.001);
     \\        float span = sqrt(abs(dot(cross(dX, dY), sight)));
     \\        grainDist = clamp(span / 0.0013, dist * 0.30, dist);
     \\    }
-    \\    if (abs(colDiffuse.a * 255.0 - 248.0) < 0.5 && grainDist < 18.0) {
+    \\    if (abs(diffuseTag * 255.0 - 248.0) < 0.5 && grainDist < 18.0) {
     \\        vec3 face = abs(worldNormal);
     \\        vec2 plane = face.y > max(face.x, face.z) ? worldPos.xz : (face.x > face.z ? worldPos.zy : worldPos.xy);
     \\        float coat = texture(matLib, vec3(plane * 0.73, 15.0)).r;
@@ -3449,9 +3457,9 @@ const lit_fs_grain =
     \\        vec3 slope = dx * dFdx(tooth) + dy * dFdy(tooth);
     \\        n = normalize(n - slope * (reach * 0.64 * inversesqrt(max(dot(dx, dx) + dot(dy, dy), 1e-10))));
     \\    }
-    \\    bool deck = abs(colDiffuse.a * 255.0 - 249.0) < 0.5;
-    \\    bool sandstone = colDiffuse.a > 252.5 / 255.0 && colDiffuse.a < 254.5 / 255.0;
-    \\    if ((deck || (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0)) && grainDist < 16.0) {
+    \\    bool deck = abs(diffuseTag * 255.0 - 249.0) < 0.5;
+    \\    bool sandstone = diffuseTag > 252.5 / 255.0 && diffuseTag < 254.5 / 255.0;
+    \\    if ((deck || (diffuseTag > 250.5 / 255.0 && diffuseTag < 254.5 / 255.0)) && grainDist < 16.0) {
     \\        vec3 ga = abs(worldNormal);
     \\        bool flatOn = ga.y > max(ga.x, ga.z);
     \\        highp vec2 gp = flatOn ? worldPos.xz : (ga.x > ga.z ? worldPos.zy : worldPos.xy);
@@ -3462,7 +3470,7 @@ const lit_fs_grain =
     \\        float pane = smoothstep(0.03, 0.12, texel.b - texel.r) * (1.0 - smoothstep(0.3, 0.45, texel.g));
     \\        float paint = 0.0;
     \\        float turn = 0.0;
-    \\        if (!deck && colDiffuse.a < 251.5 / 255.0) {
+    \\        if (!deck && diffuseTag < 251.5 / 255.0) {
     \\            float red = smoothstep(0.075, 0.16, texel.r - max(texel.g, texel.b)) * (1.0 - smoothstep(0.46, 0.65, texel.g / max(texel.r, 0.05)));
     \\            float green = smoothstep(0.04, 0.085, texel.g - max(texel.r, texel.b));
     \\            float blue = smoothstep(0.48, 0.58, texel.b) * smoothstep(0.06, 0.14, texel.b - texel.r);
@@ -3501,7 +3509,7 @@ const lit_fs_grain =
     \\        base *= clamp(1.0 + grit.x * hold, 0.62, 1.34);
     \\        n = normalize(n - (axisA * grit.y + axisB * grit.z) * 0.85);
     \\    }
-    \\    if (colDiffuse.a > 250.5 / 255.0 && colDiffuse.a < 254.5 / 255.0 && dist < 45.0 && abs(n.y) < 0.4) {
+    \\    if (diffuseTag > 250.5 / 255.0 && diffuseTag < 254.5 / 255.0 && dist < 45.0 && abs(n.y) < 0.4) {
     \\        float pale = smoothstep(0.5, 0.68, texel.g) * (1.0 - smoothstep(0.16, 0.3, (texel.r - texel.b) / max(texel.r, 0.05)));
     \\        highp vec2 wp = abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy;
     \\        highp vec2 wx = dFdx(wp) * 0.37;
@@ -3515,7 +3523,7 @@ const lit_fs_grain =
     \\        base *= clamp(1.0 + trowel * raked * pale * (1.0 - smoothstep(22.0, 45.0, dist)), 0.72, 1.18);
     \\        }
     \\    }
-    \\    if (abs(colDiffuse.a * 255.0 - 253.0) < 0.5) {
+    \\    if (abs(diffuseTag * 255.0 - 253.0) < 0.5) {
     \\        vec3 faceNormal = normalize(worldNormal);
     \\        highp float along = dot(worldPos.xz, vec2(0.819152, 0.573576));
     \\        float reach = length(worldPos.xz);
@@ -3562,7 +3570,7 @@ const lit_fs_grain =
     \\        float rim = max(0.0, -dot(sunDir, rake));
     \\        base *= 1.0 + seen * (chips.x - 0.49 * openCut + 0.17 * rim);
     \\    }
-    \\    if (abs(colDiffuse.a * 255.0 - 251.0) < 0.5 && dist < 120.0) {
+    \\    if (abs(diffuseTag * 255.0 - 251.0) < 0.5 && dist < 120.0) {
     \\        vec3 far = textureLod(texture0, uv, 3.0).rgb;
     \\        vec2 dim = vec2(max(texel.r, max(texel.g, texel.b)), max(far.r, max(far.g, far.b)));
     \\        float glazed = (1.0 - smoothstep(0.36, 0.48, dim.x)) * (1.0 - smoothstep(0.34, 0.44, dim.y)) * smoothstep(0.03, 0.07, dim.x) * (1.0 - smoothstep(0.0, 0.035, texel.r - texel.b)) * (1.0 - smoothstep(0.0, 0.035, far.r - far.b)) * (1.0 - smoothstep(0.012, 0.04, texel.g - max(texel.r, texel.b))) * step(abs(n.y), 0.3);
@@ -3577,7 +3585,7 @@ const lit_fs_grain =
     \\        float foot = (1.0 - smoothstep(0.05, 1.25, worldPos.y + (swell(vec2(worldPos.x + worldPos.z, worldPos.y * 0.7) * 1.3).x - 0.5) * 0.8)) * (1.0 - smoothstep(0.3, 0.6, abs(n.y))) * (1.0 - glazed);
     \\        base = mix(base, vec3(0.62, 0.505, 0.42) * (0.72 + 0.6 * dot(base, vec3(0.3333))), foot * 0.42);
     \\    }
-    \\    if (abs(colDiffuse.a * 255.0 - 250.0) < 0.5) {
+    \\    if (abs(diffuseTag * 255.0 - 250.0) < 0.5) {
     \\        // A normal map can flip the dominant axis every pixel on a diagonal face.
     \\        // Keep the strata and erosion in two continuous, perpendicular world frames.
     \\        const highp vec2 strata = vec2(0.819152, 0.573576);
@@ -5566,44 +5574,57 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    // Take gradients before the weight tests to preserve the original mips.
     \\    float flank = smoothstep(0.42, 0.62, lay.y);
     \\    highp float down = -worldPos.y;
-    \\    vec3 tone[2];
-    \\    vec3 lean[2];
-    \\    for (int i = 0; i < 2; i++) {
-    \\        highp vec2 p = vec2(down, (i == 0 ? worldPos.z : worldPos.x + 7.3) + down * 0.17);
-    \\        highp vec2 q = p * vec2(0.0195, 0.0335) + vec2(0.37, 0.11);
-    \\        p *= 0.119;
-    \\        highp vec2 px = dFdx(p), py = dFdy(p);
-    \\        highp vec2 qx = dFdx(q), qy = dFdy(q);
-    \\        tone[i] = vec3(0.0);
-    \\        lean[i] = vec3(0.0);
-    \\        if (flank < 1.0) {
-    \\            vec3 run = i == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    \\            vec3 fine = textureGrad(terrainLib, vec3(p, 0.0), px, py).rgb * terrainInvMean[0].rgb;
-    \\            vec3 wide = textureGrad(terrainLib, vec3(q, 0.0), qx, qy).rgb * terrainInvMean[0].rgb;
-    \\            vec2 wideTilt = textureGrad(terrainLib, vec3(q, 1.0), qx, qy).rg;
-    \\            vec2 fineTilt = close > 0.0 ? textureGrad(terrainLib, vec3(p, 1.0), px, py).rg : vec2(0.5);
-    \\            vec2 tilt = (wideTilt * 2.0 - 1.0) * 0.85 + (fineTilt * 2.0 - 1.0) * 0.70 * close;
-    \\            tone[i] = mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86);
-    \\            lean[i] = run * tilt.y + vec3(0.0, -tilt.x, 0.0);
-    \\        }
-    \\    }
-    \\    vec3 grain = mix(tone[1], tone[0], t);
-    \\    vec3 tip = mix(lean[1], lean[0], t);
-    \\    if (flank > 0.0) {
-    \\        highp vec2 p = worldPos.xz + vec2(3.1, 5.7);
-    \\        highp vec2 q = p * 0.0270 + vec2(0.17, 0.41);
-    \\        vec3 fine = texture(terrainLib, vec3(p * 0.119, 0.0)).rgb * terrainInvMean[0].rgb;
-    \\        vec3 wide = texture(terrainLib, vec3(q, 0.0)).rgb * terrainInvMean[0].rgb;
-    \\        vec2 tilt = (texture(terrainLib, vec3(q, 1.0)).rg * 2.0 - 1.0) * 0.85 + (texture(terrainLib, vec3(p * 0.119, 1.0)).rg * 2.0 - 1.0) * 0.70 * close;
-    \\        grain = mix(grain, mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86), flank);
-    \\        tip = mix(tip, vec3(tilt.x, 0.0, tilt.y), flank);
-    \\    }
+    \\    highp vec3 wx = dFdx(worldPos), wy = dFdy(worldPos);
     \\    highp vec2 along = vec2(worldPos.x + worldPos.z * 0.83, worldPos.y);
     \\    float broad = swell(along * vec2(0.031, 0.047)).x;
     \\    float patchy = swell(along * vec2(0.21, 0.33) + 4.0).x;
     \\    float speck = swell(along * vec2(1.7, 2.1) + 9.0).x;
     \\    float foot = smoothstep(19.0, 5.0, worldPos.y + (broad - 0.5) * 16.0 + (patchy - 0.5) * 7.0);
-    \\    float stone = smoothstep(0.86 - 0.26 * foot, 0.74 - 0.28 * foot, face.y + (patchy - 0.5) * 0.18 + (speck - 0.5) * 0.10 + (dot(grain, vec3(0.333)) - 1.0) * 0.08);
+    \\    float brow = face.y + (patchy - 0.5) * 0.18 + (speck - 0.5) * 0.10;
+    \\    float rim = 0.86 - 0.26 * foot;
+    \\    vec3 grain = vec3(0.0);
+    \\    vec3 tip = vec3(0.0);
+    \\    float stone = 0.0;
+    \\    if (brow - 0.08 < rim) {
+    \\        vec3 tone[2];
+    \\        vec3 lean[2];
+    \\        for (int i = 0; i < 2; i++) {
+    \\            tone[i] = vec3(0.0);
+    \\            lean[i] = vec3(0.0);
+    \\            if (flank < 1.0 && (i == 0 ? t : 1.0 - t) > 0.004) {
+    \\                highp vec2 p = vec2(down, (i == 0 ? worldPos.z : worldPos.x + 7.3) + down * 0.17);
+    \\                highp vec2 px = vec2(-wx.y, (i == 0 ? wx.z : wx.x) - wx.y * 0.17);
+    \\                highp vec2 py = vec2(-wy.y, (i == 0 ? wy.z : wy.x) - wy.y * 0.17);
+    \\                highp vec2 q = p * vec2(0.0195, 0.0335) + vec2(0.37, 0.11);
+    \\                highp vec2 qx = px * vec2(0.0195, 0.0335), qy = py * vec2(0.0195, 0.0335);
+    \\                p *= 0.119;
+    \\                px *= 0.119;
+    \\                py *= 0.119;
+    \\                vec3 run = i == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    \\                vec3 fine = textureGrad(terrainLib, vec3(p, 0.0), px, py).rgb * terrainInvMean[0].rgb;
+    \\                vec3 wide = textureGrad(terrainLib, vec3(q, 0.0), qx, qy).rgb * terrainInvMean[0].rgb;
+    \\                vec2 wideTilt = textureGrad(terrainLib, vec3(q, 1.0), qx, qy).rg;
+    \\                vec2 fineTilt = close > 0.0 ? textureGrad(terrainLib, vec3(p, 1.0), px, py).rg : vec2(0.5);
+    \\                vec2 tilt = (wideTilt * 2.0 - 1.0) * 0.85 + (fineTilt * 2.0 - 1.0) * 0.70 * close;
+    \\                tone[i] = mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86);
+    \\                lean[i] = run * tilt.y + vec3(0.0, -tilt.x, 0.0);
+    \\            }
+    \\        }
+    \\        float turned = t <= 0.004 ? 0.0 : t >= 0.996 ? 1.0 : t;
+    \\        grain = mix(tone[1], tone[0], turned);
+    \\        tip = mix(lean[1], lean[0], turned);
+    \\        if (flank > 0.0) {
+    \\            highp vec2 p = worldPos.xz + vec2(3.1, 5.7);
+    \\            highp vec2 q = p * 0.0270 + vec2(0.17, 0.41);
+    \\            vec3 fine = textureGrad(terrainLib, vec3(p * 0.119, 0.0), wx.xz * 0.119, wy.xz * 0.119).rgb * terrainInvMean[0].rgb;
+    \\            vec3 wide = textureGrad(terrainLib, vec3(q, 0.0), wx.xz * 0.0270, wy.xz * 0.0270).rgb * terrainInvMean[0].rgb;
+    \\            vec2 fineTilt = close > 0.0 ? textureGrad(terrainLib, vec3(p * 0.119, 1.0), wx.xz * 0.119, wy.xz * 0.119).rg : vec2(0.5);
+    \\            vec2 tilt = (textureGrad(terrainLib, vec3(q, 1.0), wx.xz * 0.0270, wy.xz * 0.0270).rg * 2.0 - 1.0) * 0.85 + (fineTilt * 2.0 - 1.0) * 0.70 * close;
+    \\            grain = mix(grain, mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86), flank);
+    \\            tip = mix(tip, vec3(tilt.x, 0.0, tilt.y), flank);
+    \\        }
+    \\        stone = smoothstep(rim, 0.74 - 0.28 * foot, brow + (dot(grain, vec3(0.333)) - 1.0) * 0.08);
+    \\    }
     \\    highp vec2 spot = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    spot.y = 1.0 - spot.y;
     \\    vec3 calm = textureLod(groundLit, spot, mix(1.6, 3.5, smoothstep(12.0, 72.0, dist))).rgb;
@@ -6030,6 +6051,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    light *= 0.62 + 0.38 * smoothstep(0.0, 0.45, rise / round);
     \\    return vec4(smoothstep(0.0, 0.10, disc / (a * round * round)), light, fract(r.y * 7.3 + r.w), rise);
     \\}
+    \\#ifdef GROUND_PAGE
+    \\float pageMark = 0.0;
+    \\#endif
     \\vec3 earthworks(vec3 col, vec3 baked, vec3 n, float l, float dist) {
     \\    bool level = n.y > 0.66;
     \\    bool facing = abs(n.x) > abs(n.z);
@@ -6041,9 +6065,18 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    highp vec2 g = worldPos.xz;
     \\    float px = max(dist * 0.0009, 0.0006) / clamp(level ? 1.0 : 0.8, 0.3, 1.0);
     \\    vec3 eyeward = normalize(viewPos - worldPos);
+    \\#ifdef GROUND_PAGE
+    \\    float open = min(1.0, 1.2 / dist);
+    \\    float spread = px * mix(1.0, 2.2, 1.0 - min(open * 2.0, 1.0));
+    \\#else
     \\    float spread = px * mix(1.0, 2.2, 1.0 - clamp(dot(eyeward, n) * 2.0, 0.0, 1.0));
     \\    float open = clamp(dot(eyeward, n), 0.0, 1.0);
+    \\#endif
+    \\#ifdef GROUND_PAGE
+    \\    vec3 along = vec3(0.0);
+    \\#else
     \\    vec3 along = eyeward - n * open;
+    \\#endif
     \\    vec2 tilt = level ? along.xz + downhill * dug * along.y : facing ? along.zy : along.xy;
     \\    tilt /= max(open, 0.16);
     \\    float flatten = mix(0.40, 1.0, smoothstep(0.05, 0.42, open));
@@ -6066,6 +6099,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float stock = max(min(min(g.x + 72.0, -48.0 - g.x), min(g.y + 36.0, 34.0 - g.y)), min(min(g.x + 72.0, -44.0 - g.x), min(g.y + 72.0, -50.0 - g.y)));
     \\    rim += (swell(g * 0.9).x - 0.5) * 0.42 + (swell(g * 4.7 + 3.0).x - 0.5) * 0.26 + (swell(g * 15.0 + 8.0).x - 0.5) * 0.16;
     \\    float paved = max(step(0.0, rim), step(13.5, l) * step(0.0, stock)) * step(0.93, n.y);
+    \\#ifdef GROUND_PAGE
+    \\    pageMark = paved > 0.5 ? 0.4 : 0.0;
+    \\#endif
     \\    vec3 clod = micro(p, spread, vec3(1.3, 4.9, 17.0), level ? vec3(0.17, 0.20, 0.19) : vec3(0.20, 0.24, 0.22));
     \\    float rake = clamp(clod.x * 0.45 - dot(clod.yz, sun.xz) * 0.62, -0.52, 0.5) * flatten * 0.62;
     \\    if (paved > 0.5) {
@@ -6134,6 +6170,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\            track *= mix(0.45, 0.94, smoothstep(0.28, 0.69, broad + clod.x * 0.1));
     \\            soil *= 1.0 - 0.34 * track;
     \\        }
+    \\#ifdef GROUND_PAGE
+    \\        pageMark = 0.2 * track;
+    \\#endif
     \\        float gravelly = smoothstep(0.42, 0.62, swell(g * 0.17 + 4.0).x * 0.6 + swell(g * 0.74 + 8.0).x * 0.4);
     \\        float loose = clamp(max(gravelly * 0.8, steep) * (1.0 - track * 0.8), 0.0, 1.0);
     \\        float bright = dot(soil, vec3(0.3333));
@@ -6147,6 +6186,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\            float cell = k == 0 ? 0.62 : k == 1 ? 0.27 : k == 2 ? 0.125 : 0.055;
     \\            float seen = 1.0 - smoothstep(0.17, 0.42, px * wide / cell);
     \\            if (seen <= 0.0) continue;
+    \\#ifdef GROUND_PAGE
+    \\            if (k < 2 && level && n.y > 0.8) continue;
+    \\#endif
     \\            float drift = smoothstep(0.34, 0.68, (k & 1) == 0 ? patches : 1.0 - patches);
     \\            float crowd = (k == 0 ? 0.015 + 0.05 * loose : k == 1 ? 0.09 + 0.18 * loose : k == 2 ? 0.28 + 0.34 * loose : 0.50 + 0.30 * loose) * mix(0.45, 1.5, drift) * still;
     \\            float spin = float(k) * 1.31 + 0.49;
@@ -6199,6 +6241,11 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\            float soaked = smoothstep(-0.22, 0.06, ragged);
     \\            float sheet = smoothstep(0.07, 0.07 + max(spread * 1.6, 0.035), ragged);
     \\            col *= mix(vec3(1.0), vec3(0.66, 0.655, 0.665), soaked);
+    \\#ifdef GROUND_PAGE
+    \\            col *= mix(vec3(1.0), vec3(0.72, 0.70, 0.68), sheet * 0.94);
+    \\            pageMark = -sheet * smoothstep(0.05, 0.42, ragged);
+    \\            return col;
+    \\#endif
     \\            float graze = 1.0 - clamp(eyeward.y, 0.0, 1.0);
     \\            float mirror = (0.16 + 0.52 * graze * graze) * smoothstep(0.05, 0.42, ragged);
     \\            float cloud = smoothstep(0.42, 0.60, swell(g * 0.55 + 70.0).x);
@@ -6209,8 +6256,132 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    return col;
     \\}
     \\#endif
+    \\#if defined(MUD_GROUND) && defined(GROUND_CACHED)
+    \\vec3 quarry(vec3 col, float mark, vec3 n, float dist) {
+    \\    highp vec2 g = worldPos.xz;
+    \\    if (max(abs(g.x), abs(g.y)) > 74.0) return col;
+    \\    vec3 eyeward = (viewPos - worldPos) / max(dist, 0.001);
+    \\    float open = clamp(dot(eyeward, n), 0.0, 1.0);
+    \\    if (mark < 0.3) {
+    \\        bool facing = abs(n.x) > abs(n.z);
+    \\        float dug = step(worldPos.y, -0.02) * 0.46;
+    \\        vec2 downhill = facing ? vec2(-sign(n.x), 0.0) : vec2(0.0, -sign(n.z));
+    \\        highp vec2 p = g + downhill * dug * worldPos.y;
+    \\        float px = max(dist * 0.0009, 0.0006);
+    \\        vec3 along = eyeward - n * open;
+    \\        vec2 tilt = (along.xz + downhill * dug * along.y) / max(open, 0.16);
+    \\        float wide = 0.65 + 0.65 / max(open, 0.28);
+    \\        vec3 local = vec3(sunDir.xz, max(dot(sunDir, n), 0.12));
+    \\        vec2 thrown = local.xy / local.z;
+    \\        thrown *= min(1.0, 1.0 / max(length(thrown), 0.01));
+    \\        float bright = dot(col, vec3(0.3333));
+    \\        float patches = swell(p * 0.8 + 5.7).x;
+    \\        float loose = smoothstep(0.42, 0.62, swell(g * 0.17 + 4.0).x * 0.6 + swell(g * 0.74 + 8.0).x * 0.4) * 0.8;
+    \\        float track = clamp(mark * 5.0, 0.0, 1.0);
+    \\        loose *= 1.0 - track * 0.8;
+    \\        for (int k = 1; k >= 0; k--) {
+    \\            float cell = k == 0 ? 0.62 : 0.27;
+    \\            float seen = 1.0 - smoothstep(0.17, 0.42, px * wide / cell);
+    \\            if (seen <= 0.0) continue;
+    \\            float drift = smoothstep(0.34, 0.68, k == 0 ? patches : 1.0 - patches);
+    \\            float crowd = (k == 0 ? 0.015 + 0.05 * loose : 0.09 + 0.18 * loose) * mix(0.45, 1.5, drift) * (1.0 - track * 0.85);
+    \\            float spin = float(k) * 1.31 + 0.49;
+    \\            mat2 way = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));
+    \\            highp vec2 at = way * p / cell + float(k) * 7.3;
+    \\            vec2 lean = way * tilt;
+    \\            vec2 fall = way * thrown;
+    \\            vec3 toward = vec3(way * local.xy, local.z);
+    \\            vec4 rock = dome(at, lean, 0.0, crowd, toward);
+    \\            vec2 home = floor(at);
+    \\            vec4 near = vec4(0.0);
+    \\            if (floor(at + lean * 0.09) != home) near = dome(at, lean, 0.09, crowd, toward);
+    \\            if (near.w > rock.w) rock = near;
+    \\            if (k == 0 && floor(at + lean * 0.19) != home) {
+    \\                near = dome(at, lean, 0.19, crowd, toward);
+    \\                if (near.w > rock.w) rock = near;
+    \\            }
+    \\            float under = 0.0;
+    \\            if (rock.x < 0.99) {
+    \\                under = blot(at, fall, 0.07, crowd);
+    \\                if (k < 1) under = max(under, blot(at, fall, 0.17, crowd));
+    \\            }
+    \\            if (rock.x + under <= 0.0) continue;
+    \\            vec3 tone = rock.z < 0.30 ? vec3(1.18, 1.03, 0.89) : rock.z < 0.66 ? vec3(1.46, 1.32, 1.16) : rock.z < 0.90 ? vec3(1.32, 1.26, 1.18) : vec3(1.02, 0.95, 0.88);
+    \\            float skin = 1.0 + micro(p, px, vec3(1.3, 4.9, 17.0), vec3(0.17, 0.20, 0.19)).x * 0.4;
+    \\            col = mix(col, mix(col * (1.0 - 0.52 * under), bright * tone * rock.y * skin, rock.x), seen);
+    \\        }
+    \\    }
+    \\    if (mark < -0.01) {
+    \\        float graze = 1.0 - clamp(eyeward.y, 0.0, 1.0);
+    \\        float cloud = smoothstep(0.42, 0.60, swell(g * 0.55 + 70.0).x);
+    \\        vec3 above = mix(mix(fogColor * vec3(0.98, 1.0, 1.03), fogColor * vec3(0.56, 0.76, 1.04), clamp(eyeward.y * 2.0, 0.0, 1.0)), fogColor * 1.06, cloud * 0.6);
+    \\        col = mix(col, above, -mark * 0.94 * (0.16 + 0.52 * graze * graze));
+    \\    }
+    \\    return col;
+    \\}
+    \\#endif
+    \\#ifdef GROUND_CACHED
+    \\uniform sampler2DArray groundPages;
+    \\uniform highp vec4 pageSpan;
+    \\uniform highp vec4 pageAt[5];
+    \\vec4 pageRead(int k, highp vec2 dx, highp vec2 dy) {
+    \\    highp float s = pageAt[k].w;
+    \\    return textureGrad(groundPages, vec3(worldPos.xz * s, float(k)), dx * s, dy * s);
+    \\}
+    \\bool paged(vec3 up, out vec4 page) {
+    \\    highp vec2 dx = dFdx(worldPos.xz);
+    \\    highp vec2 dy = dFdy(worldPos.xz);
+    \\    highp float wide = sqrt(max(max(dot(dx, dx), dot(dy, dy)), 1e-12));
+    \\    highp float thin = max(abs(dx.x * dy.y - dx.y * dy.x) / wide, wide * pageSpan.w);
+    \\    vec2 mid = 0.5 - mod(floor(gl_FragCoord.xy), 2.0);
+    \\    if (up.y + dFdx(up.y) * mid.x + dFdy(up.y) * mid.y < 0.8) return false;
+    \\    highp vec2 away = abs(worldPos.xz + dx * mid.x + dy * mid.y - pageAt[0].xy);
+    \\    float reach = log2(max(max(away.x, away.y) / pageAt[0].z, 1e-3));
+    \\    if (reach > pageSpan.z) return false;
+    \\    float ring = ceil(reach);
+    \\    float need = log2(thin / pageSpan.x);
+    \\    if (need < ring - 0.1) return false;
+    \\    float lod = max(need + 0.2, max(ring + smoothstep(-0.25, 0.0, reach - ring), 0.0));
+    \\    if (lod < pageSpan.y) return false;
+    \\    lod = min(lod, pageSpan.z);
+    \\    int low = int(lod);
+    \\    float blend = lod - float(low);
+    \\    page = pageRead(low, dx, dy);
+    \\    if (blend > 0.01) page = mix(page, pageRead(min(low + 1, int(pageSpan.z)), dx, dy), blend);
+    \\    return true;
+    \\}
+    \\#endif
     \\void main() {
     \\    highp float dist = length(viewPos - worldPos);
+    \\#ifdef GROUND_CACHED
+    \\    {
+    \\        vec3 up = normalize(worldNormal);
+    \\        vec4 page = vec4(0.0);
+    \\        if (paged(up, page)) {
+    \\            vec3 col = page.rgb;
+    \\            page.a = page.a * 2.0 - 1.0;
+    \\#ifdef MUD_GROUND
+    \\            col = quarry(col, page.a, up, dist);
+    \\            page.a = (page.a - 0.4) / 0.6;
+    \\#endif
+    \\            page.a = max(page.a, 0.0);
+    \\#ifndef NO_CAST
+    \\            col *= castShade(up, dist);
+    \\#endif
+    \\            col = wetSurface(col, up, dist, page.a, 1.0);
+    \\#if defined(WET_SNOW)
+    \\            col = frozenPond(col, dist);
+    \\#endif
+    \\#ifndef MAP_DRY
+    \\            if (sea.x > 0.5 && worldPos.y < sea.z) col = wetBank(col);
+    \\            else
+    \\#endif
+    \\            col = clamp(col, 0.0, 1.0);
+    \\            finalColor = vec4(airFog(col, dist), 1.0);
+    \\            return;
+    \\        }
+    \\    }
+    \\#endif
     \\    highp vec2 fuv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    highp vec2 buv = vec2(fuv.x, 1.0 - fuv.y);
     \\#if defined(BIG_GROUND) && !defined(GL_ES) && !defined(FAR_GROUND) && !defined(MAP_DRY)
@@ -7026,6 +7197,14 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float calm = step(13.5, l) * 0.55 * smoothstep(0.22, 0.42, tinge);
     \\    col = mix(col, vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), calm);
     \\#endif
+    \\#ifdef GROUND_PAGE
+    \\    float mark = step(13.5, l) * w;
+    \\#ifdef MUD_GROUND
+    \\    mark = pageMark < 0.4 ? pageMark : 0.4 + 0.6 * mark;
+    \\#endif
+    \\    finalColor = vec4(clamp(col, 0.0, 1.0), 0.5 + 0.5 * mark);
+    \\    return;
+    \\#endif
     \\    // Rain and shoreline darkening affect the bed below the water sheet.
     \\    col = wetSurface(col, n, dist, step(13.5, l) * w, 1.0);
     \\#if defined(WET_SNOW) && !defined(TERRAIN_BAKE)
@@ -7217,6 +7396,7 @@ const lit_fs_crust = lit_fs_head ++ lit_fs_fog ++ lit_fs_sea ++ "\n" ++ lavacrus
 
 const baked_terrain = 7;
 const dry_baked_terrain = 10;
+const groundpages = @import("groundpages.zig");
 const frontier_terrain = 2;
 const frontier_baked_source = "#version 330\n#define GROUND_RECEIVER\n#define FRONTIER_RECEIVER" ++ lit_fs_head["#version 330".len..] ++ lit_fs_fog ++
     \\uniform sampler2D groundLit;
@@ -7297,7 +7477,8 @@ const open_baked_terrain = terrain_variants.len + 4;
 const open_dry_baked_terrain = terrain_variants.len + 5;
 const open_sea = terrain_variants.len + 6;
 const molten = terrain_variants.len + 7;
-const terrain_program_count = terrain_variants.len + 8;
+const page_terrain = terrain_variants.len + 8;
+const terrain_program_count = terrain_variants.len + 9;
 const lit_fs_prop_head = if (assets.mobile) "#version 330\n#define BAKED_PROPS" ++ lit_fs_head["#version 330".len..] else lit_fs_head;
 const lit_fs_contact_spec = std.fmt.comptimePrint(
     "const highp vec2 contactOrigin = vec2({d}, {d});\n" ++
@@ -7828,7 +8009,11 @@ const flora_blade_vs =
 const flora_bark_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_BARK" ++ flora_vs_body["#version 330".len..];
 const flora_card_vs = "#version 330\n#define LIT_LEAF\n#define FLORA\n#define FLORA_CARD" ++ flora_vs_body["#version 330".len..];
 const flora_fs_decl =
+    \\#ifdef FLORA_PASS
+    \\const float floraLay = FLORA_PASS;
+    \\#else
     \\uniform float floraLay;
+    \\#endif
     \\uniform float floraZoom;
     \\flat in vec4 floraSeed;
     \\flat in highp float floraFoot;
@@ -8368,6 +8553,24 @@ const Scenery = struct {
         };
     }
 };
+
+const prop_kind_count = 64;
+
+const PropKind = struct {
+    program: ?InstProgram = null,
+    locs: Locs = undefined,
+    bound: ?[inst_names.len]f32 = null,
+    tried: bool = false,
+};
+
+fn pickMeans() [5][4]f32 {
+    const slices = [5]f32{ terrainlib.pick[0], terrainlib.pick[1], terrainlib.pick[2], terrainlib.pick[3], terrainlib.scree[0] };
+    var means: [5][4]f32 = undefined;
+
+    for (&means, slices) |*m, slice| m.* = terrainlib.means[@min(terrainlib.means.len - 1, @as(usize, @intFromFloat(@max(slice * 0.5 + 0.25, 0))))];
+
+    return means;
+}
 
 const InstProgram = struct { shader: rl.Shader, locs: [inst_names.len]c_int };
 
@@ -10085,6 +10288,7 @@ const photo = struct {
             if (tex.id == 0) return;
 
             rl.GenTextureMipmaps(&tex);
+            @import("texpack.zig").squeeze(tex);
         }
 
         rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
@@ -11394,6 +11598,10 @@ pub const Renderer = struct {
     inst_normal: [3]bool = @splat(false),
     inst_vals: [inst_names.len]f32 = @splat(0),
     cut_inst_bound: ?[inst_names.len]f32 = null,
+    prop_kinds: [prop_kind_count]PropKind = @splat(.{}),
+    flora_fits: [3][2]PropKind = @splat(@splat(.{})),
+    prop_kind_defines: [768]u8 = undefined,
+    prop_kind_length: ?usize = null,
     inst_sent: [inst_names.len]?f32 = @splat(null),
     eq_inst_bound: ?[inst_names.len]f32 = null,
     scenery: Scenery,
@@ -11620,6 +11828,7 @@ pub const Renderer = struct {
         lit_terrain[open_dry_baked_terrain] = lit_terrain[dry_baked_terrain];
         lit_terrain[open_sea] = lit_terrain[baked_terrain];
         lit_terrain[molten] = lit_terrain[baked_terrain];
+        lit_terrain[page_terrain] = lit_terrain[dry_baked_terrain];
 
         inline for (.{ lit, lit_open, lit_inst, lit_inst_cut, lit_inst_eq, lit_solid }) |sh| attachSky(sh);
 
@@ -11896,7 +12105,7 @@ pub const Renderer = struct {
         if (r.rain_film.id != 0) {
             // Scene copies share the menu's material map storage.
             r.solid_material.maps[ground_lit_slot].texture = .{};
-            inline for (.{ baked_terrain, dry_baked_terrain, open_baked_terrain, open_dry_baked_terrain, frontier_baked_terrain, frontier_baked_detail_terrain }) |k| {
+            inline for (.{ baked_terrain, dry_baked_terrain, open_baked_terrain, open_dry_baked_terrain, page_terrain, frontier_baked_terrain, frontier_baked_detail_terrain }) |k| {
                 r.terrain_material[k].maps[ground_code_slot].texture = .{};
             }
             rl.UnloadTexture(r.rain_film);
@@ -12423,6 +12632,10 @@ pub const Renderer = struct {
         car_dirty = @splat(true);
         r.car_look_bound = @splat(null);
         r.cut_inst_bound = null;
+        for (&r.prop_kinds) |*kind| kind.bound = null;
+        for (&r.flora_fits) |*pair| {
+            for (pair) |*kind| kind.bound = null;
+        }
         r.inst_sent = @splat(null);
         r.eq_inst_bound = null;
         r.leaf_bound = @splat(null);
@@ -12498,6 +12711,7 @@ pub const Renderer = struct {
         glBindTexture(0x8C1A, matlib_tex);
         if (shared.terrain.current == .desert_race and r.ground_xf[2] > 0) uploadFrontierHeights();
         if (!assets.mobile) {
+            groundpages.bind();
             rlgl.rlActiveTextureSlot(streak_slot);
             glBindTexture(0x0DE1, materials.streak(if (shared.terrain.current == .desert_race) .chipseal else .asphalt));
         }
@@ -12576,9 +12790,10 @@ pub const Renderer = struct {
         const open_wet = openTerrain(wet);
 
         for (r.lit_terrain, r.terrain_locs, 0..) |sh, l, k| {
-            if (!(k == open_sea and (bigground.active() or deepwater.on())) and !(k == molten and lava.active()) and k != dry and k != wet and k != open_dry and k != open_wet and k != outside and k != baked_frontier and k != baked_detail) continue;
+            if (!(k == open_sea and (bigground.active() or deepwater.on())) and !(k == molten and lava.active()) and k != dry and k != wet and k != open_dry and k != open_wet and k != outside and k != baked_frontier and k != baked_detail and !(k == page_terrain and groundpages.painting)) continue;
 
             r.setLit(sh, l, view, sun, texel, &lighting);
+            if (!assets.mobile and k != page_terrain) groundpages.send(sh);
             litUniform(l.detail, &terrain_detail, rl.SHADER_UNIFORM_FLOAT);
         }
         r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, &lighting);
@@ -13186,10 +13401,7 @@ pub const Renderer = struct {
     fn bindTerrainUniforms(r: *Renderer) void {
         if (r.terrain_uniforms_bound) return;
 
-        const slices = [5]f32{ terrainlib.pick[0], terrainlib.pick[1], terrainlib.pick[2], terrainlib.pick[3], terrainlib.scree[0] };
-        var pick_means: [5][4]f32 = undefined;
-
-        for (&pick_means, slices) |*m, slice| m.* = terrainlib.means[@min(terrainlib.means.len - 1, @as(usize, @intFromFloat(@max(slice * 0.5 + 0.25, 0))))];
+        const pick_means = pickMeans();
 
         for ([_]rl.Shader{ r.lit, r.lit_open, r.lit_solid, r.lit_inst, r.lit_inst_cut, r.lit_inst_eq }, [_]Locs{ r.locs, r.open_locs, r.solid_locs, r.inst_locs, r.cut_locs, r.eq_locs }) |sh, l| {
             applyTerrainUniforms(sh, l, &pick_means);
@@ -13413,6 +13625,7 @@ pub const Renderer = struct {
         r.scenery.prop_programs[0] = .{ .shader = new[3].?.shader, .locs = new[3].?.inst };
         r.scenery.prop_locs[0] = new[3].?.locs;
 
+        r.dropPropKinds();
         r.inst_sent = @splat(null);
         r.inst_sediment = false;
         r.surface_fine = fine;
@@ -13422,7 +13635,139 @@ pub const Renderer = struct {
         layered_loc = -2;
     }
 
+    fn dropPropKinds(r: *Renderer) void {
+        for (&r.prop_kinds) |*kind| {
+            if (kind.program) |program| rl.UnloadShader(program.shader);
+
+            kind.* = .{};
+        }
+
+        for (&r.flora_fits) |*pair| {
+            for (pair) |*kind| {
+                if (kind.program) |program| rl.UnloadShader(program.shader);
+
+                kind.* = .{};
+            }
+        }
+    }
+
+    fn floraFit(r: *Renderer, kind: usize) ?*PropKind {
+        const length = r.prop_kind_length orelse return null;
+
+        if (assets.mobile or r.flora_blade) return null;
+
+        const slot: usize = switch (kind) {
+            2 => 0,
+            3 => 1,
+            5 => 2,
+            else => return null,
+        };
+
+        if (slot == 2 and r.scenery.leaf_programs[kind].shader.id == rlgl.rlGetShaderIdDefault()) return null;
+
+        const lay = r.flora_lay > 0.5;
+        const fit = &r.flora_fits[slot][@intFromBool(lay)];
+
+        if (!fit.tried) {
+            fit.tried = true;
+
+            var buf: [1024]u8 = undefined;
+            const defines = std.fmt.bufPrint(&buf, "{s}#define FLORA_PASS {s}\n", .{ r.prop_kind_defines[0..length], if (lay) "1.0" else "0.0" }) catch return null;
+            const sh = switch (slot) {
+                0 => mapShader(flora_vs, flora_leaf_fs, defines),
+                1 => mapShader(flora_card_vs, flora_card_fs, defines),
+                else => mapShader(flora_bark_vs, flora_bark_fs, defines),
+            };
+
+            if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
+
+            attachSky(sh);
+            fit.program = instProgram(sh);
+            fit.locs = locsFor(fit.program.?.shader);
+
+            const pick_means = pickMeans();
+
+            applyTerrainUniforms(fit.program.?.shader, fit.locs, &pick_means);
+        }
+
+        return if (fit.program != null) fit else null;
+    }
+
+    pub fn warmKind(r: *Renderer, material: rl.Material, rigid: bool, bare: bool) void {
+        const leafy = cutoutMaterial(material, true);
+
+        if (leafy and r.flora) return;
+
+        _ = r.propKind(material, rigid, bare, leafy);
+        assets.pace();
+    }
+
+    pub fn warmFlora(r: *Renderer) void {
+        const lay = r.flora_lay;
+
+        for ([_]usize{ 2, 3, 5 }) |kind| {
+            for ([_]f32{ 0, 1 }) |pass| {
+                r.flora_lay = pass;
+                _ = r.floraFit(kind);
+                assets.pace();
+            }
+        }
+
+        r.flora_lay = lay;
+    }
+
+    fn propKind(r: *Renderer, material: rl.Material, rigid: bool, bare: bool, leafy: bool) ?*PropKind {
+        const length = r.prop_kind_length orelse return null;
+
+        if (assets.mobile) return null;
+
+        const alpha = material.maps[0].color.a;
+        const tag: u8 = if (alpha >= 248) alpha else 255;
+        const kind = &r.prop_kinds[@as(usize, @intFromBool(leafy)) * 32 + @as(usize, tag - 248) * 4 + @as(usize, @intFromBool(rigid)) * 2 + @intFromBool(bare)];
+
+        if (!kind.tried) {
+            kind.tried = true;
+
+            var buf: [1024]u8 = undefined;
+            const defines = std.fmt.bufPrint(&buf, "{s}#define PROP_TAG {d}.0\n{s}{s}", .{ r.prop_kind_defines[0..length], tag, if (rigid) "#define PROP_RIGID\n" else "", if (bare) "#define PROP_BARE\n" else "" }) catch return null;
+            const sh = if (leafy) mapShader(lit_inst_vs, lit_fs_plain_eq, defines) else mapShader(lit_inst_vs, lit_fs_plain, defines);
+
+            if (sh.id == 0 or sh.id == rlgl.rlGetShaderIdDefault()) return null;
+
+            attachSky(sh);
+            kind.program = instProgram(sh);
+            kind.locs = locsFor(kind.program.?.shader);
+
+            const pick_means = pickMeans();
+
+            applyTerrainUniforms(kind.program.?.shader, kind.locs, &pick_means);
+        }
+
+        return if (kind.program != null) kind else null;
+    }
+
+    fn kindShader(r: *Renderer, material: rl.Material, leafy: bool) ?rl.Shader {
+        const v = r.inst_vals;
+
+        if (v[7] != 0) return null;
+
+        const kind = r.propKind(material, v[0] == 0, v[3] == 0, leafy) orelse return null;
+        const program = kind.program.?;
+
+        if (kind.bound) |bound| {
+            if (std.mem.eql(f32, &bound, &v)) return program.shader;
+        } else r.setInstanceLighting(program.shader, kind.locs);
+
+        rlgl.rlEnableShader(program.shader.id);
+        for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
+        kind.bound = v;
+
+        return program.shader;
+    }
+
     pub fn useMapPrograms(r: *Renderer, on: bool) void {
+        r.dropPropKinds();
+        r.prop_kind_length = null;
         r.solid_material.maps[ground_lit_slot].texture = .{};
         r.useSolid(r.solid_generic);
         for (r.terrain_generic, 0..) |sh, k| r.useTerrain(k, sh);
@@ -13459,6 +13804,12 @@ pub const Renderer = struct {
         }) catch unreachable;
         var buf: [768]u8 = undefined;
         const defines = mapDefines(&buf, weather) orelse return;
+
+        if (!assets.mobile) {
+            @memcpy(r.prop_kind_defines[0..defines.len], defines);
+            r.prop_kind_length = defines.len;
+        }
+
         const lean: usize = if (terrainLean()) 3 else 0;
         const wet = shared.terrain.sea() != null;
 
@@ -13594,8 +13945,9 @@ pub const Renderer = struct {
             cast_view = !assets.mobile and std.c.getenv("DF_CASTVIEW") != null;
 
             // The bake can only emit layer 14 or 15 when paving is enabled.
-            var baked_buf: [448]u8 = undefined;
-            const baked = std.fmt.bufPrint(&baked_buf, "{s}{s}{s}{s}{s}{s}{s}{s}{s}", .{
+            var baked_buf: [512]u8 = undefined;
+            const baked = std.fmt.bufPrint(&baked_buf, "{s}{s}{s}{s}{s}{s}{s}{s}{s}{s}", .{
+                if (groundpages.wanted() and !strain.weak) "#define GROUND_CACHED\n" else "",
                 if (if (shared.maps.battle.current()) |b| b.look.snowfield else false) "#define SNOWFIELD\n" else "",
                 if (if (shared.maps.battle.current()) |b| b.look.cliffs else false) "#define CLIFFS\n" else "",
                 if (r.rain_film.id != 0) "#define RAIN_FILM\n" else "",
@@ -13615,11 +13967,19 @@ pub const Renderer = struct {
             r.wantTerrain(dry_baked_terrain);
             if (wet) r.wantTerrain(baked_terrain);
 
-            var open_buf: [512]u8 = undefined;
+            var open_buf: [640]u8 = undefined;
             const open = std.fmt.bufPrint(&open_buf, "#define NO_CAST\n{s}{s}", .{ if (bigground.active()) "#define FAR_GROUND\n" else "", baked }) catch unreachable;
 
             r.useTerrain(open_dry_baked_terrain, terrainShader(dry_baked_terrain, open));
             if (wet) r.useTerrain(open_baked_terrain, terrainShader(baked_terrain, open));
+
+            groundpages.drop();
+
+            if (groundpages.wanted() and !strain.weak) {
+                const page = std.fmt.bufPrint(&open_buf, "#define NO_CAST\n#define GROUND_PAGE\n{s}", .{baked["#define GROUND_CACHED\n".len..]}) catch unreachable;
+
+                r.useTerrain(page_terrain, terrainShader(dry_baked_terrain, page));
+            }
         }
     }
 
@@ -13648,6 +14008,7 @@ pub const Renderer = struct {
         if (r.lit_terrain[k].id != r.terrain_generic[k].id) rl.UnloadShader(r.lit_terrain[k]);
 
         attachSky(sh);
+        groundpages.attach(sh);
         r.lit_terrain[k] = sh;
         r.terrain_locs[k] = locsFor(sh);
         r.terrain_material[k].shader = sh;
@@ -13889,15 +14250,16 @@ pub const Renderer = struct {
 
     fn floraShader(r: *Renderer, cutout: bool) ?rl.Shader {
         const kind: usize = if (r.flora_blade) 4 else if (r.flora_card != null) 3 else if (cutout) 2 else 5;
-        const program = r.scenery.leaf_programs[kind];
+        const fit = r.floraFit(kind);
+        const program = if (fit) |f| f.program.? else r.scenery.leaf_programs[kind];
         const sh = program.shader;
 
         if (sh.id == rlgl.rlGetShaderIdDefault()) return null;
 
-        const cache = &r.leaf_bound[kind];
+        const cache = if (fit) |f| &f.bound else &r.leaf_bound[kind];
         const v = r.inst_vals;
 
-        if (cache.* == null) r.setInstanceLighting(sh, r.scenery.leaf_locs[kind]);
+        if (cache.* == null) r.setInstanceLighting(sh, if (fit) |f| f.locs else r.scenery.leaf_locs[kind]);
 
         rlgl.rlEnableShader(sh.id);
         for (program.locs, v) |location, x| litUniform(location, &x, rl.SHADER_UNIFORM_FLOAT);
@@ -14047,6 +14409,10 @@ pub const Renderer = struct {
         const sediment = is_opaque and shared.terrain.current == .desert_race and material.params[sediment_material_param] > 0.5 and frontier_contact_ready;
         if (!cutout and (assets.mobile or !fading)) {
             if (r.propShader(material, two_sided, sediment, fading, single)) |lean| return lean;
+        }
+
+        if ((is_opaque and !sediment) or equal) {
+            if (r.kindShader(material, equal)) |kind| return kind;
         }
 
         const sh = if (equal) r.lit_inst_eq else if (cutout or fading) r.lit_inst_cut else r.lit_inst;
@@ -14369,14 +14735,14 @@ pub const Renderer = struct {
         r.ground_color = color;
         r.ground_code = code;
         r.blade_pick = pick;
-        if (!assets.mobile and color.mipmaps > 1) mips.surface(color);
+        if (!assets.mobile and color.mipmaps > 1) mips.exact(color);
         if (terrainlib.even[3] > 0.5) {
             for ([_]usize{ frontier_baked_terrain, frontier_baked_detail_terrain }) |k| {
                 r.terrain_material[k].maps[@intCast(ground_lit_slot)].texture = color;
                 r.terrain_material[k].maps[ground_code_slot].texture = r.rain_film;
             }
         } else {
-            for ([_]usize{ baked_terrain, dry_baked_terrain, open_baked_terrain, open_dry_baked_terrain }) |k| {
+            for ([_]usize{ baked_terrain, dry_baked_terrain, open_baked_terrain, open_dry_baked_terrain, page_terrain }) |k| {
                 rl.SetShaderValue(r.lit_terrain[k], r.terrain_locs[k].code_pick, &pick, rl.SHADER_UNIFORM_VEC4);
                 r.terrain_material[k].maps[@intCast(ground_lit_slot)].texture = color;
                 // Runtime classification is in groundLit.a, leaving the code
@@ -14387,6 +14753,7 @@ pub const Renderer = struct {
         }
 
         r.ground_bake = .baked;
+        if (!assets.mobile) groundpages.drop();
         if (shared.terrain.current == .alpine and !assets.mobile and !strain.weak and color.id != 0) snowbake.make(color.id, r.ground_xf, r.sun_light) else snowbake.drop();
     }
 
@@ -14399,6 +14766,7 @@ pub const Renderer = struct {
         r.ground_color = std.mem.zeroes(rl.Texture2D);
         r.ground_code = std.mem.zeroes(rl.Texture2D);
         r.ground_bake = .off;
+        if (!assets.mobile) groundpages.drop();
     }
 
     fn terrainIndex(r: *const Renderer, below: bool, wet: bool) usize {
@@ -14412,6 +14780,17 @@ pub const Renderer = struct {
             .baking => plain + @as(usize, if (lean) 2 else 8),
             .baked => if (below and wet) baked_terrain else dry_baked_terrain,
         };
+    }
+
+    pub fn canPage(r: *const Renderer) bool {
+        return r.ground_bake == .baked and r.lit_terrain[page_terrain].id != r.terrain_generic[page_terrain].id;
+    }
+
+    pub fn drawPage(r: *Renderer, m: rl.Mesh, distance: f32) void {
+        const sh = r.lit_terrain[page_terrain];
+
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "pageDistance"), &distance, rl.SHADER_UNIFORM_FLOAT);
+        rl.DrawMesh(m, r.terrain_material[page_terrain], @import("mesh.zig").identity);
     }
 
     fn openProgram(r: *const Renderer, k: usize) usize {
@@ -16170,7 +16549,12 @@ fn terrainLean() bool {
 
 fn loadProgram(v: [:0]const u8, f: [:0]const u8) rl.Shader {
     if (assets.mobile and f.len >= 4096) return programcache.load(v, f);
-    return rl.LoadShaderFromMemory(v, f);
+
+    const sh = rl.LoadShaderFromMemory(v, f);
+
+    @import("noiselib.zig").attach(sh);
+
+    return sh;
 }
 
 pub fn surfaceOff() u32 {

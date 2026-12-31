@@ -103,6 +103,39 @@ const Batch = struct {
     count: u32,
     opaque_prefix: u32 = 0,
     depth: u32 = 0,
+    near: f32 = 0,
+
+    fn arrange(b: *Batch, eye: Vec3) void {
+        const Order = struct {
+            fn distance(at: Vec3, t: [16]f32) f32 {
+                const x = t[12] - at.x;
+                const y = t[13] - at.y;
+                const z = t[14] - at.z;
+
+                return x * x + y * y + z * z;
+            }
+
+            fn before(at: Vec3, l: [16]f32, r: [16]f32) bool {
+                return distance(at, l) < distance(at, r);
+            }
+        };
+
+        const first = b.start + b.opaque_prefix;
+
+        std.mem.sortUnstable([16]f32, stage[b.start..first], eye, Order.before);
+        std.mem.sortUnstable([16]f32, stage[first .. b.start + b.count], eye, Order.before);
+        b.near = std.math.inf(f32);
+
+        if (b.opaque_prefix != 0) b.near = Order.distance(eye, stage[b.start]);
+        if (first < b.start + b.count) b.near = @min(b.near, Order.distance(eye, stage[first]));
+    }
+
+    fn closer(_: void, a: Batch, b: Batch) bool {
+        const late = a.depth & (1 << 10);
+        const other = b.depth & (1 << 10);
+
+        return if (late != other) late < other else a.near < b.near;
+    }
 
     fn nearer(_: void, a: Batch, b: Batch) bool {
         if (a.depth == b.depth) return a.start < b.start;
@@ -3057,7 +3090,12 @@ pub const Props = struct {
                         if (b.fading and b.count > 1 and !p.cutoutBatch(b.*)) b.splitOpaque();
                     }
                 }
-                std.mem.sort(Batch, list, {}, Batch.nearer);
+
+                if (assets.mobile) std.mem.sort(Batch, list, {}, Batch.nearer) else {
+                    for (list) |*b| b.arrange(eye);
+
+                    std.mem.sort(Batch, list, {}, Batch.closer);
+                }
             }
         }
 
@@ -3216,6 +3254,25 @@ const kit_mats = [_]KitMat{
     .{ .prefix = "mil_rock", .side = 17, .top = 17 },
     .{ .prefix = "mil_outcrop", .side = 17, .top = 17 },
 };
+
+pub fn warmKinds(p: *const Props, r: *gfx.Renderer) void {
+    if (assets.mobile) return;
+
+    for (&p.slots, 0..) |*slot, k| {
+        const model = slot.model orelse continue;
+        const info = props.info(@fromBackingInt(@intCast(k)));
+        const rigid = switch (info.group) {
+            .tree, .bush, .ground => false,
+            else => true,
+        };
+
+        for ([_]usize{ 0, far_level, distant_level }) |level| {
+            const m = levelModel(slot, model, level) orelse continue;
+
+            for (0..@intCast(m.meshCount)) |i| r.warmKind(m.materials[@intCast(m.meshMaterial[i])], rigid, layered(info) == 0);
+        }
+    }
+}
 
 fn layered(info: props.Info) f32 {
     const d = shared.maps.current() orelse return 0;

@@ -324,6 +324,7 @@ fn plain(mats: []const Material) bool {
     glBindTexture(tex_array, texture);
     glproc.texImage3D(tex_array, 0, 0x8058, side, side, @intCast(layers), 0, 0x1908, 0x1401, pixels.ptr);
     glproc.generateMipmap(tex_array);
+    @import("texpack.zig").squeezeArray(texture, side, @intCast(layers));
 
     return true;
 }

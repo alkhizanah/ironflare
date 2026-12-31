@@ -100,6 +100,10 @@ pub fn compressedTexSubImage3D(target: c_uint, level: c_int, layer: c_int, w: c_
     proc("glCompressedTexSubImage3D", fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_int, ?*const anyopaque) callconv(.c) void)(target, level, 0, 0, layer, w, h, d, format, size, data);
 }
 
+pub fn compressedTexImage3D(target: c_uint, level: c_int, format: c_uint, w: c_int, h: c_int, d: c_int, size: c_int, data: ?*const anyopaque) void {
+    proc("glCompressedTexImage3D", fn (c_uint, c_int, c_uint, c_int, c_int, c_int, c_int, c_int, ?*const anyopaque) callconv(.c) void)(target, level, format, w, h, d, 0, size, data);
+}
+
 pub fn generateMipmap(target: c_uint) void {
     proc("glGenerateMipmap", fn (c_uint) callconv(.c) void)(target);
 }
