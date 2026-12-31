@@ -1006,15 +1006,9 @@ fn core(b: *Builder) void {
     put(b, .lamp, tx - 20, tz - 14, 0.4);
     put(b, .silo, tx + 30, tz - 4, 0);
 
-    put(b, .precast, -19.5, 30, 0);
-    put(b, .precast, -19.4, 27.7, 0.05);
-    put(b, .scafstack, -25, 26.6, 0);
     put(b, .timber, -33.2, 31.5, 0);
-    put(b, .scafstack, -50.5, 19.5, 0.04);
 
     put(b, .rebar, -24.6, 55.4, 0.05);
-
-    put(b, .precast, -19.8, 55.2, 0);
 
     put(b, .skip, tx - 8, tz - 14, 0);
     put(b, .bag, tx - 4, tz - 13, 0);
@@ -1097,8 +1091,6 @@ fn frameSite(b: *Builder) void {
     at(b, .precast, fx + 4, 0, fz + 8.6, 0);
     at(b, .drums, fx + 14, 0, fz + 0.3, 0);
     put(b, .rebar, fx + 24, fz + 4, half_pi);
-    put(b, .precast, fx + 6, fz - 12, half_pi);
-    put(b, .precast, fx + 16, fz - 9, 0);
     put(b, .ibc, fx - 5.6, fz + 6.2, 0.35);
 }
 
@@ -1135,7 +1127,6 @@ fn containerYard(b: *Builder) void {
 
 fn plantYard(b: *Builder) void {
     put(b, .genset, 52, 24, pi);
-    put(b, .rebar, 58, 24.4, pi + 0.1);
     put(b, .drums, 50, 14, half_pi);
 }
 
@@ -1200,7 +1191,13 @@ fn clusterK(b: *Builder, x: f32, z: f32, yaw: f32, kind: usize) void {
             continue;
         }
 
-        b.putAt(kit.of(p.k), vec(wx, t.height(wx, wz) + p.y, wz), yaw + b.rng.range(-0.05, 0.05), 1);
+        const turn = yaw + b.rng.range(-0.05, 0.05);
+
+        // Keep the two timber stacks but clear their approach.
+        if (p.k == .scafstack and @import("sites.zig").has(wx, wz, &.{.{ -38.6, 26 }})) continue;
+        if (p.k == .bag and @import("sites.zig").has(wx, wz, &.{.{ -35.5, 23.2 }})) continue;
+
+        b.putAt(kit.of(p.k), vec(wx, t.height(wx, wz) + p.y, wz), turn, 1);
     }
 }
 
@@ -1279,12 +1276,6 @@ fn yard(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
     lp(b, .spool, cx, cz, yaw, 0, 5, 0, 0.3, 1);
     lp(b, .bag, cx, cz, yaw, 4, 5, 0, 0.2, 1);
     lp(b, .bag, cx, cz, yaw, 5.4, 5.3, 0, 0.9, 1);
-
-    var lx: f32 = -8;
-
-    while (lx <= 8) : (lx += 4) lp(b, .pedbar, cx, cz, yaw, lx, -7.4, 0, 0, 1);
-
-    lbox(b, cx, cz, yaw, -9, -7.6, 9, -7.2, 1.1);
 }
 
 fn cabinRow(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
@@ -1453,6 +1444,8 @@ fn roadDressing(b: *Builder) void {
                 } else if (pick < 0.3) {
                     put(b, .sandbags, x, z, yaw);
                 } else if (pick < 0.42) {
+                    if (@import("sites.zig").has(x, z, &.{.{ 54.8, 32 }})) continue;
+
                     put(b, .pedbar, x - ux, z - uz, yaw);
                     put(b, .pedbar, x + ux, z + uz, yaw);
                     put(b, .cone, x + ux * 2.4, z + uz * 2.4, 0);
@@ -1461,6 +1454,8 @@ fn roadDressing(b: *Builder) void {
                 } else if (pick < 0.64) {
                     put(b, .blocks, x, z, yaw);
                 } else if (pick < 0.72) {
+                    if (@import("sites.zig").has(x, z, &.{.{ -36, 49.78 }})) continue;
+
                     put(b, .pallet, x, z, yaw);
                     put(b, .bag, x + ux * 1.6, z + uz * 1.6, 0.3);
                 } else if (pick < 0.8) {
@@ -1487,23 +1482,19 @@ fn pedRun(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
 }
 
 fn haulEdges(b: *Builder) void {
-    pedRun(b, -28, 46.4, -16, 46.4);
-    pedRun(b, -4, 46.4, 8, 46.4);
     pedRun(b, -10, 34.2, 4, 34.2);
     pedRun(b, 50.4, -1, 50.4, 7);
-    pedRun(b, -37.6, 8, -37.6, 20);
     pedRun(b, -50.6, -46, -50.6, -36);
     line(b, .barrier, 50.4, 30, 50.4, 38, 4);
     line(b, .barrier, -37.6, -30, -37.6, -22, 4);
 }
 
 fn pitRim(b: *Builder) void {
-    for ([_][3]f32{ .{ 68.3, -58, 1.25 }, .{ 68.4, -47, 1.1 }, .{ 68.2, -35, 1.3 }, .{ 68.5, -25, 1.0 } }) |q| putS(b, .sand, q[0], q[1], q[0] * 0.3 + q[1], q[2]);
+    for ([_][3]f32{ .{ 68.4, -47, 1.1 }, .{ 68.5, -25, 1.0 } }) |q| putS(b, .sand, q[0], q[1], q[0] * 0.3 + q[1], q[2]);
 
-    for ([_][3]f32{ .{ 18, -69.6, 1.0 }, .{ 30, -69.4, 1.15 }, .{ 45, -69.7, 0.95 }, .{ 57, -69.5, 1.1 } }) |q| putS(b, .sand, q[0], q[1], q[0] * 0.7, q[2]);
+    putS(b, .sand, 30, -69.4, 21, 1.15);
 
     putS(b, .sand, 5.2, -60, 0.8, 1.3);
-    putS(b, .sand, 4.6, -54.5, 2.1, 1.0);
     lp(b, .tplate, 66.5, -41, half_pi, 0, 0, 0.02, 0, 1.4);
     lp(b, .tplate, 66.5, -30, half_pi, 0, 0, 0.02, 0.1, 1.4);
 }

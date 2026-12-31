@@ -7,6 +7,9 @@ const thirdcam = @import("thirdcam.zig");
 const driving = @import("driving.zig");
 const swordanim = @import("swordanim.zig");
 const swordfx = @import("swordfx.zig");
+const swordcloth = @import("swordcloth.zig");
+const swordaudio = @import("swordaudio.zig");
+var trace_contacts = false;
 
 const math = shared.math;
 const movement = shared.movement;
@@ -180,6 +183,9 @@ fn play(g: *Game, recorded: rules.Event) void {
     heard(e);
     swordanim.event(e);
     swordfx.event(g, e);
+    swordcloth.event(e);
+    swordaudio.event(e);
+    if (trace_contacts) std.debug.print("duel {d:.4} {s} {d}->{d} {s} {d:.2} at {d:.2} {d:.2} {d:.2}\n", .{ g.time, @tagName(e.kind), e.by, e.to, @tagName(e.act), e.strength, e.at.x, e.at.y, e.at.z });
 }
 
 fn ready(g: *Game) void {
@@ -205,6 +211,8 @@ fn ready(g: *Game) void {
     turns = @splat(0);
     swordanim.reset();
     swordfx.reset();
+    swordcloth.reset();
+    swordaudio.reset();
     clear(g);
 }
 
@@ -296,6 +304,8 @@ fn begin(g: *Game) void {
     match.begin();
     swordanim.reset();
     swordfx.reset();
+    swordcloth.reset();
+    swordaudio.reset();
 
     clear(g);
 
@@ -561,6 +571,8 @@ pub fn view(slot: u8) ?View {
 
 pub fn update(g: *Game, dt: f32) void {
     swordanim.update(g, dt);
+    swordaudio.update();
+    swordcloth.advance(dt);
     swordfx.update(g, dt);
 
     note.life = @max(0, note.life - dt);
@@ -772,6 +784,7 @@ pub fn env() void {
     const raw = std.c.getenv("DF_SWORD") orelse return;
 
     staged = true;
+    trace_contacts = std.c.getenv("DF_SWORDTRACE") != null;
     brawl = std.mem.eql(u8, std.mem.sliceTo(raw, 0), "brawl");
     auto = std.c.getenv("DF_SWORDAUTO") != null;
     if (std.c.getenv("DF_SWORD_FIRST") != null) settings.sword_first = true;

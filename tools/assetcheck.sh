@@ -40,6 +40,7 @@ import zipfile
 import zlib
 import io
 import tarfile
+import wave
 import subprocess
 import compression.zstd
 
@@ -272,9 +273,25 @@ for gun in sorted(guns):
 audio = source("audio.zig")
 clips = re.search(r"pub const Clip = enum \{(.*?)\};", audio, re.S).group(1)
 synthesized = {"horn", *re.findall(r"synthClip\(\.(\w+),", audio)}
+# These clips are compiled into the client. Follow the actual switch cases
+# so a loose sword sound such as sword_draw still needs its packaged OGG.
+sword_samples = re.search(r'fn swordSample\(.*?\n\}', audio, re.S).group(0)
+embedded = set(re.findall(r'\.(sword_\w+)\b', sword_samples))
 
 for clip in re.findall(r"^\s*(\w+),", clips, re.M):
     if clip in synthesized:
+        continue
+    if clip in embedded:
+        wav = os.path.join(client, "sworddata", "sfx", clip.removeprefix("sword_") + ".wav")
+        try:
+            with wave.open(wav, "rb") as stream:
+                params = stream.getparams()
+                if (params.nchannels, params.sampwidth, params.framerate) != (1, 2, 48000):
+                    errors.append(f"expected mono 16-bit 48 kHz PCM in {wav}")
+                if not params.nframes or len(stream.readframes(params.nframes)) != 2 * params.nframes:
+                    errors.append(f"empty or truncated sound in {wav}")
+        except (OSError, EOFError, wave.Error) as exc:
+            errors.append(f"invalid embedded sound {wav}: {exc}")
         continue
 
     want(f"sounds/{'switch' if clip == 'swap' else clip}.ogg", "sound")

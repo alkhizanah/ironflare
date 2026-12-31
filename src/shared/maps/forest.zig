@@ -802,6 +802,21 @@ fn settle(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
 }
 
 fn put(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
+    // Leave gaps in the path and meadow scatter without rerolling the grove.
+    const sites = @import("sites.zig");
+    const gap = switch (e) {
+        .stump => sites.has(x, z, &.{
+            .{ 31.5, -31.13 },  .{ 35.69, -37.87 }, .{ 44.99, -50.82 }, .{ 50.95, -44.01 },
+            .{ 53.32, -38.06 },
+        }),
+        .cooler => sites.has(x, z, &.{ .{ -67, -51.15 }, .{ -65.6, -56.84 } }),
+        .barrel => sites.has(x, z, &.{ .{ -52.7, -3.14 }, .{ -39.79, -10.23 }, .{ -60, 36.3 } }),
+        .bench => sites.has(x, z, &.{ .{ -26.97, -4.77 }, .{ 7.84, 54.14 } }),
+        else => false,
+    };
+
+    if (gap) return;
+
     b.put(kit.of(e), x, z, yaw, s);
 }
 
@@ -910,7 +925,6 @@ fn camp(b: *Builder) void {
 
     put(b, .lights, -38, 16, 0, 1);
     put(b, .lights, -30, 12, hp, 1);
-    put(b, .cordwood, -19.2, -5.3, 3.05, 1);
     put(b, .firewood, -70, -16, 0.3, 1);
 
     for ([_][3]f32{ .{ -20, 40, 0 }, .{ -12, 44, 0.3 }, .{ -4, 38, -0.4 } }) |p| {
@@ -1003,8 +1017,6 @@ fn campground(b: *Builder) void {
             const offset: f32 = if (e == .walltent) 4.25 else 3;
             put(b, .table, p[0] + offset * @cos(p[2]), p[1] - offset * @sin(p[2]), p[2], 1);
         }
-
-        if (i % 3 == 1) put(b, .cooler, p[0] - 2.5 * @cos(p[2]), p[1] + 2.5 * @sin(p[2]), 0.4, 1);
     }
 
     put(b, .firepit, cx, cz, 0, 1);
@@ -1012,7 +1024,6 @@ fn campground(b: *Builder) void {
     claim(cx, cz, 3);
     house(b, .outhouse, cx - 18, cz - 12, hp);
     put(b, .kiosk, cx + 10, cz + 4, 0.8, 1);
-    put(b, .firewood, cx - 18, cz + 14, 0.9, 1);
     put(b, .lights, cx, cz + 7, 0, 1);
 }
 
@@ -1676,17 +1687,13 @@ fn scenery(b: *Builder) void {
 
     for ([_][4]f32{ .{ 5.5, -19.5, 1.45, 0 }, .{ -1.8, -14.6, 1.3, 1 }, .{ -11, -27.2, 1.4, 2 } }) |p| put(b, .birch, p[0], p[1], p[3] * 1.7, p[2]);
 
-    for ([_][3]f32{ .{ 43.6, -36.2, 0.7 }, .{ 47.2, -34.8, 0.62 }, .{ 49.4, -38.2, 0.72 }, .{ 33.5, -33.5, 0.72 }, .{ 25.8, -31.9, 0.92 }, .{ 26.6, -29.4, 1.0 } }) |p| put(b, .stump, p[0], p[1], p[0], p[2]);
-
     put(b, .birch, 39, -21.5, 0.8, 2.1);
-    put(b, .barrel, -26.45, -6.9, 0.4, 1);
     put(b, .barrel, 40.45, -29.25, 0.7, 0.95);
     put(b, .bush, 28.8, -66.7, 1.1, 0.5);
     put(b, .pine, -33.7, 50.3, 0.7, 1);
     put(b, .cordwood, 35, -60.6, 0.35, 1.1);
 
     sink(b, .boulder, 41.5, -58.6, 0.7, 1.0, 0.3);
-    put(b, .fence, -9.7, -10.3, -0.88, 1);
     sink(b, .spire, 57.6, 31.6, 0.9, 0.94, 0.85);
     sink(b, .rock, 56.6, 29.8, 2.1, 1.12, 0.37);
 

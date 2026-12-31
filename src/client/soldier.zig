@@ -2162,7 +2162,11 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
             bones = outfit.boneMatrices;
             if (swordmode.active() and r.phase == .main) r.actor_burst = @import("swordfx.zig").lit(pos) orelse @splat(@splat(0));
+            if (swords[n]) |slot| {
+                if (r.phase == .main) r.cloth_mark = @import("swordcloth.zig").project(slot);
+            }
             r.drawModel(outfit, world);
+            r.cloth_mark = @splat(@splat(0));
             r.actor_burst = @splat(@splat(0));
 
             if (dressed) undress(r);

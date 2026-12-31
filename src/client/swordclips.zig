@@ -162,3 +162,50 @@ pub fn mix(a: *Pose, b: *const Pose, k: f32) void {
     for (&a.turns, b.turns) |*q, to| q.* = between(q.*, to, k);
     if (k > 0.5) a.planted = b.planted;
 }
+
+test "kit retarget is finite and normalized at 30, 60 and 120 Hz" {
+    try std.testing.expectEqualStrings("SWC1", raw[0..4]);
+    for ([_]u8{ 0, 1 }) |kit| {
+        for (std.enums.values(Id)) |id| {
+            const e = find(id, kit);
+            try std.testing.expect(e.frames > 1 and e.at + stride * e.frames <= raw.len);
+            for ([_]usize{ 30, 60, 120 }) |hz| {
+                for (0..1 + (e.frames - 1) * hz / 60) |frame| {
+                    var p: Pose = undefined;
+                    const time = @as(f32, @floatFromInt(frame)) / @as(f32, @floatFromInt(hz));
+                    sample(id, kit, time, false, &p);
+                    try std.testing.expect(@abs(p.hip.x) < 2 and @abs(p.hip.z) < 2 and @abs(p.hip.y) < 2);
+                    for (p.turns) |q| {
+                        try std.testing.expectApproxEqAbs(@as(f32, 1), q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w, 0.00001);
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "kit retarget finisher releases foot locks in the flip and compresses on landing" {
+    for ([_]u8{ 0, 1 }) |kit| {
+        var air: Pose = undefined;
+        var land: Pose = undefined;
+        sample(.finisher, kit, 0.31, false, &air);
+        sample(.finisher, kit, 0.54, false, &land);
+        try std.testing.expect(!air.planted[0] and !air.planted[1]);
+        try std.testing.expect(air.hip.y > 1.18 and land.hip.y < 0.75);
+        try std.testing.expect(air.hip.y - land.hip.y > 0.58);
+    }
+}
+
+test "kit retarget keeps the held guard loop seamless" {
+    for ([_]u8{ 0, 1 }) |kit| {
+        var start: Pose = undefined;
+        var end: Pose = undefined;
+        sample(.block, kit, 1, false, &start);
+        sample(.block, kit, length(.block, kit), false, &end);
+        try std.testing.expectApproxEqAbs(start.hip.y, end.hip.y, 0.001);
+        for (start.turns, end.turns) |a, b| {
+            const dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+            try std.testing.expect(@abs(dot) > 0.99999);
+        }
+    }
+}

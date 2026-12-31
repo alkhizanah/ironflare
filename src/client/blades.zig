@@ -699,7 +699,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     r.blade_look = .{ 4 / step, 0.38, 1.24, if (bigground.active()) 1 else if (terrain.current == .forest) 0 else 2 };
     r.blade_tone = tone();
 
+    r.grass_contact = @import("downwash.zig").grass();
     drawBlades(r, eye, shown[0..n]);
+    r.endGrassContact();
 
     r.flora_blade = false;
     r.setSway(0);

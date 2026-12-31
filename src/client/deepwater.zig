@@ -78,6 +78,9 @@ pub fn dull(id: anytype) f32 {
 }
 
 fn inView() bool {
+    // The Low surface shader blends to the charted sea by 120 m.
+    // When a 128 m neighbourhood is dry, neither scene texture can be used.
+    if (strain.plain and !@import("bigground.zig").nearSea(gfx.cullEye())) return false;
     const basins: []const [3]f32 = switch (shared.terrain.current) {
         .desert => &.{.{ -58, 57, 30 }},
         .japan => &.{.{ -24, -29, 22 }},
@@ -216,7 +219,7 @@ pub fn drop() void {
 pub fn send(sh: rl.Shader, view: rlgl.Matrix) void {
     const near: f32 = @floatCast(rlgl.rlGetCullDistanceNear());
     const far: f32 = @floatCast(rlgl.rlGetCullDistanceFar());
-    const clip = [4]f32{ near, far, if (fresh) 1 else 0, 0 };
+    const clip = [4]f32{ near, far, if (fresh) 1 else 0, if (strain.plain) 1 else 0 };
     const slots = [2]c_int{ colour_slot, depth_slot };
 
     rlgl.rlDrawRenderBatchActive();

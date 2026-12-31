@@ -5,21 +5,24 @@ const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const assets = @import("assets.zig");
 const mesh = @import("mesh.zig");
+const stringfx = @import("stringfx.zig");
+const palette = @import("courtstyle.zig");
+const Bend = stringfx.Bend;
 const tennis = @import("tennis.zig");
 
 const math = shared.math;
 const Vec3 = math.Vec3;
 const Basis = mesh.Basis;
 
-const half_wide: f32 = 0.108;
-const half_long: f32 = 0.142;
-const middle: f32 = -0.415;
+pub const half_wide: f32 = 0.108;
+pub const half_long: f32 = 0.142;
+pub const middle: f32 = -0.415;
 const power: f32 = 2.15;
 const mains = 22;
 const crosses = 21;
-const lines = mains + crosses;
+pub const lines = mains + crosses;
 const sides = 3;
-const bent_parts = 10;
+pub const bent_parts = 10;
 const near_r: f32 = 0.0005;
 const far_r: f32 = 0.00105;
 const close_px: f32 = 420;
@@ -42,7 +45,7 @@ const Bed = struct {
         return lines * (b.parts + 1) * sides;
     }
 
-    fn lay(b: *const Bed, push: f32) void {
+    fn lay(b: *const Bed, bend: Bend) void {
         var n: usize = 0;
 
         for (0..lines) |i| {
@@ -55,7 +58,7 @@ const Bed = struct {
                 const k = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(b.parts));
                 const y = std.math.lerp(l.a[0], l.b[0], k);
                 const z = std.math.lerp(l.a[1], l.b[1], k);
-                const at: Vec3 = .{ .x = push * sag(y, z), .y = y, .z = middle + z };
+                const at: Vec3 = .{ .x = bend.depth(y, z), .y = y, .z = middle + z };
 
                 for (0..sides) |s| {
                     const ang = @as(f32, @floatFromInt(s)) / sides * std.math.tau;
@@ -91,7 +94,20 @@ fn line(i: usize) Line {
     return .{ .a = .{ -y, z }, .b = .{ y, z } };
 }
 
-fn sag(y: f32, z: f32) f32 {
+pub fn strand(i: usize, sparse: bool) Line {
+    if (!sparse) return line(i);
+    const h = @as(f32, @floatFromInt(i % loose_lines)) - 5;
+    if (i < loose_lines) {
+        const y = loose_main * h;
+        const z = half_long * std.math.pow(f32, @max(0, 1 - std.math.pow(f32, @abs(y) / half_wide, power)), 1 / power);
+        return .{ .a = .{ y, -z }, .b = .{ y, z } };
+    }
+    const z = loose_cross * h;
+    const y = half_wide * std.math.pow(f32, @max(0, 1 - std.math.pow(f32, @abs(z) / half_long, power)), 1 / power);
+    return .{ .a = .{ -y, z }, .b = .{ y, z } };
+}
+
+pub fn sag(y: f32, z: f32) f32 {
     const rho = std.math.pow(f32, std.math.pow(f32, @abs(y) / half_wide, power) + std.math.pow(f32, @abs(z) / half_long, power), 1 / power);
 
     if (rho >= 1) return 0;
@@ -112,7 +128,7 @@ fn build(parts: usize, r: f32, moving: bool) ?Bed {
     m.colors = @ptrCast(rl.MemAlloc(@intCast(n * 4)) orelse return null);
     m.indices = @ptrCast(@alignCast(rl.MemAlloc(@intCast(tris * 6)) orelse return null));
 
-    bed.lay(0);
+    bed.lay(.{});
 
     for (0..n) |i| {
         m.vertices[i * 3 ..][0..3].* = Bed.spots[i];
@@ -156,6 +172,73 @@ fn load() void {
     ready = true;
     still = .{ build(1, near_r, false), build(1, far_r, false) };
     bouncy = build(bent_parts, near_r, true);
+}
+
+// Orbit and Manta carry real diagonal wires in the last contiguous range
+// of each authored mesh. Keep only that range before the GLB CPU copy is
+// discarded. Contact touches one position VBO, never the frame or its UVs.
+const WireRange = struct {
+    buffer: u32 = 0,
+    offset: c_int = 0,
+    centre_z: f32 = middle,
+    n: usize = 0,
+    rest: [1122][3]f32 = undefined,
+    bend: Bend = .{},
+
+    fn set(w: *WireRange, next: Bend) void {
+        if (w.n == 0 or (w.bend.push == 0 and next.push == 0) or std.meta.eql(w.bend, next)) return;
+        w.bend = next;
+        const size: c_int = @intCast(w.n * @sizeOf([3]f32));
+        if (next.push == 0) {
+            rlgl.rlUpdateVertexBuffer(w.buffer, &w.rest, size, w.offset);
+            return;
+        }
+        for (w.rest[0..w.n], 0..) |xyz, i| {
+            moving_wires[i] = .{ xyz[0] + next.depth(xyz[1], xyz[2] - w.centre_z), xyz[1], xyz[2] };
+        }
+        rlgl.rlUpdateVertexBuffer(w.buffer, &moving_wires, size, w.offset);
+    }
+};
+
+var inserts: [2][3]WireRange = @splat(@splat(.{}));
+var moving_wires: [1122][3]f32 = undefined;
+
+pub fn rememberInsert(file: []const u8, level: usize, model: rl.Model) void {
+    const index: usize = if (std.mem.eql(u8, file, "Racket_Orbit")) 0 else if (std.mem.eql(u8, file, "Racket_Manta")) 1 else return;
+    const w = &inserts[index][level];
+    w.n = 0;
+    if (model.meshCount != 1) return;
+    const m = model.meshes[0];
+    if (m.vertices == null or m.vboId == null or m.vboId[0] == 0) return;
+    const n: usize = @intCast(m.vertexCount);
+    var begin = n;
+    while (begin > 0) {
+        const vertex = m.vertices[(begin - 1) * 3 ..][0..3];
+        if (@abs(vertex[0]) > 0.0026 or vertex[2] > -0.28) break;
+        begin -= 1;
+    }
+    if (n - begin < 6 or n - begin > w.rest.len) return;
+    w.n = n - begin;
+    w.centre_z = if (index == 1) middle - 0.010 else middle;
+    w.buffer = m.vboId[0];
+    w.offset = @intCast(begin * @sizeOf([3]f32));
+    w.bend = .{};
+    for (w.rest[0..w.n], begin..) |*xyz, i| xyz.* = m.vertices[i * 3 ..][0..3].*;
+}
+
+pub fn bendInsert(slot: usize, origin: Vec3, basis: Basis, own: bool, near: bool) void {
+    const style = tennis.racketStyle(slot);
+    if (palette.legacy or (style != 2 and style != 3)) return;
+    const guns = @import("gunart.zig");
+    if (guns.classicStrings(slot)) return;
+    const set = &inserts[style - 2];
+    const pixels = gfx.pixelSize(origin, 0.5);
+    const level: usize = if (own or (near and pixels >= guns.near_pixels)) 0 else if (pixels >= guns.middle_pixels) 1 else 2;
+    const w = if (set[level].n != 0) &set[level] else &set[0];
+    if (slot == tennis.state.hit_by and tennis.state.hit_age < 0.13) {
+        const response = stringfx.observe(slot, origin, basis, own, false, pressed(slot, basis));
+        w.set(response.bend);
+    } else w.set(.{});
 }
 
 const manta_style = 3;
@@ -247,7 +330,32 @@ fn facets(r: *gfx.Renderer, slot: usize, at: Vec3, b: Basis) void {
 
 var prism_texture: ?rl.Texture2D = null;
 
+pub fn prepare() void {
+    if (palette.legacy) return;
+    stringfx.prepare();
+    if (glint_texture == null) glint_texture = facetTexture();
+    if (assets.mobile) {
+        if (weave == null) loadCards();
+    } else if (!ready) load();
+}
+
 pub fn dropPrism() void {
+    stringfx.unload();
+    for (&inserts) |*levels| for (levels) |*w| w.set(.{});
+    hung = 0;
+    if (glint_texture) |tex| rl.UnloadTexture(tex);
+    glint_texture = null;
+    if (weave) |tex| rl.UnloadTexture(tex);
+    weave = null;
+    if (taut) |m| rl.UnloadMesh(m);
+    if (bowed) |m| rl.UnloadMesh(m);
+    taut = null;
+    bowed = null;
+    for (still) |bed| if (bed) |b| rl.UnloadModel(b.model);
+    if (bouncy) |b| rl.UnloadModel(b.model);
+    still = @splat(null);
+    bouncy = null;
+    ready = false;
     if (prism_texture) |tex| rl.UnloadTexture(tex);
     prism_texture = null;
 }
@@ -344,15 +452,17 @@ fn strike(r: *gfx.Renderer, slot: usize, origin: Vec3, b: Basis) void {
 
 pub fn draw(r: *gfx.Renderer, slot: usize, origin: Vec3, basis: Basis, own: bool) void {
     if (r.phase == .shadow) return;
-    defer strike(r, slot, origin, basis);
-    if (!@import("gunart.zig").classicStrings(slot)) {
+    const classic = @import("gunart.zig").classicStrings(slot);
+    const response = if (r.phase == .main) stringfx.observe(slot, origin, basis, own, classic, pressed(slot, basis)) else stringfx.Reaction{ .bend = .{ .push = pressed(slot, basis) } };
+    defer if (palette.legacy) strike(r, slot, origin, basis) else if (!assets.mobile or !classic) stringfx.draw(r, slot, response);
+    if (!classic) {
         if (r.phase == .main and slot < tennis.state.swings.len and tennis.racketStyle(slot) == manta_style) facets(r, slot, origin, basis);
         return;
     }
 
     if (assets.mobile) {
         if (r.phase == .main and hung < queue.len) {
-            queue[hung] = .{ .at = origin, .basis = basis, .push = pressed(slot, basis), .own = own };
+            queue[hung] = .{ .at = origin, .basis = basis, .response = response, .own = own, .slot = slot };
             hung += 1;
         }
 
@@ -361,19 +471,20 @@ pub fn draw(r: *gfx.Renderer, slot: usize, origin: Vec3, basis: Basis, own: bool
 
     if (!ready) load();
 
-    const push = pressed(slot, basis);
+    const push = response.bend.push;
     const close = own or gfx.pixelSize(origin, 0.68) > close_px;
     const at = mesh.transform(origin, basis, 1);
 
     if (@abs(push) > 0.0006) {
         if (bouncy) |*b| {
             b.r = if (close) near_r else far_r;
-            b.lay(push);
+            b.lay(response.bend);
 
             const m = b.model.meshes[0];
 
+            // The wire cross sections keep their authored orientation.
+            // Only their centres change as the string bed flexes.
             rl.UpdateMeshBuffer(m, 0, &Bed.spots, @intCast(b.count() * 12), 0);
-            rl.UpdateMeshBuffer(m, 2, &Bed.turns, @intCast(b.count() * 12), 0);
             rlgl.rlDisableBackfaceCulling();
             r.drawModelLit(b.model, at);
             rlgl.rlEnableBackfaceCulling();
@@ -392,7 +503,7 @@ pub fn draw(r: *gfx.Renderer, slot: usize, origin: Vec3, basis: Basis, own: bool
 const page_wide = 256;
 const page_tall = 512;
 const page_levels = 10;
-const loose_lines = 11;
+pub const loose_lines = 11;
 const loose_main: f32 = 0.0216;
 const loose_cross: f32 = 0.0258;
 const loose_r: f32 = 0.0022;
@@ -400,7 +511,7 @@ const card_wide = 10;
 const card_tall = 12;
 const card_spots = (card_wide + 1) * (card_tall + 1);
 
-const Hung = struct { at: Vec3, basis: Basis, push: f32, own: bool };
+const Hung = struct { at: Vec3, basis: Basis, response: stringfx.Reaction, own: bool, slot: usize };
 const Part = enum { beyond, rest, held };
 
 var queue: [tennis.slots + 1]Hung = undefined;
@@ -447,19 +558,22 @@ pub fn finish(r: *gfx.Renderer, eye: Vec3, part: Part) void {
     hung = kept;
 }
 
+fn loadCards() void {
+    weave = paint();
+    taut = card(1, 1, false);
+    bowed = card(card_wide, card_tall, true);
+}
+
 fn drawCard(r: *gfx.Renderer, h: Hung) void {
-    if (weave == null) {
-        weave = paint();
-        taut = card(1, 1, false);
-        bowed = card(card_wide, card_tall, true);
-    }
+    if (weave == null) loadCards();
+    defer stringfx.draw(r, h.slot, h.response);
 
     const calm = taut orelse return;
     const moving = bowed orelse return;
-    const pushed = @abs(h.push) > 0.0006;
+    const pushed = @abs(h.response.bend.push) > 0.0006;
 
     if (pushed) {
-        layCard(card_wide, card_tall, h.push);
+        layCard(card_wide, card_tall, h.response.bend);
         rl.UpdateMeshBuffer(moving, 0, &bow, @sizeOf(@TypeOf(bow)), 0);
     }
 
@@ -483,7 +597,7 @@ fn drawCard(r: *gfx.Renderer, h: Hung) void {
     rlgl.rlPopMatrix();
 }
 
-fn layCard(wide: usize, tall: usize, push: f32) void {
+fn layCard(wide: usize, tall: usize, bend: Bend) void {
     const n = (wide + 1) * (tall + 1);
 
     for (0..n) |i| {
@@ -492,7 +606,7 @@ fn layCard(wide: usize, tall: usize, push: f32) void {
         const y = (u * 2 - 1) * half_wide;
         const z = (v * 2 - 1) * half_long;
 
-        bow[i] = .{ push * sag(y, z), y, middle + z };
+        bow[i] = .{ bend.depth(y, z), y, middle + z };
         bow[n + i] = bow[i];
     }
 }
@@ -512,7 +626,7 @@ fn card(wide: usize, tall: usize, moving: bool) ?rl.Mesh {
     m.colors = @ptrCast(rl.MemAlloc(@intCast(n * 4)) orelse return null);
     m.indices = @ptrCast(@alignCast(rl.MemAlloc(@intCast(tris * 6)) orelse return null));
 
-    layCard(wide, tall, 0);
+    layCard(wide, tall, .{});
 
     for (0..n) |i| {
         const side: f32 = if (i < half) 1 else -1;
@@ -634,4 +748,27 @@ test "strings end on the frame and give most in the middle" {
 
     try std.testing.expect(sag(0, 0) == 1);
     try std.testing.expect(sag(0.06, 0) < 0.8);
+}
+
+test "only the embedded string vertex suffix is retained from a racket mesh" {
+    var coords: [8][3]f32 = .{
+        .{ 0.009, 0.11, -0.415 }, .{ 0.009, 0.108, -0.414 },
+        .{ 0.001, -0.09, -0.50 }, .{ 0.001, -0.09, -0.50 },
+        .{ 0.001, -0.09, -0.50 }, .{ 0.001, 0.09, -0.33 },
+        .{ 0.001, 0.09, -0.33 },  .{ 0.001, 0.09, -0.33 },
+    };
+    var buffer = [_]c_uint{37};
+    var part = std.mem.zeroes(rl.Mesh);
+    part.vertexCount = coords.len;
+    part.vertices = @ptrCast(&coords);
+    part.vboId = &buffer;
+    var model = std.mem.zeroes(rl.Model);
+    model.meshCount = 1;
+    model.meshes = &part;
+    const w = &inserts[0][0];
+    defer w.n = 0;
+    rememberInsert("Racket_Orbit", 0, model);
+    try std.testing.expectEqual(@as(usize, 6), w.n);
+    try std.testing.expectEqual(@as(c_int, 24), w.offset);
+    try std.testing.expectEqualSlices([3]f32, coords[2..], w.rest[0..w.n]);
 }

@@ -54,6 +54,7 @@ pub fn tick(g: *const game_mod.Game, dt: f32) void {
         if (!own and (assets.mobile or v.pos.distance(g.player.pos) > others_reach)) continue;
         if (!v.alive() or !v.grounded or @abs(v.speed) < from_speed or shared.longtravel.is(v.kind)) continue;
 
+        if (v.marine.contact != 0 or v.marine.support > 0) continue;
         throwUp(v.*, i, own, dt);
     }
 }
@@ -71,6 +72,10 @@ fn age(bits: []Bit, dt: f32, drag: f32, fall: f32) void {
 
 fn throwUp(v: vehicle.Vehicle, i: usize, own: bool, dt: f32) void {
     const speed = @abs(v.speed);
+    // Damp sand stops throwing dust before the tyres reach the surf.
+    // Shorten its travel too, so the dry plume stays on the beach.
+    const dry: f32 = if (vehicle.amphibious.enabled(&v)) terrain.smooth(0.40, 1.5, v.pos.y - v.marine.level) else 1;
+    if (dry < 0.04) return;
     const growth = bigground.growthAt(v.pos.x, v.pos.z);
     const loose: f32 = switch (growth) {
         .stony => 0.12,
@@ -94,14 +99,14 @@ fn throwUp(v: vehicle.Vehicle, i: usize, own: bool, dt: f32) void {
             const w = n % wheels;
             const front = n >= wheels;
             const at = wheelSpot(v, w, front);
-            const life = 0.5 + 0.55 * k + rand() * 0.25;
+            const life = (0.5 + 0.55 * k + rand() * 0.25) * (0.46 + 0.54 * dry);
 
-            clouds[next_cloud] = .{ .pos = at, .prev = at, .vel = v.forward().scale(v.speed * (0.74 + rand() * 0.12)).add(v.right().scale(outward(v, w) * (1.2 + 2.6 * k) + spread(0.7))).add(.{ .y = 0.5 + 1.3 * k * rand() }), .tint = dustTint(growth), .age = 0, .life = life, .size = (if (front) @as(f32, 0.28) else 0.46) * (1 + 0.9 * k) * (0.45 + 0.55 * loose), .own = own };
+            clouds[next_cloud] = .{ .pos = at, .prev = at, .vel = v.forward().scale(v.speed * (0.39 + 0.35 * dry + rand() * 0.12)).add(v.right().scale(outward(v, w) * (1.2 + 2.6 * k) + spread(0.7))).add(.{ .y = 0.5 + 1.3 * k * rand() }), .tint = dustTint(growth), .age = 0, .life = life, .size = (if (front) @as(f32, 0.28) else 0.46) * (1 + 0.9 * k) * (0.45 + 0.55 * loose) * dry, .own = own };
             next_cloud = (next_cloud + 1) % cloud_cap;
         }
     }
 
-    if (stone_wait[i] <= 0) {
+    if (stone_wait[i] <= 0 and dry > 0.5) {
         stone_wait[i] = (if (own) @as(f32, 0.09) - 0.065 * @min(k, 1) else 0.12) / @max(loose, 0.3);
         side_now = (side_now + 1) % wheels;
 
@@ -109,7 +114,7 @@ fn throwUp(v: vehicle.Vehicle, i: usize, own: bool, dt: f32) void {
         const shade = 0.55 + rand() * 0.5;
         const tint = stoneTint(growth);
 
-        stones[next_stone] = .{ .pos = at, .prev = at, .vel = v.forward().scale(v.speed * (0.78 + rand() * 0.22)).add(v.right().scale(outward(v, side_now) * (1 + 3.4 * k * rand()) + spread(0.8))).add(.{ .y = 1.2 + (1.6 + 2.2 * k) * rand() }), .tint = .{ tint[0] * shade, tint[1] * shade, tint[2] * shade }, .age = 0, .life = 0.55 + rand() * 0.25, .size = 0.025 + rand() * 0.035, .own = own };
+        stones[next_stone] = .{ .pos = at, .prev = at, .vel = v.forward().scale(v.speed * (0.46 + 0.32 * dry + rand() * 0.22)).add(v.right().scale(outward(v, side_now) * (1 + 3.4 * k * rand()) + spread(0.8))).add(.{ .y = 1.2 + (1.6 + 2.2 * k) * rand() }), .tint = .{ tint[0] * shade, tint[1] * shade, tint[2] * shade }, .age = 0, .life = 0.55 + rand() * 0.25, .size = (0.025 + rand() * 0.035) * dry, .own = own };
         next_stone = (next_stone + 1) % stone_cap;
     }
 }
@@ -181,7 +186,7 @@ pub fn draw(fx: fxs.Fx, v: fxs.View, g: *const game_mod.Game) void {
 }
 
 fn belt(fx: fxs.Fx, v: fxs.View, r: vehicle.Vehicle, alpha: f32) void {
-    if (belt_reach == 0 or !r.grounded) return;
+    if (belt_reach == 0 or !r.grounded or r.marine.contact != 0 or r.marine.support > 0) return;
 
     const k = speedfx.smoothstep(16, 48, @abs(r.speed));
 

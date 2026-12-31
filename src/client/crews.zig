@@ -810,6 +810,10 @@ fn hunt(g: *Game, j: *Job, from: Vec3, me: guided.Target) void {
 }
 
 pub fn roadBlocked(pos: Vec3, yaw: f32, far: f32, half_width: f32) bool {
+    return pathBlocked(pos, yaw, far, half_width, false);
+}
+
+fn pathBlocked(pos: Vec3, yaw: f32, far: f32, half_width: f32, amphibious: bool) bool {
     const dir = math.flatDir(yaw);
     const eye = pos.add(.{ .y = 0.9 });
 
@@ -821,11 +825,13 @@ pub fn roadBlocked(pos: Vec3, yaw: f32, far: f32, half_width: f32) bool {
 
     for ([_]f32{ 0.35, 0.7, 1 }) |k| {
         const p = pos.add(dir.scale(far * k));
-        const y = terrain.tread(p.x, p.z);
+        var y = terrain.tread(p.x, p.z);
 
         if (lava.closes(p.x, p.z) and terrain.footing(p.x, p.z) != .deck) return true;
         if (terrain.waterSurface(p.x, p.z)) |surface| {
-            if (y < surface - 0.45 and terrain.footing(p.x, p.z) != .deck) return true;
+            if (amphibious) {
+                y = @max(y, surface);
+            } else if (y < surface - 0.45 and terrain.footing(p.x, p.z) != .deck) return true;
         }
 
         if (@abs(y - last) > far * 0.35 * 0.55) return true;
@@ -883,7 +889,8 @@ fn drive(g: *Game, j: *Job, pos: Vec3, yaw: f32, speed: f32, dt: f32, most: f32,
         j.road_blocked = true;
         const far = 8 + @abs(speed) * 0.65;
         for ([_]f32{ 0, 0.32, -0.32, 0.7, -0.7, 1.15, -1.15 }) |turn| {
-            if (roadBlocked(pos, want + turn * j.hand, far, half_width)) continue;
+            const floating = me == .vehicle and me.vehicle < g.vehicles.len and !g.vehicles[me.vehicle].twoWheeled();
+            if (pathBlocked(pos, want + turn * j.hand, far, half_width, floating)) continue;
             j.road_turn = turn * j.hand;
             j.road_blocked = false;
             break;
@@ -953,7 +960,7 @@ fn chauffeur(g: *Game, i: usize, dt: f32) void {
 
     const wet = terrain.waterSurface(v.pos.x, v.pos.z) != null and terrain.height(v.pos.x, v.pos.z) < v.pos.y - 1;
 
-    if (wet) return driving.harm(g, i, 1e6, v.pos, shared.battle.nobody);
+    if (wet and v.twoWheeled()) return driving.harm(g, i, 1e6, v.pos, shared.battle.nobody);
     if (j.stuck > 3) return recallFar(g, .car, i);
 
     const hands = drive(g, j, v.pos, v.yaw, v.speed, dt, if (v.twoWheeled()) 22 else 26, .{ .vehicle = @intCast(i) });

@@ -230,7 +230,12 @@ pub const Fx = struct {
         }
 
         for (g.vehicles, 0..) |car, i| {
-            if (g.racing or !car.alive() or !(car.boosting or car.boost_start > 0) or shared.longtravel.is(car.kind)) continue;
+            if (g.racing or !car.alive()) continue;
+            if (!car.twoWheeled() and @import("battle.zig").active()) {
+                if (car.exhaust_heat > 0) battleBurn(fx, v, g, car);
+                continue;
+            }
+            if ((!car.boosting and car.boost_start <= 0) or shared.longtravel.is(car.kind)) continue;
 
             if (!car.twoWheeled()) nitro(fx, v, g, car) else if (!g.racing or !brawlpose.attacking(i)) exhaust(fx, v, g, car);
         }
@@ -690,6 +695,39 @@ fn exhaust(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehicle
 
         sprite(fx, v, at, size * 1.5, mix3(.{ 255, 150, 40 }, .{ 190, 40, 10 }, u), 0.5 * (1 - u));
         sprite(fx, v, at, size * 0.7, mix3(.{ 190, 215, 255 }, .{ 255, 190, 80 }, @min(1, u * 2)), 0.9 * (1 - u));
+    }
+}
+
+fn battleBurn(fx: Fx, v: View, g: *const game_mod.Game, car: shared.vehicle.Vehicle) void {
+    const distance = car.pos.distance(v.eye);
+    if (distance > 115 or !v.visible(car.pos, 5)) return;
+
+    const shell = vehicleart.shellPose(car, g.accumulator / shared.movement.dt);
+    const heat = car.exhaust_heat;
+    const length = (0.43 + 0.56 * shared.math.clamp01(@abs(car.speed) / 57)) * heat;
+    const close = distance < 28;
+    const blue = [3]f32{ 32, 93, 255 };
+    const ice = [3]f32{ 144, 226, 255 };
+
+    for (0..4) |i| {
+        const socket = @import("nitrofx.zig").battleSocket(car.kind, i, shell.pos, shell.basis) orelse break;
+        const tip = socket.tip;
+        const phase = @as(f32, @floatFromInt(i)) * 2.71;
+        const pulse = 0.94 + 0.058 * @sin(g.time * 41 + phase) + 0.039 * @sin(g.time * 73 - phase);
+        const tail = tip.add(socket.way.scale(length * pulse)).add(shell.basis.y.scale(0.021 * heat * @sin(g.time * 24 + phase)));
+        sprite(fx, v, tip, 0.127, ice, heat * 0.87);
+        ribbon(fx, v, tip, tail, 0.155, 0.014, blue, heat * 0.81, 0);
+        if (!close) continue;
+
+        sprite(fx, v, tip, 0.30, blue, 0.25 * heat);
+        sprite(fx, v, tip.add(socket.way.scale(0.025)), 0.087, .{ 245, 253, 255 }, heat);
+        ribbon(fx, v, tip, tip.lerp(tail, 0.75), 0.084, 0.012, ice, 0.78 * heat, 0);
+        ribbon(fx, v, tip, tip.lerp(tail, 0.44), 0.042, 0.005, .{ 235, 251, 255 }, heat * 0.75, 0);
+        const age = @mod(g.time * 3.6 + phase, 1.0);
+        if (age > 0.38) {
+            const mote = tip.lerp(tail, 0.47 + age).add(shell.basis.x.scale(0.055 * @sin(phase + age))).add(shell.basis.y.scale(0.11 * age * age));
+            sprite(fx, v, mote, 0.027, ice, heat * (1 - age));
+        }
     }
 }
 

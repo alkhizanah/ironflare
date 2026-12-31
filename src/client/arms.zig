@@ -365,7 +365,7 @@ pub fn loose(k: usize, kind: smoketrail.Kind, front: Vec3, rear: Vec3, dir: Vec3
     shots[k].met = true;
     if (kind == .car or kind == .bike or kind == .shell) {
         shots[k].rail = dir;
-        shots[k].root = rear.sub(dir.scale(0.09));
+        shots[k].root = rear;
         shots[k].root_vel = vel;
     }
     launchfx.fire(kind, front, rear, dir, vel, 1, own);
@@ -425,12 +425,17 @@ const FlightPose = struct {
 fn flightPose(s: *const Shot) FlightPose {
     const current_pose = FlightPose{ .at = s.m.pos, .dir = s.m.vel.normalize() };
     const rail = s.rail orelse return current_pose;
-    const duration: f32 = if (s.rocket) 0.055 else 0.115;
+    // A short powered slide along the actual bore, then blend continuously
+    // onto the authoritative trajectory. Trail and nozzle use this same pose.
+    const duration: f32 = if (s.rocket) 0.132 else 0.184;
     if (s.m.lived >= duration) return current_pose;
 
-    const t = math.clamp01(s.m.lived / duration);
+    const slide: f32 = if (s.rocket) 0.042 else 0.060;
+    const t = math.clamp01((s.m.lived - slide) / (duration - slide));
     const u = t * t * (3 - 2 * t);
-    const start = s.root.add(s.root_vel.scale(s.m.lived)).add(rail.scale(missileart.missile_tail * s.size));
+    const along = s.m.lived / slide;
+    const travel = if (along < 1) 1.25 * along * along else 1.25 + 2.5 * (along - 1);
+    const start = s.root.add(s.root_vel.scale(s.m.lived)).add(rail.scale(missileart.missile_tail * s.size + travel));
     return .{ .at = start.lerp(current_pose.at, u), .dir = rail.lerp(current_pose.dir, u).normalize() };
 }
 
@@ -570,9 +575,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
     if (r.phase == .shadow) return;
 
     for (shots) |s| {
-        if (!s.m.active or !gfx.sphereVisible(s.m.pos, 3) or s.m.pos.distance(eye) > missile_seen) continue;
-
+        if (!s.m.active) continue;
         const pose = flightPose(&s);
+        if (!gfx.sphereVisible(pose.at, 3) or pose.at.distance(eye) > missile_seen) continue;
         missileart.fly(r, .{ .shape = missileart.shapeOf(s.from, s.rocket), .pos = pose.at, .along = pose.dir, .turn = s.m.lived * 0.7, .scale = s.size, .steer = s.steer, .burn = heatOf(s) }, eye);
     }
 }

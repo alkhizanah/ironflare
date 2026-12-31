@@ -176,7 +176,7 @@ pub fn build(b: *std.Build) void {
 
     addZstd(b, match_mod);
 
-    b.step("matchsim", "Play offline bot matches with no window and check how the bots move (DF_MATCHSIM=<matches> for full matches with coordinates)").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = match_mod, .filters = &.{ "offline bot matches", "survival", "tennis", "points" } })).step);
+    b.step("matchsim", "Play offline bot matches with no window and check how the bots move (DF_MATCHSIM=<matches> for full matches with coordinates)").dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = match_mod, .filters = &.{ "offline bot matches", "survival", "tennis", "points", "courtstyle.", "courtaudio.", "silk.", "downwash.", "stringfx." } })).step);
 
     const battle_mod = b.createModule(.{
         .root_source_file = b.path("src/client/battlesim.zig"),
@@ -189,7 +189,7 @@ pub fn build(b: *std.Build) void {
 
     addZstd(b, battle_mod);
 
-    const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{ "battle matches", "slanted island wall", "a fresh start", "vehicle optics", "sword controls" } }));
+    const battle_sim = b.addRunArtifact(b.addTest(.{ .root_module = battle_mod, .filters = &.{ "battle matches", "slanted island wall", "a fresh start", "vehicle optics", "sword controls", "sword wind-up", "sweep:", "kit retarget" } }));
 
     battle_sim.has_side_effects = true;
     b.step("battlesim", "Play whole Battle matches with no window (DF_BATTLESIM=<matches per map>)").dependOn(&battle_sim.step);

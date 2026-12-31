@@ -15,6 +15,7 @@ const sound = @import("audio.zig");
 const vehicleart = @import("vehicleart.zig");
 const pvs = @import("pvs.zig");
 const fx = @import("fx.zig");
+const carwake = @import("carwake.zig");
 const reach = 44.0;
 
 fn capacity(comptime name: []const u8) usize {
@@ -127,11 +128,13 @@ fn makeAtlas() rl.Texture2D {
 }
 
 pub fn reset() void {
+    carwake.reset();
     state = .{};
     if (terrain.sea() != null and atlas == null) atlas = makeAtlas();
 }
 
 pub fn deinit() void {
+    carwake.reset();
     if (atlas) |t| rl.UnloadTexture(t);
     atlas = null;
     state = .{};
@@ -265,8 +268,19 @@ pub fn update(g: *const Game, dt: f32) void {
         }
         walk(w, bot.body, bot.yaw, null, sea.level);
     }
-    for (&g.vehicles, &state.wheels) |*car, *delay| {
-        if (nearby(eye, car.pos)) drive(delay, car, sea.level, dt);
+    const amphibious = @import("battle.zig").active();
+    const alpha = clamp01(g.accumulator / shared.movement.dt);
+    if (amphibious) {
+        carwake.advance(dt);
+        if (driving.seat) |i| {
+            const car = &g.vehicles[i];
+            if (!car.twoWheeled()) carwake.drive(i, car, eye, alpha, dt);
+        }
+    }
+    for (&g.vehicles, &state.wheels, 0..) |*car, *delay, i| {
+        if (amphibious and !car.twoWheeled()) {
+            if (driving.seat != i) carwake.drive(i, car, eye, alpha, dt);
+        } else if (nearby(eye, car.pos)) drive(delay, car, sea.level, dt);
     }
     for (&air.crafts, &state.aircraft) |*craft, *delay| {
         if (!craft.active or craft.pos.y > sea.level or !nearby(eye, craft.pos)) continue;

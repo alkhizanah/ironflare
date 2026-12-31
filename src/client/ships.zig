@@ -1949,6 +1949,7 @@ pub fn surface(eye: Vec3) void {
     if (!foam.begin()) return;
 
     defer foam.end();
+    @import("carwake.zig").surface(eye);
 
     if (seat) |i| {
         const s = ships[i];
@@ -2059,6 +2060,7 @@ pub fn surface(eye: Vec3) void {
 }
 
 pub fn effects(eye: Vec3) void {
+    @import("carwake.zig").effects(eye);
     for (shells) |q| {
         if (!q.active) continue;
 

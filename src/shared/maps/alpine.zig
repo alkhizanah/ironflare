@@ -1326,7 +1326,6 @@ fn piste(b: *Builder) void {
     _ = house(b, .patrol, mid_x, mid_z, -hp);
     group(b, mid_x, mid_z, 0, &.{
         .{ ki(.flood), -5, -6, 0, 1.2 },
-        .{ ki(.drum), -4.6, -0.5, 0, 1.1 },
         .{ ki(.akja), -3.5, -3, 0, 1.2 },
         .{ ki(.probe), 3.8, 3.5, 0.2, 1.0 },
         .{ ki(.mast), 6.5, 5.2, 0.6, 1.0 },
@@ -1466,7 +1465,6 @@ fn knot(b: *Builder, x: f32, z: f32, v: usize) void {
         1 => {
             put(b, .pine, x, z, b.rng.range(0, 6), 1.3);
             put(b, .logs, x - 3, z + 1, hp, 1.5);
-            put(b, .logs, x - 3, z + 3.2, hp, 1.5);
         },
         else => {
             sink(b, .boulders, x, z, b.rng.range(0, 6), 2.3, 0.2);
@@ -1629,13 +1627,10 @@ fn fieldStops(b: *Builder) void {
 
                 put(b, .fort, q[0] + @cos(a) * 2.7, q[1] + @sin(a) * 2.7, hp - a, 1.12);
             }
-        } else if (q[0] > 3 and q[0] < 5) {
-            group(b, q[0], q[1], -0.42, &.{
-                .{ ki(.cordwood), 1.2, 0, 0, 1.7 },
-                .{ ki(.cordwood), -2.1, 0.1, -0.05, 1.6 },
-                .{ ki(.logs), -1.2, 5.0, 0.25, 1.7 },
-                .{ ki(.trough), 4.2, 0.7, hp, 1.4 },
-            });
+        } else if (q[0] == 4) {
+            group(b, q[0], q[1], -0.42, &.{.{ ki(.cordwood), 1.2, 0, 0, 1.7 }});
+        } else if (q[0] == -44) {
+            put(b, .cordwood, q[0], q[1], q[2], 1.3);
         } else if (q[3] < 0.5) {
             group(b, q[0], q[1], q[2], &.{
                 .{ ki(.cordwood), 0, 0, 0, 1.3 },
@@ -1676,7 +1671,6 @@ fn pictured(b: *Builder) void {
 
     fenceRow(b, -55.6, 5.4, -55.6, 11.4);
     fenceRow(b, 23.4, 33.4, 28.6, 40.4);
-    fenceRow(b, -33.6, -37.0, -27.6, -41.0);
     fenceRow(b, 57.4, 42.0, 57.4, 34.0);
     fenceRow(b, -6.0, 45.6, 2.0, 45.6);
 
@@ -1684,7 +1678,6 @@ fn pictured(b: *Builder) void {
     put(b, .lantern, -23.6, -31.6, 0.4, 1);
     put(b, .lantern, 45.6, -56.4, 2.0, 1);
     put(b, .lantern, -55.4, -58.0, 1.0, 1);
-    put(b, .kitbox, 52.2, 13.2, -0.3, 1);
     put(b, .poles, 53.6, 8.0, 0.2, 1);
     put(b, .poles, 51.9, 7.6, 0.7, 1);
     put(b, .cone, 63.95, 13.6, 0, 1);

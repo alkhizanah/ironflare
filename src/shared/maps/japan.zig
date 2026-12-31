@@ -93,7 +93,11 @@ const spawn_at = [_][3]f32{ .{ -0.277, -39.998, 0 }, .{ -0.699, 37.9, 3.142 }, .
 const parked_at = [_][3]f32{ .{ -2.056, 3.262, 3.089 }, .{ 22.897, -0.425, 4.355 }, .{ 28.072, 0.932, 5.932 }, .{ 3.554, 0.608, 3.243 }, .{ 40.179, -2.668, 2.512 }, .{ 46.724, -0.937, 4.05 } };
 
 fn pinned(gpa: std.mem.Allocator) void {
-    api.autoSpots(gpa);
+    // The fixed car bays replace the generated ones. Keep spare loot
+    // candidates so each occupied bay can be left clear without losing a pickup.
+    const count = (wd.AutoSpots{}).loot;
+
+    wd.autoSpots(gpa, .{ .loot = count + parked_at.len });
 
     var at: [spawn_at.len]api.Vec3 = undefined;
     var yaws: [spawn_at.len]f32 = undefined;
@@ -109,6 +113,20 @@ fn pinned(gpa: std.mem.Allocator) void {
     wd.spawns = gpa.dupe(api.Vec3, &at) catch wd.spawns;
     wd.spawn_yaws = gpa.dupe(f32, &yaws) catch wd.spawn_yaws;
     wd.vehicle_spots = gpa.dupe(wd.Spot, &parked) catch wd.vehicle_spots;
+
+    var kept: usize = 0;
+    candidates: for (wd.weapon_spots) |p| {
+        for (wd.vehicle_spots) |v| {
+            if (p.sub(v.pos).flatLength() < 3) continue :candidates;
+        }
+
+        wd.weapon_spots[kept] = p;
+        kept += 1;
+
+        if (kept == count) break;
+    }
+
+    wd.weapon_spots = wd.weapon_spots[0..kept];
 }
 
 fn hash(x: f32, z: f32) f32 {
@@ -2340,7 +2358,11 @@ fn take(b: *Builder, e: K, x: f32, z: f32) void {
         best = i;
     }
 
-    const p = b.placed.orderedRemove(best orelse return);
+    liftAt(b, e, best orelse return);
+}
+
+fn liftAt(b: *Builder, e: K, index: usize) void {
+    const p = b.placed.orderedRemove(index);
     var copy: Builder = .{ .gpa = b.gpa };
 
     placeY(&copy, e, p.pos.x, p.pos.y, p.pos.z, p.yaw, p.scale);
@@ -2542,6 +2564,80 @@ const planted = [_][5]f32{
     .{ 1, -9, -34, 5.2, 0.9 },
 };
 
+// Clear only the repeated ground-level sets and pavement obstacles.
+// Do this after the seeded plots have finished using one another as occupancy.
+fn clearPaths(b: *Builder) void {
+    const sites = @import("sites.zig");
+    var i = b.placed.items.len;
+
+    while (i > 0) {
+        i -= 1;
+
+        const p = b.placed.items[i];
+        const x = p.pos.x;
+        const z = p.pos.z;
+        const y = p.pos.y;
+        const e: K = switch (p.kind) {
+            kit.of(.potted) => .potted,
+            kit.of(.crate) => .crate,
+            kit.of(.wheelie) => .wheelie,
+            kit.of(.ac) => .ac,
+            kit.of(.goods) => .goods,
+            kit.of(.drum) => .drum,
+            kit.of(.bikerack) => .bikerack,
+            kit.of(.board) => .board,
+            else => continue,
+        };
+
+        const clear_site = switch (e) {
+            .potted => @abs(y) <= 0.0051 and sites.has(x, z, &.{
+                .{ -56.75, -47.7 }, .{ -56.75, -36.3 }, .{ -56.75, -16.2 }, .{ -56.75, 16.2 },
+                .{ -56.75, 47.7 },  .{ -52.7, 21.64 },  .{ -33.95, -60 },   .{ -33.95, 24 },
+                .{ -30.3, -62.75 }, .{ -30.3, 21.25 },  .{ -17.25, 36.3 },  .{ -10.2, -56.75 },
+                .{ 10.2, 60.75 },   .{ 17.25, -36.3 },  .{ 23.25, -47.7 },  .{ 45.7, -23.25 },
+                .{ 45.7, 29.25 },   .{ 45.7, 60.75 },   .{ 56.75, 36.3 },
+            }),
+            .crate => ((@abs(y) <= 0.0051 or @abs(y - 0.36) <= 0.0051) and sites.has(x, z, &.{
+                .{ -58.25, -48.1 }, .{ -58.25, -16.6 }, .{ -58.25, 35.9 }, .{ -55.25, -35.9 },
+                .{ -55.25, 16.6 },  .{ -55.25, 48.1 },  .{ -46.1, 60.25 }, .{ -29.9, -64.25 },
+                .{ -29.9, 19.75 },  .{ -29.9, 59.25 },  .{ -21.75, 48.1 }, .{ -18.75, 35.9 },
+                .{ -10.6, -55.25 }, .{ 10.6, -24.75 },  .{ 10.6, 59.25 },  .{ 12.9, -22.31 },
+                .{ 18.75, -35.9 },  .{ 21.75, -48.1 },  .{ 29.9, -19.75 }, .{ 29.9, 56.25 },
+                .{ 46.1, -24.75 },  .{ 46.1, 27.75 },   .{ 46.1, 59.25 },  .{ 55.25, -16.6 },
+                .{ 55.25, 35.9 },
+            })) or
+                (@abs(y) <= 0.0051 and sites.has(x, z, &.{.{ -54.05, 33.7 }})),
+            .wheelie => @abs(y) <= 0.0051 and sites.has(x, z, &.{
+                .{ -58.3, -36.9 }, .{ -58.3, 15.6 }, .{ -58.3, 47.1 }, .{ -55.18, 18.9 },
+                .{ -30.9, -61.2 }, .{ -24.8, 47.1 }, .{ -15.7, 36.9 }, .{ 9.6, -21.7 },
+                .{ 9.6, 62.3 },    .{ 24.8, -47.1 }, .{ 45.1, 62.3 },  .{ 58.3, -15.6 },
+                .{ 58.3, 36.9 },
+            }),
+            .ac => (@abs(y) <= 0.0051 and sites.has(x, z, &.{
+                .{ -65.4, -66.05 }, .{ -65.4, 66.05 }, .{ -42.3, 49.3 },  .{ -42.3, 61.8 },
+                .{ -34.5, 31.1 },   .{ -27.9, 17.95 }, .{ -20.3, 39.7 },  .{ -18.4, 49.45 },
+                .{ -18.4, 66.05 },  .{ 6.8, 66.2 },    .{ 12.6, -49.45 }, .{ 28.7, -44.3 },
+                .{ 42.3, 53.7 },    .{ 49.7, -12.8 },  .{ 53.7, -12.8 },  .{ 57.6, 17.95 },
+                .{ 59.8, 12.8 },    .{ 66.2, -12.8 },
+            })) or
+                (@abs(y - 0.12) <= 0.0051 and sites.has(x, z, &.{.{ -74.95, 63.6 }})),
+            .goods => @abs(y) <= 0.0051 and sites.has(x, z, &.{ .{ 47.4, -50.7 }, .{ 48.9, -50.2 }, .{ 46.1, -48.6 } }),
+            .drum => @abs(y) <= 0.0051 and sites.has(x, z, &.{
+                .{ -27.7, 22.55 }, .{ -26.56, 22.05 }, .{ 29.95, 21.35 },  .{ 30.65, 20.85 },
+                .{ 49.45, 31.06 }, .{ 49.71, 31.86 },  .{ 50.25, -48.55 }, .{ 65.85, -49.75 },
+            }),
+            .bikerack => @abs(y) <= 0.0051 and sites.has(x, z, &.{.{ 46.15, -52.75 }}),
+            .board => @abs(y) <= 0.0051 and sites.has(x, z, &.{
+                .{ -26.7, -43.9 },  .{ -13, -43.6 }, .{ 51.35, -59.75 }, .{ 52.5, -12.1 },
+                .{ 62.35, -55.55 },
+            }),
+            else => unreachable,
+        };
+
+        if (clear_site) liftAt(b, e, i);
+    }
+}
+
 fn retouch(b: *Builder) void {
     for (lifted) |q| take(b, q[0], q[1], q[2]);
 
@@ -2632,6 +2728,7 @@ fn build(b: *Builder) void {
     flush(b);
     strings(b);
     retouch(b);
+    clearPaths(b);
 }
 
 test "footbridge stairs carry a player to the deck and leave room below" {

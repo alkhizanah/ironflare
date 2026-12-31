@@ -104,6 +104,12 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
 
     gfx.road_run = .{ moved.x, moved.z };
     roll(v);
+    // Effects Off still advanced the camera and sampled four swept positions
+    // for each of the ground's colour and normal layers. Preserve the actual
+    // vehicle motion and road anchor, but use the normal anisotropic sample.
+    if (!@import("assets.zig").mobile and !v.racing and @import("settings.zig").effects == 0 and shared.maps.battle.current() != null) {
+        gfx.road_run = .{ 0, 0 };
+    }
 }
 
 fn roll(v: vehicle.Vehicle) void {

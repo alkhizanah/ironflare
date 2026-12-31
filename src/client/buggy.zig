@@ -73,6 +73,14 @@ pub const Art = struct {
         return total;
     }
 
+    pub fn sleeveSavings(a: *const Art, kind: usize) usize {
+        var total: usize = 0;
+        for (data.rigs[kind - first].axles) |axle| {
+            total += 2 * (a.count(axle.shock.parts[1]) + a.count(axle.shock.parts[2]));
+        }
+        return total;
+    }
+
     fn part(a: *const Art, i: u8, fine: bool) ?rl.Model {
         return if (fine) a.near[i] orelse a.far[i] else a.far[i] orelse a.near[i];
     }
@@ -90,6 +98,7 @@ const Slot = struct {
 var slots: [most_slots]Slot = @splat(.{});
 
 pub const Stance = struct {
+    sleeve_only: bool = false,
     centre: [4]Vec3,
     travel: [4]f32,
     load: [4]f32,
@@ -132,6 +141,7 @@ pub fn stand(slot: usize, v: vehicle.Vehicle, pos: Vec3, basis: Basis, level: Ba
     const dt: f32 = @floatCast(std.math.clamp(now - s.last, 0, 0.05));
     const step = main and now != s.last;
     var out: Stance = undefined;
+    out.sleeve_only = false;
 
     for (0..4) |w| {
         const axle = &rig.axles[w / 2];
@@ -294,9 +304,15 @@ pub fn draw(a: *const Art, kind: usize, slot: usize, pos: Vec3, basis: Basis, st
             const way = run.scale(1 / long);
             const coil = shock.rest - shock.seat[0] - shock.seat[1];
 
-            b.add(shock.parts[0], between(top, foot, basis.z, long));
-            b.add(shock.parts[1], between(foot, top, basis.z, long));
-            b.add(shock.parts[2], between(top.add(way.scale(shock.seat[0])), foot.sub(way.scale(shock.seat[1])), basis.z, coil));
+            if (stance.sleeve_only) {
+                // On mobile the single outer sleeve spans the shock in marine
+                // mode. The stock sleeve mesh ends at 60% of resting travel.
+                b.add(shock.parts[0], between(top, foot, basis.z, 0.60 * shock.rest));
+            } else {
+                b.add(shock.parts[0], between(top, foot, basis.z, long));
+                b.add(shock.parts[1], between(foot, top, basis.z, long));
+                b.add(shock.parts[2], between(top.add(way.scale(shock.seat[0])), foot.sub(way.scale(shock.seat[1])), basis.z, coil));
+            }
 
             var knuckle = beam_basis;
 

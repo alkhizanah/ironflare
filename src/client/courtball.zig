@@ -1,6 +1,7 @@
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const gfx = @import("gfx.zig");
+const style = @import("courtstyle.zig");
 const tennis = @import("tennis.zig");
 const Vec3 = @import("shared").math.Vec3;
 
@@ -68,6 +69,21 @@ const frag =
     \\    float power = scene[10].w;
     \\    float ready = scene[11].w;
     \\    vec3 hue = scene[13].rgb;
+    \\    if (scene[12].w>0.0) {
+    \\        // A reflective shell over an emitting core. Leave the dark reflection
+    \\        // band intact, with a broad rise in transmission at grazing angles.
+    \\        float rim = (1.0-z)*(1.0-z);
+    \\        vec3 metal = min(steel,vec3(1.3));
+    \\        vec3 body = metal*(0.33+0.38*hue) + hue*scene[12].w*(0.36+0.18*z+0.31*rim);
+    \\        body += (0.11*pulse+0.05*ready)*hue + 0.14*rim;
+    \\        body += vec3(0.98,0.99,1.0)*0.60*star(disk-scene[11].xy,pixel)*scene[11].z;
+    \\        // The shell writes depth and hides the rear halo even on fractional
+    \\        // pixels. Carry its edge radiance into that pixel instead of
+    \\        // blending with the unilluminated background beneath the halo.
+    \\        float cover = smoothstep(-0.44*edge,0.58*edge,1.0-r2);
+    \\        finalColor=vec4(mix(hue*0.75,body,cover),0.64+0.36*cover);
+    \\        return;
+    \\    }
     \\    vec3 radiance = mix(hue, vec3(0.91,0.97,1.0), 0.21 + 0.19*ready);
     \\    float shine = power*(0.67 + 0.15*z + 0.16*fresnel + 0.13*ready);
     \\    vec3 light = radiance*shine;
@@ -103,12 +119,35 @@ fn vertex(at: Vec3, u: f32, v: f32) void {
     rlgl.rlVertex3f(at.x, at.y, at.z);
 }
 
+// Only separate the rendered shell from the strings during the hold. The
+// projectile, hit tests, scoring and network snapshots keep the real centre.
+pub fn visual(at: Vec3) Vec3 {
+    const st = &tennis.state;
+    if (style.legacy or st.phase != .rally) return at;
+    if (st.hit_age < st.held_for + 0.075) return @import("stringfx.zig").contactCentre(st.hit_by, at, radius);
+    // The flight ends at the floor plane, but the sphere rests on its surface.
+    if (st.due() < 0.10) {
+        const f = @import("shared").math.clamp01(1 - st.due() / 0.10);
+        const h = tennis.floorY(st.landing);
+        return at.add(.{ .y = (h + radius - st.landing.y) * f * f * (3 - 2 * f) });
+    }
+    return at;
+}
 pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3) void {
-    if (!gfx.sphereVisible(at, radius)) return;
+    const st = &tennis.state;
+    const rim = if (style.legacy and st.phase == .serve) [3]f32{ 70, 196, 255 } else st.prism.tint;
+    drawBody(r, visual(at), eye, forward, up, 1, 1, rim);
+}
+
+pub fn init() void {
     if (material == null) {
         material = gfx.shader(vert, frag);
         scene = rl.GetShaderLocation(material.?, "scene[0]");
     }
+}
+pub fn drawBody(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3, w: f32, h: f32, rim: [3]f32) void {
+    if (!gfx.sphereVisible(at, radius)) return;
+    init();
     const c = tennis.state.court;
     const local = c.local(at);
     const probe = @import("lightbake.zig").probeFor(c.at);
@@ -123,11 +162,11 @@ pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3) void
     const st = &tennis.state;
     const hit = if (st.phase == .rally) @max(0, 1 - st.hit_age / 0.155) else 0;
     const pulse = hit * hit * @as(f32, if (st.prism.perfect) 1.22 else 0.65);
-    const rim = if (st.phase == .serve) [3]f32{ 70, 196, 255 } else st.prism.tint;
+
     const a = @sin(time * 2.6);
     const b = @cos(time * 3.1);
     const data = [_][4]f32{
-        .{ at.x, at.y, at.z, radius },
+        .{ at.x, at.y, at.z, radius * @min(w, h) },
         .{ v.x, v.y, v.z, if (probe != 0) 0 else r.envYaw() },
         .{ right.x, right.y, right.z, if (probe != 0) 0.78 else 0.36 },
         .{ sun.x, sun.y, sun.z, (1 - 0.63 * air.night) * (1 - 0.6 * air.rain) },
@@ -139,11 +178,11 @@ pub fn draw(r: *gfx.Renderer, at: Vec3, eye: Vec3, forward: Vec3, up: Vec3) void
         .{ air.rim[0], air.rim[1], air.rim[2], tennis.short_line * (tennis.half_length - tennis.line_half) },
         .{ 0.61 * a, 0.42 * b, phase * 0.50, 1 + 0.085 * @sin(time * 5.6) },
         .{ -0.48 + 0.24 * a, 0.44 + 0.20 * b, 0.64 + 0.35 * @cos(time * 6.1), tennis.returnLight() },
-        .{ 0.55 + 0.18 * b, -0.24 - 0.29 * a, 0.52 + 0.44 * @sin(time * 7.7), 0 },
+        .{ 0.55 + 0.18 * b, -0.24 - 0.29 * a, 0.52 + 0.44 * @sin(time * 7.7), if (style.legacy) 0 else 1 - 0.14 * air.night - 0.06 * air.rain },
         .{ rim[0] / 255, rim[1] / 255, rim[2] / 255, if (st.prism.perfect) 1 else 0 },
     };
-    const rx = right.scale(radius * 1.04);
-    const uy = up.scale(radius * 1.04);
+    const rx = right.scale(radius * 1.04 * w);
+    const uy = up.scale(radius * 1.04 * h);
     r.blend(true);
     rl.BeginShaderMode(material.?);
     rl.SetShaderValueV(material.?, scene, &data, rl.SHADER_UNIFORM_VEC4, data.len);

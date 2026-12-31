@@ -120,6 +120,19 @@ float sceneAway(vec2 at) {
 }
 
 float slopeAt(highp vec2 at) {
+#if WATER_PLACE <= 2
+    // The wave field is scalar noise. On Battle Low, filter each octave
+    // once at its widest screen footprint, including at grazing angles.
+    // Keep full anisotropic filtering on the terrain below the water.
+    if (seaClip.w > 0.5) {
+        vec2 dx = dFdx(at);
+        vec2 dy = dFdy(at);
+        float size = float(textureSize(matLib, 0).x);
+        float lod = 0.5 * log2(max(1.0, max(dot(dx, dx), dot(dy, dy)) * size * size));
+
+        return textureLod(matLib, vec3(at, WATER_SLOPE), lod).r * 2.0 - 1.0;
+    }
+#endif
     return texture(matLib, vec3(at, WATER_SLOPE)).r * 2.0 - 1.0;
 }
 
@@ -149,7 +162,10 @@ vec4 mirrored(vec3 way, float lod) {
     vec4 step1 = seaView * vec4(way, 0.0);
     float last = 0.0;
 
-    for (int i = 1; i <= 14; i++) {
+    // Battle Low keeps the first two samples next to the hull, then
+    // widens the search. Hits retain all five depth refinements.
+    int stride = WATER_PLACE <= 2 && seaClip.w > 0.5 ? 2 : 1;
+    for (int i = 1; i <= 14; i += i == 1 ? 1 : stride) {
         float k = float(i) / 14.0;
         float s = 0.12 + RW_REACH * k * k * k;
         vec4 c = from + step1 * s;
@@ -461,7 +477,8 @@ vec4 deepWater(float dist, vec3 lit) {
     float foam = 0.0;
     float reach = 1.0 - smoothstep(120.0, 700.0, dist);
 
-    if (WATER_PLACE <= 4 && !open && reach > 0.0) {
+    // All three Battle shoreline terms vanish by eleven metres.
+    if (WATER_PLACE <= 4 && !open && reach > 0.0 && (WATER_PLACE > 2 || mapped < 11.0)) {
         float wander = clamp(0.5 + 0.30 * web(p + t * 0.3 + 9.0, 27.0), 0.0, 1.0);
 #if WATER_PLACE == 4
         float exposed = max(smoothstep(50.0, 57.0, p.x), 1.0 - smoothstep(-20.0, -13.0, p.x));
@@ -473,6 +490,10 @@ vec4 deepWater(float dist, vec3 lit) {
         float cover = edge * mix(0.42, 0.72, RW_SURF) + wash * mix(0.22, 0.46, RW_SURF);
 
 #if WATER_PLACE <= 2
+        // Scene depth also contains tyres, the keel and ship hulls. A
+        // silhouette in deep water isn't the shoreline. Fade in from zero
+        // thickness instead of tracing the terrain's triangle boundaries.
+        cover *= (1.0 - smoothstep(0.78, 3.1, mapped));
         float d = mapped + (wander - 0.5) * 0.7;
         float phase = fract(d * 0.42 + t * 0.085 + gust * 1.7);
         float crest = smoothstep(0.80, 0.965, phase) * (1.0 - smoothstep(0.972, 1.0, phase));
@@ -489,6 +510,9 @@ vec4 deepWater(float dist, vec3 lit) {
         cover = max(cover, exposed * surge * smoothstep(0.30, 0.62, squall * 0.45 + wander * 0.55) * (1.0 - smoothstep(0.2, 1.7, mapped)) * 0.62);
 #endif
 
+#if WATER_PLACE <= 2
+        cover *= 0.76 * smoothstep(0.002, 0.092 + wander * 0.046, still);
+#endif
         if (cover > 0.01) foam = lace(p + g * 0.4 + vec2(t * 0.10, t * 0.06), min(cover, 1.0)) * smoothstep(0.0, 0.3, cover) * reach;
 
     }
@@ -524,5 +548,17 @@ void main() {
     }
 #endif
 
-    finalColor = deepWater(length(viewPos - worldPos), waterLight());
+    float rangeToEye = length(viewPos - worldPos);
+    vec3 light = waterLight();
+#if WATER_PLACE == 1
+    // Match the distant surface exactly on either side of the CPU capture
+    // boundary. Use the depth-aware shader throughout the shoreline.
+    if (seaClip.w > 0.5 && rangeToEye > 96.0) {
+        finalColor = seaSurface(rangeToEye, light);
+        if (rangeToEye < 120.0 && seaClip.z > 0.5)
+            finalColor = mix(deepWater(rangeToEye, light), finalColor, smoothstep(96.0, 120.0, rangeToEye));
+        return;
+    }
+#endif
+    finalColor = deepWater(rangeToEye, light);
 }

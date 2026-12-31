@@ -710,6 +710,7 @@ pub fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit, barrels: ?Barrels,
             };
         }
 
+        @import("strings.zig").rememberInsert(file, k, model);
         mesh.dropCpu(model);
         lod.* = model;
     }
@@ -1506,6 +1507,7 @@ fn readRacket(dir: []const u8, file: []const u8) ?Art {
         for (far.materials[1..@intCast(far.materialCount)]) |to| @memcpy(to.maps[0..racket_maps], model.materials[1].maps[0..racket_maps]);
     };
 
+    @import("strings.zig").rememberInsert(file, 0, model);
     mesh.dropCpu(model);
     return .{ .body = model, .bare = if (std.mem.eql(u8, file, racket_plans[0].file)) lods[0] orelse model else model, .lods = lods, .hand = .{} };
 }

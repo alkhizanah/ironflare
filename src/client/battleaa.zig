@@ -170,10 +170,7 @@ fn fire(g: *game.Game, m: Mount, j: u8, n: u8) bool {
     const shot = guided.launchMade(.air, rules.air_make, from, rules.airVelocity(from, a.center(), n, speed), game.you, .{ .jet = j });
     const slot = arms.launchVolley(shot, damage, m.source(), n) orelse return false;
     if (m.kind == .car) {
-        const v = g.vehicles[i];
-        const way = shot.vel.normalize();
-        arms.loose(slot, if (v.twoWheeled()) .bike else .car, from.sub(way.scale(0.54)), from.sub(way.scale(1.58)), way, v.forward().scale(v.speed), true);
-        arms.shots[slot].size = if (v.twoWheeled()) 0.42 else 0.55;
+        carguns.releaseAir(g, i, slot, n, bank);
     }
     if (m.kind == .fighter) {
         @import("jetarms.zig").railDust(air.crafts[i], from);

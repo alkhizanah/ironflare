@@ -1014,8 +1014,10 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     }
 
     r.setSway(4);
+    r.grass_contact = @import("downwash.zig").grass();
     drawSet(r, 0, true);
     drawSet(r, 1, true);
+    r.endGrassContact();
     // Standing straw needs the same two-sided leaf lighting as the sage.
     // The static leaf litter uses the ordinary unbent path.
     if (frontierTown()) drawSet(r, 4, true);

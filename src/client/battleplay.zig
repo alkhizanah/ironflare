@@ -215,6 +215,7 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
         return;
     }
 
+    if (@import("seatrial.zig").run(g, c)) return;
     if (parading) parade(g, dt);
 
     const pulse = @mod(clock, 1.2) < 0.25;

@@ -196,7 +196,7 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
     const bike = v.twoWheeled();
     const center = arms.placed(pose.root, pose.head, vec(0, rules.railHeight(racks[i].rounds), 0));
     const heading = arms.targetPos(g, at) orelse pose.root.add(dir.scale(500));
-    const way = clearWay(v, if (at == .none) dir.normalize() else guided.lead(center, rules.make.top, heading, arms.targetVel(g, at)).sub(center).normalize());
+    const way = if (at == .none) dir.normalize() else guided.lead(center, rules.make.top, heading, arms.targetVel(g, at)).sub(center).normalize();
     const long: f32 = 0.56;
     const speed = v.forward().scale(v.speed);
 
@@ -205,10 +205,10 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
 
     for ([_]f32{ -tube_x, tube_x }) |x| {
         const root = center.add(pose.head.x.scale(x));
-        const m = guided.launchMade(.air, rules.make, root.add(way.scale(long + 0.5)), way.scale(48).add(speed), owner, at);
+        const m = guided.launchMade(.air, rules.make, root.add(way.scale(long + 0.5)), way.scale(48 + @max(0, speed.dot(way))), owner, at);
         const k = arms.launchAs(m, rules.paired_damage, source) orelse unreachable;
-        arms.loose(k, if (bike) .bike else .car, root.add(way.scale(long)), root.sub(way.scale(0.48)), way, speed, owner == you);
-        arms.shots[k].size = if (bike) 0.42 else 0.55;
+        release(k, root, pose.head.z, speed, bike, false, owner == you);
+
         arms.shots[k].blast_scale = 0.5;
     }
     if (send_pair) @import("net.zig").groupPair();
@@ -224,6 +224,44 @@ pub fn fireFor(g: *Game, i: usize, owner: u8, at: guided.Target, dir: Vec3) bool
     return true;
 }
 
+// pair.glb spans -0.596..+0.660 along the launcher. Fly the missile
+// from that socket, independently of the server's collision-safe spawn.
+fn release(k: usize, root: Vec3, axis: Vec3, motion: Vec3, bike: bool, shell: bool, own: bool) void {
+    const shot = &arms.shots[k];
+    shot.size = if (shell) 0.45 else 0.55;
+    shot.rocket = shell;
+    arms.loose(k, if (shell) .shell else if (bike) .bike else .car, root.add(axis.scale(0.66)), root.sub(axis.scale(0.596)), axis, motion, own);
+}
+pub fn releaseAir(g: *const Game, i: usize, k: usize, n: u8, bank: u8) void {
+    const v = g.vehicles[i];
+    const p = poseOf(v, i, 1);
+    const root = arms.placed(p.root, p.head, vec(if (n == 0) -tube_x else tube_x, rules.railHeight(bank), 0));
+    release(k, root, p.head.z, v.forward().scale(v.speed), v.twoWheeled(), false, true);
+}
+
+// The relay carries the physics spawn, not the render pose. Recover the
+// sender's rail instead of spawning an already airborne model on spectators.
+pub fn remoteRelease(g: *const Game, i: usize, k: usize, ordinal: u8) void {
+    if (i >= g.vehicles.len or !g.vehicles[i].alive()) return;
+    const v = g.vehicles[i];
+    const m = arms.shots[k].m;
+    const way = m.vel.normalize();
+    const motion = v.forward().scale(v.speed);
+    const rack = &racks[i];
+    const shell = ordinal == 0 and m.target == .none and m.vel.length() >= rules.shell_speed - 1 and m.vel.sub(motion).length() >= 75;
+    if (shell) {
+        _ = rules.shoot(rack);
+    } else if (rack.ready()) {
+        // Both missiles belong to one charge, including staggered AA volleys.
+        _ = rules.fire(rack);
+    }
+    rules.aim(rack, way);
+    const p = poseOf(v, i, 1);
+    const axis = if (ordinal != 0) p.head.z else way;
+    const clearance: f32 = if (shell) (if (v.twoWheeled()) 1 else 1.1) else if (ordinal != 0) 1.1 else 1.06;
+    release(k, m.pos.sub(axis.scale(clearance)), axis, motion, v.twoWheeled(), shell, false);
+}
+
 pub fn airMuzzle(g: *const Game, i: usize, n: u8, rounds: u8) Vec3 {
     const v = g.vehicles[i];
     const pose = poseOf(v, i, 1);
@@ -235,14 +273,21 @@ pub fn primed(i: usize) bool {
     return arms.live() and i < racks.len and racks[i].loaded();
 }
 
+fn barrel(p: Pose, bike: bool, right: bool) Vec3 {
+    const x: f32 = if (bike) 0 else if (right) tube_x else -tube_x;
+    return arms.placed(p.root, p.head, vec(x, 0.01, 0));
+}
+pub fn bazookaBore(v: vehicle.Vehicle, i: usize) Vec3 {
+    return barrel(poseOf(v, i, 1), v.twoWheeled(), racks[i].right_barrel);
+}
+
 pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
     if (!primed(i) or !g.vehicles[i].alive()) return false;
 
     const v = g.vehicles[i];
     const pose = poseOf(v, i, 1);
-    const tube: f32 = if (v.twoWheeled()) 0 else if (racks[i].right_barrel) tube_x else -tube_x;
-    const root = arms.placed(pose.root, pose.head, vec(tube, 0.01, 0));
-    const way = clearWay(v, dir.normalize());
+    const root = barrel(pose, v.twoWheeled(), racks[i].right_barrel);
+    const way = dir.normalize();
     const mouth = root.add(way.scale(if (v.twoWheeled()) 1 else 1.1));
     const speed = v.forward().scale(v.speed);
     const pace = rules.shell_speed + @max(0, speed.dot(way));
@@ -252,9 +297,7 @@ pub fn rocketFor(g: *Game, i: usize, owner: u8, dir: Vec3) bool {
 
     _ = rules.shoot(&racks[i]);
     rules.aim(&racks[i], way);
-    arms.loose(k, .shell, mouth, root.sub(way.scale(0.48)), way, speed, own);
-    arms.shots[k].size = 0.45;
-    arms.shots[k].rocket = true;
+    release(k, root, pose.head.z, speed, v.twoWheeled(), true, own);
     shove(&g.vehicles[i], way);
     cue(.{ .missile = true, .own = own, .at = root });
 
@@ -287,11 +330,11 @@ fn cue(c: Cue) void {
     cue_count +%= 1;
 }
 
-fn clearWay(v: vehicle.Vehicle, way: Vec3) Vec3 {
-    const up = vehicleart.bodyBasis(v).y;
-    const down = way.dot(up);
-
-    return if (down < -0.12) way.add(up.scale(-0.12 - down)).normalize() else way;
+// Resolve parallax at the selected muzzle, never against the chassis up
+// vector. On a bank that vector can point sideways by tens of degrees.
+pub fn converged(origin: Vec3, at: Vec3, look: Vec3) Vec3 {
+    const to = at.sub(origin);
+    return if (to.dot(look) > 0.2) to.normalize() else look;
 }
 
 fn shove(v: *vehicle.Vehicle, way: Vec3) void {
@@ -436,13 +479,16 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
     g.pitch = aimcam.aimed(g.pitch);
 
     const r = &racks[i];
-    const eye = driving.eyeNow();
+    const eye = driving.last_eye;
     const look = math.lookDir(g.yaw, g.pitch);
-    const root = g.vehicles[i].pos.add(.{ .y = mounts[g.vehicles[i].kind].y + 0.3 });
+    const v = g.vehicles[i];
+    const pose = poseOf(v, i, 1);
+    const root = pose.root;
 
     ray_wait -= dt;
 
-    if (ray_wait <= 0) {
+    const trigger = (c.fire_down and r.loaded()) or (c.aim and !held_aim) or (c.turret and r.canSpray());
+    if (ray_wait <= 0 or trigger) {
         ray_wait = ray_gap;
         ray_far = aimedAt(g, i, eye, look);
     }
@@ -456,7 +502,8 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
 
     guided.lockStep(&r.lock, seen, rules.lock_time, dt);
 
-    const way = eye.add(look.scale(@max(ray_far, 12))).sub(root).normalize();
+    const target = eye.add(look.scale(ray_far));
+    const way = converged(root, target, look);
 
     rules.aim(r, way);
 
@@ -465,13 +512,21 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
     if (c.fire_down) {
         recent = 0;
 
-        if (r.loaded() and !rocketFor(g, i, you, way)) weaponrow.say("Bazooka jammed, fire again", .{});
+        if (r.loaded()) {
+            const bore = barrel(pose, v.twoWheeled(), r.right_barrel);
+            const shot = converged(bore, target, look);
+            if (!rocketFor(g, i, you, shot)) weaponrow.say("Bazooka jammed, fire again", .{});
+            if (std.c.getenv("DF_RAILTRACE") != null) std.debug.print("BAZOOKA {d:.3} speed {d:.2} bank {d:.2} target {d:.2} error {d:.5}m\n", .{ g.time, v.speed, v.bank(), ray_far, shot.cross(target.sub(bore)).length() });
+        }
     }
 
     if (c.turret) {
         recent = 0;
 
-        if (r.hot) weaponrow.say("Machine gun too hot, let it cool", .{}) else sprayFor(g, i, you, way);
+        if (r.hot) weaponrow.say("Machine gun too hot, let it cool", .{}) else {
+            const bore = arms.placed(root, pose.head, if (v.twoWheeled()) vec(-0.075, 0.018, 0.47) else vec(0, -0.004, 0.63));
+            sprayFor(g, i, you, converged(bore, target, look));
+        }
     }
 
     if (!c.aim or held_aim) return;
@@ -481,7 +536,9 @@ fn drive(g: *Game, i: usize, dt: f32, c: Controls) void {
     const wait = r.missileWait(rules.kindOf(g.vehicles[i].kind));
     if (wait > 0) return weaponrow.reloading(wait);
 
-    _ = fireFor(g, i, you, if (r.lock.full) r.lock.target else .none, way);
+    const center = arms.placed(root, pose.head, vec(0, rules.railHeight(r.rounds), 0));
+    const sent = fireFor(g, i, you, if (r.lock.full) r.lock.target else .none, converged(center, target, look));
+    if (sent and std.c.getenv("DF_RAILTRACE") != null) std.debug.print("SALVO {d:.3} remaining {d} target {d:.1}\n", .{ g.time, r.rounds, ray_far });
 }
 
 fn aimedAt(g: *Game, i: usize, eye: Vec3, look: Vec3) f32 {

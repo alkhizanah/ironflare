@@ -322,6 +322,8 @@ pub fn receive(g: *game.Game, e: net.Event) void {
             made(rides[e.slot], kind, e, target);
         shot.* = .{ .m = missile, .from = seatOf(rides[e.slot]), .air_salvo = volley };
         @import("smoketrail.zig").cut(i);
+        const source = rides[e.slot];
+        if (source.kind == net.RideKind.ground and kind == .air) @import("carguns.zig").remoteRelease(g, source.index, i, if (volley) @intFromFloat(e.radius) else 0);
         return;
     }
 }

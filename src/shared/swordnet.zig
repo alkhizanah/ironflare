@@ -457,7 +457,9 @@ pub const Guess = struct {
         while (at != m.total) : (at +%= 1) {
             const e = m.events[at % rules.event_ring];
 
-            if (!sure and (e.kind == .round or e.kind == .fall)) continue;
+            // Keep motion prediction responsive. Damage sound, cloth and blade
+            // tint must wait for the server, including during resimulation.
+            if (!sure and (e.kind == .round or e.kind == .fall or e.kind == .hit or e.kind == .finisher)) continue;
             if (g.known(e)) continue;
 
             g.marks[g.mark_at] = .{ .kind = e.kind, .by = e.by, .to = e.to, .serial = e.serial, .left = 1.5 };
@@ -728,4 +730,18 @@ test "sword net: a delayed brawl snapshot only plays contacts on the wire" {
     }
     client.accept(&decoded, &.{});
     try std.testing.expectEqual(@as(usize, 8), client.fresh_count);
+}
+
+test "sword net: body contact requires confirmation and resimulation cannot replay it" {
+    var g: Guess = .{};
+    var m: Match = .{};
+    m.emit(.{ .kind = .hit, .by = 0, .to = 1, .strength = 0.7 });
+    m.emit(.{ .kind = .finisher, .by = 1, .to = 0, .strength = 1 });
+    g.collect(&m, 0, false);
+    try std.testing.expectEqual(0, g.fresh_count);
+    g.collect(&m, 0, true);
+    try std.testing.expectEqual(2, g.fresh_count);
+    g.collect(&m, 0, false);
+    g.collect(&m, 0, true);
+    try std.testing.expectEqual(2, g.fresh_count);
 }

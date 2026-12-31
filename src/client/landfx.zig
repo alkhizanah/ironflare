@@ -70,6 +70,7 @@ fn spread(g: *Game, k: f32) f32 {
 }
 
 fn kickUp(g: *Game, v: vehicle.Vehicle, axle: usize, force: f32, own: bool) void {
+    if (v.marine.contact != 0 or v.marine.support > 0) return;
     const two = v.twoWheeled();
     const tint: [3]f32 = if (v.paved) .{ 214, 210, 204 } else if (terrain.current == .desert) .{ 206, 154, 122 } else fx.dustColor();
     const wheels: usize = if (two) 1 else 2;

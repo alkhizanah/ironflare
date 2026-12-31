@@ -1220,15 +1220,16 @@ fn harbourQuay(b: *Builder) void {
         const fishing = px < -30;
         const cargo = px > 24 and px < 44;
 
+        // Consume the original turns so other seeded docks keep their layout.
         if (roll < 0.18) {
-            place(b, fishing, of(.nets), vec(px + 1.5, y0, front + 2.6), spin(b), 1);
+            _ = spin(b);
         } else if (roll < 0.3) {
-            place(b, fishing, of(.nets), vec(px + 1.2, y0, front + 2.2), quarter(b), 1);
-            place(b, fishing, of(.nets), vec(px + 2.0, y0, front + 2.4), quarter(b), 0.75);
+            _ = quarter(b);
+            _ = quarter(b);
             place(b, fishing, of(.rope), vec(px + 0.4, y0, front + 1.8), spin(b), 1);
         } else if (roll < 0.4) {
             place(b, cargo, of(.barrel), vec(px + 1.5, y0, front + 2.2), spin(b), 1);
-            place(b, cargo, of(.barrel), vec(px + 2.3, y0, front + 2.5), spin(b), 1);
+            _ = spin(b);
         } else if (roll < 0.48) {
             place(b, fishing or cargo, of(.rope), vec(px + 1.2, y0, front + 1.6), spin(b), 1);
         }
@@ -1256,9 +1257,7 @@ fn harbourQuay(b: *Builder) void {
     b.putAt(of(.lamp), vec(34, y0, plaza_z - 2), 0, 1);
     b.putAt(of(.pot), vec(32.4, y0, plaza_z + 1.4), 0, 1.2);
 
-    b.putAt(of(.nets), vec(-31, y0, cellZ(1)), half_pi, 1);
     b.putAt(of(.barrel), vec(20, y0, cellZ(1) + 0.4), 0, 1);
-    b.putAt(of(.barrel), vec(20.8, y0, cellZ(1) + 0.8), 0.6, 1);
     b.putAt(of(.jar), vec(-2, y0, cellZ(1)), 0.4, 1.2);
     b.putAt(of(.pot), vec(-0.8, y0, cellZ(1) + 0.3), 0.5, 1.2);
     b.putAt(of(.hay), vec(36, y0, cellZ(1)), 1.2, 1);
@@ -1270,7 +1269,6 @@ fn harbourQuay(b: *Builder) void {
     b.putAt(of(.boathouse), vec(-62.4, tr.height(-62.4, vz0 + 14) + 0.1, vz0 + 14), 0, 1);
     b.putAt(of(.nets), vec(-58, y0, vz0 + 8), 0.4, 1);
     b.putAt(of(.pine), vec(60, y0, vz0 + 16), spin(b), 0.9);
-    b.putAt(of(.hay), vec(62, y0, vz0 + 10), 0.3, 1);
     b.put(of(.jar), 60.2, vz0 + 12.6, 0, 1);
 
     spawnAt(b, -56, y0, vz0 + 6, 0);
@@ -1289,21 +1287,19 @@ fn quayGear(b: *Builder, x: f32, z: f32) void {
     const turn = (hrand(x, z, 73) - 0.5) * 0.5;
 
     if (r < 0.3) {
-        b.putAt(of(.crates), vec(x, y0, z), turn, 1);
+        if (x < 0 or x > 24) b.putAt(of(.crates), vec(x, y0, z), turn, 1);
         b.putAt(of(.rope), vec(x + 2.0, y0, z - 0.6), r * 9, 0.9);
     } else if (r < 0.55) {
-        b.putAt(of(.nets), vec(x - 0.4, y0, z), turn + 0.3, 1);
-        b.putAt(of(.barrel), vec(x + 1.1, y0, z + 0.3), r * 7, 1);
+        if (@abs(x) > 6) b.putAt(of(.nets), vec(x - 0.4, y0, z), turn + 0.3, 1);
+        if (@abs(x) > 6) b.putAt(of(.barrel), vec(x + 1.1, y0, z + 0.3), r * 7, 1);
         b.putAt(of(.rope), vec(x + 0.5, y0, z - 0.9), r * 11, 0.8);
     } else if (r < 0.78) {
         b.putAt(of(.barrel), vec(x - 0.6, y0, z), r * 5, 1);
-        b.putAt(of(.barrel), vec(x + 0.2, y0, z + 0.25), r * 13, 1);
         b.putAt(of(.sack), vec(x + 0.95, y0, z - 0.2), r * 3, 1);
-        b.putAt(of(.sack), vec(x + 0.7, y0, z + 0.55), r * 17, 0.85);
     } else {
-        b.putAt(of(.crates), vec(x, y0, z), std.math.pi + turn, 0.9);
+        if (x < -24 or x > 0) b.putAt(of(.crates), vec(x, y0, z), std.math.pi + turn, 0.9);
         b.putAt(of(.jar), vec(x - 1.8, y0, z + 0.1), r * 9, 1.1);
-        b.putAt(of(.jar), vec(x - 2.4, y0, z - 0.3), r * 5, 0.8);
+        if (x < -24 or x > 0) b.putAt(of(.jar), vec(x - 2.4, y0, z - 0.3), r * 5, 0.8);
     }
 }
 
@@ -1331,7 +1327,6 @@ fn harbourCafes(b: *Builder) void {
                 b.putAt(of(.basil), vec(x + 2.0, y0, wz + 0.5), 0, 1);
             } else {
                 b.putAt(of(.barrel), vec(x - 1.2, y0, wz + 0.2), r * 5, 1);
-                b.putAt(of(.barrel), vec(x - 0.4, y0, wz + 0.4), r * 11, 1);
                 b.putAt(of(.jar), vec(x + 0.5, y0, wz + 0.3), r * 3, 1.2);
                 b.putAt(of(.geranium), vec(x + 1.3, y0, wz + 0.5), 0, 1);
             }
@@ -1514,7 +1509,6 @@ fn landmarks(b: *Builder) void {
     crag(b, 47, 14, 0.4, 2.0);
     crag(b, 51.5, 9.5, 2.7, 1.15);
     boulder(b, 42.2, 17.2, 0, 1.5);
-    boulder(b, 44.5, 8.6, half_pi, 0.8);
     b.put(of(.bush), 41.0, 13.4, 1.7, 1.2);
     b.put(of(.rbush), 53.0, 15.5, 0.6, 0.9);
     claim(47, 13, 8);
@@ -1529,8 +1523,6 @@ fn landmarks(b: *Builder) void {
     b.put(of(.haystack), 34.0, 36.0, 0.3, 1.35);
     b.put(of(.haystack), 37.2, 38.6, 2.0, 0.95);
     b.put(of(.haystack), 31.8, 39.2, 4.1, 0.7);
-    b.put(of(.hay), 36.8, 33.8, 0.7, 1);
-    b.put(of(.hay), 37.9, 34.6, 2.0, 0.9);
     claim(35, 37, 6);
 
     for ([_][3]f32{ .{ -66.0, 41.0, 1.0 }, .{ -62.0, -33.0, 0.7 }, .{ 65.5, 22.0, 0.8 } }) |p| {
@@ -1589,19 +1581,16 @@ fn routeCover(b: *Builder) void {
         switch (s.kind) {
             .rocks => {
                 boulder(b, s.x, s.z, s.yaw, 1.45);
-                boulder(b, s.x + c * 2.3, s.z + sn * 2.3, s.yaw + 2.1, 0.8);
                 b.put(of(.bush), s.x - c * 1.7 - sn * 0.8, s.z - sn * 1.7 + c * 0.8, s.yaw + 1, 0.9);
             },
             .wall => wallPiece(b, s.x, s.z, -s.yaw),
             .spires => {
                 b.put(of(.cypress), s.x, s.z, 0.7, 1.15);
                 b.put(of(.cypress), s.x + 1.4, s.z + 0.8, 2.9, 0.8);
-                boulder(b, s.x - 1.6, s.z + 0.6, 0, 0.7);
             },
             .scrub => {
                 b.put(of(.bush), s.x, s.z, s.yaw, 1.5);
                 b.put(of(.rbush), s.x + c * 1.8, s.z + sn * 1.8, s.yaw + 2, 0.9);
-                boulder(b, s.x - c * 1.6, s.z - sn * 1.6, s.yaw, 0.75);
             },
         }
 
@@ -1618,7 +1607,11 @@ fn sprig(b: *Builder, kind: Kind, x: f32, z: f32, scale: f32) void {
 
     if (z < vz0 + 20 and @abs(x) < quay_end + 2) return;
 
-    if (kind == of(.rock)) boulder(b, x, z, yaw, scale) else b.putAt(kind, vec(x, tr.height(x, z) - 0.05, z), yaw, scale);
+    if (kind == of(.rock)) {
+        if (scale < 0.84) return;
+
+        boulder(b, x, z, yaw, scale);
+    } else b.putAt(kind, vec(x, tr.height(x, z) - 0.05, z), yaw, scale);
 }
 
 fn boulder(b: *Builder, x: f32, z: f32, yaw: f32, scale: f32) void {
@@ -1693,7 +1686,6 @@ const moves = [_]Move{
     .{ .kind = .pine, .from = .{ 17.5, 53.5 }, .to = .{ 9.8, 51.6 }, .scale = 1.15 },
     .{ .kind = .pine, .from = .{ 22.8, 58.0 }, .to = .{ 3.4, 54.4 }, .scale = 1.0 },
     .{ .kind = .rock, .from = .{ 20.4, 50.0 }, .to = .{ 19.4, 32.4 }, .scale = 1.05 },
-    .{ .kind = .rock, .from = .{ 14.02, 43.3 }, .to = .{ 17.4, 34.9 }, .scale = 0.62 },
     .{ .kind = .rock, .from = .{ 16.57, 45.3 }, .to = .{ 11.4, 42.4 }, .scale = 0.85 },
     .{ .kind = .bush, .from = .{ 15.46, 35.19 }, .to = .{ 12.6, 38.6 }, .scale = 1.0 },
     .{ .kind = .bush, .from = .{ 13.85, 35.5 }, .to = .{ 30.5, 17.5 }, .scale = 0.5 },
@@ -1862,9 +1854,7 @@ fn deco(b: *Builder, e: K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
 fn growth(b: *Builder, e: K, x: f32, z: f32, scale: f32) void {
     if (builtin.abi.isAndroid()) return;
 
-    const sunk: f32 = if (e == .rock) 0.38 * scale else 0.06;
-
-    deco(b, e, x, tr.height(x, z) - sunk, z, hrand(x, z, 131) * std.math.tau, scale);
+    deco(b, e, x, tr.height(x, z) - 0.06, z, hrand(x, z, 131) * std.math.tau, scale);
 }
 
 fn trim(b: *Builder, e: K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
@@ -1924,7 +1914,7 @@ fn millHill(b: *Builder) void {
 
     looseWalls(b, all);
 
-    for ([_][3]f32{ .{ 9.4, 6.65, -0.1 }, .{ 5.45, 7.56, 0.12 }, .{ 1.4, 8.4, 0.02 }, .{ -40.6, 33.4, 0.9 }, .{ -43.0, 36.8, 1.05 } }) |w| wallPiece(b, w[0], w[1], w[2]);
+    for ([_][3]f32{ .{ -40.6, 33.4, 0.9 }, .{ -43.0, 36.8, 1.05 } }) |w| wallPiece(b, w[0], w[1], w[2]);
 
     const fy = wd.lowest(fourth[0], fourth[1], 2.8) + 0.3;
 
@@ -1942,7 +1932,7 @@ fn millHill(b: *Builder) void {
 
     for ([_][3]f32{ .{ -15.5, 22.0, 1.05 }, .{ -14.2, 23.1, 0.85 }, .{ 27.4, 5.8, 0.8 }, .{ -17.4, 4.6, 0.9 }, .{ -18.8, 5.3, 0.7 } }) |c| b.put(of(.cypress), c[0], c[1], c[2] * 4, c[2]);
 
-    for ([_][3]f32{ .{ 11.5, 14.5, 1.15 }, .{ 13.2, 16.0, 0.7 }, .{ -9.0, 19.0, 1.0 }, .{ -31.0, 40.0, 1.25 }, .{ -29.0, 41.5, 0.8 }, .{ 3.0, 25.0, 0.95 } }) |r| boulder(b, r[0], r[1], r[2] * 7, r[2]);
+    for ([_][3]f32{ .{ 11.5, 14.5, 1.15 }, .{ -9.0, 19.0, 1.0 }, .{ -31.0, 40.0, 1.25 }, .{ 3.0, 25.0, 0.95 } }) |r| boulder(b, r[0], r[1], r[2] * 7, r[2]);
 
     for (0..230) |i| {
         const f: f32 = @floatFromInt(i);
@@ -1952,33 +1942,16 @@ fn millHill(b: *Builder) void {
         const z = 26 + @sin(a) * reach * 0.86 + 2.2 * hrand(f, 5, 143);
         const pick = hrand(x, z, 145);
 
-        if (pick < 0.56 and tr.fbm(x * 0.085 + 31, z * 0.085 - 17) < 0.6) continue;
+        if (pick >= 0.56 or tr.fbm(x * 0.085 + 31, z * 0.085 - 17) < 0.6) continue;
         if (coastDistance(x, z) < 2 or villageOut(x, z) < 6.5 or pathDistance(x, z) < 2.4 or nearMill(x, z)) continue;
 
         if (pick < 0.30) {
             growth(b, .bush, x, z, 0.75 + 0.7 * hrand(x, z, 147));
         } else if (pick < 0.44) {
             growth(b, .rbush, x, z, 0.8 + 0.6 * hrand(x, z, 147));
-        } else if (pick < 0.56) {
+        } else {
             growth(b, .shrub, x, z, 0.6 + 0.5 * hrand(x, z, 147));
-        } else if (pick < 0.86) {
-            growth(b, .rock, x, z, 0.22 + 0.5 * hrand(x, z, 149) * hrand(z, x, 151));
         }
-    }
-
-    for (0..60) |i| {
-        const f: f32 = @floatFromInt(i);
-        const s = paths[i % 5];
-        const t = hrand(f, 11, 155);
-        const side: f32 = if (hrand(f, 13, 157) < 0.5) -1 else 1;
-        const x = s[0] + (s[2] - s[0]) * t;
-        const z = s[1] + (s[3] - s[1]) * t;
-        const len = dist(s[0], s[1], .{ s[2], s[3] });
-        const off = side * (1.9 + 0.8 * hrand(f, 17, 159));
-        const px = x - (s[3] - s[1]) / len * off - @sin(z * 0.08) * 1.6;
-        const pz = z + (s[2] - s[0]) / len * off - @sin(x * 0.07) * 1.6;
-
-        if (villageOut(px, pz) > 5 and coastDistance(px, pz) > 1) growth(b, .rock, px, pz, 0.14 + 0.2 * hrand(f, 19, 161));
     }
 }
 
@@ -2038,12 +2011,6 @@ fn hillSteps(b: *Builder) void {
 
             b.solid(.{ .cylinder = .{ .base = vec(p[0], y - 0.6, p[1]), .radius = 0.3, .height = top + 0.6 } });
         }
-
-        for ([_][3]f32{ .{ 1.75, 4.2, 0.42 }, .{ 1.9, 1.3, 0.3 }, .{ 1.8, -1.9, 0.36 }, .{ 1.7, -4.1, 0.46 } }) |r| {
-            const p = wd.rotPoint(x, z, yaw, side * (r[0] + 0.1 * side), r[1] + 0.5 * side);
-
-            growth(b, .rock, p[0], p[1], r[2]);
-        }
     }
 }
 
@@ -2073,8 +2040,6 @@ fn nearSlope(b: *Builder) void {
     for ([_][4]f32{ .{ 6.4, 11.6, 0.5, 0.95 }, .{ 1.6, 17.4, 2.2, 0.8 }, .{ -12.4, 27.0, 1.2, 0.9 } }) |r| crag(b, r[0], r[1], r[2], r[3] * 0.7);
 
     for ([_][3]f32{ .{ 4.2, 9.8, 1.5 }, .{ 3.4, 10.9, 1.2 }, .{ -3.6, 12.6, 1.35 }, .{ -4.6, 13.7, 1.0 }, .{ -1.4, 20.6, 1.5 }, .{ -2.7, 21.4, 1.1 }, .{ -9.6, 15.2, 1.3 }, .{ -14.0, 17.6, 1.2 } }) |p| growth(b, .bush, p[0], p[1], p[2]);
-
-    for ([_][3]f32{ .{ 5.4, 8.6, 0.5 }, .{ 7.3, 13.1, 0.42 }, .{ 2.2, 12.4, 0.36 }, .{ -5.8, 11.4, 0.4 }, .{ 0.2, 19.4, 0.45 }, .{ 8.4, 10.2, 0.3 } }) |p| growth(b, .rock, p[0], p[1], p[2]);
 }
 
 fn waterfront(b: *Builder) void {

@@ -318,7 +318,7 @@ pub const FightInput = struct {
     cycle: i8 = 0,
     select: u8 = net.none,
     side: f32 = 0,
-    rocket_aim: Vec3 = .{},
+    camera_aim: Vec3 = .{},
 
     pub const fire = 1;
     pub const tap = 2;
@@ -329,18 +329,20 @@ pub const FightInput = struct {
     pub const block = 64;
     pub const kick = 128;
     pub const grab = 256;
-    pub const rocket = 512;
+    // Reuse the existing optional point field for all manually aimed guns.
+    pub const camera = 512;
 
     pub const once: u16 = tap | reload | target | attack | block | kick | grab;
 
     pub fn hold(f: *FightInput, in: brawl.Intent) void {
-        f.flags &= once;
+        // A tap can be released before the next network packet.
+        f.flags &= once | (if (f.flags & tap != 0) @as(u16, camera) else 0);
 
-        inline for (.{ .{ in.fire, fire }, .{ in.reload, reload }, .{ in.next_target, target }, .{ in.attack, attack }, .{ in.attack_held, attack_held }, .{ in.block, block }, .{ in.kick, kick }, .{ in.grab, grab }, .{ in.rocket_aim != null, rocket } }) |bit| {
+        inline for (.{ .{ in.fire, fire }, .{ in.reload, reload }, .{ in.next_target, target }, .{ in.attack, attack }, .{ in.attack_held, attack_held }, .{ in.block, block }, .{ in.kick, kick }, .{ in.grab, grab }, .{ in.camera_aim != null, camera } }) |bit| {
             if (bit[0]) f.flags |= bit[1];
         }
 
-        if (in.rocket_aim) |at| f.rocket_aim = at;
+        if (in.camera_aim) |at| f.camera_aim = at;
         if (in.side != 0 or f.flags & (attack | block | kick | grab) == 0) f.side = in.side;
         if (in.cycle != 0) f.cycle = in.cycle;
         if (in.select) |selection| f.select = selection;
@@ -350,6 +352,10 @@ pub const FightInput = struct {
 
     pub fn merge(f: *FightInput, pending: FightInput) void {
         f.flags |= pending.flags & once;
+        if (pending.flags & (tap | camera) == tap | camera and f.flags & camera == 0) {
+            f.flags |= camera;
+            f.camera_aim = pending.camera_aim;
+        }
 
         if (f.side == 0 and pending.flags & (attack | block | kick | grab) != 0) f.side = pending.side;
         if (f.cycle == 0) f.cycle = pending.cycle;
@@ -357,7 +363,7 @@ pub const FightInput = struct {
     }
 
     pub fn spend(f: *FightInput) void {
-        f.flags &= fire | attack_held;
+        f.flags &= fire | attack_held | camera;
         f.cycle = 0;
         f.select = net.none;
     }
@@ -378,7 +384,7 @@ pub const FightInput = struct {
             .kick = f.flags & kick != 0,
             .grab = f.flags & grab != 0,
             .side = f.side,
-            .rocket_aim = if (f.flags & rocket != 0 and inside(f.rocket_aim)) f.rocket_aim else null,
+            .camera_aim = if (f.flags & camera != 0 and inside(f.camera_aim)) f.camera_aim else null,
         };
     }
 
@@ -419,7 +425,7 @@ pub const Input = struct {
         w.u8v(in.fight.select);
         w.i8v(qs8(in.fight.side, 100));
 
-        if (in.fight.flags & FightInput.rocket != 0) w.vec(in.fight.rocket_aim);
+        if (in.fight.flags & FightInput.camera != 0) w.vec(in.fight.camera_aim);
 
         w.u16v(in.loadout.revision);
         for (in.loadout.guns) |gun| w.u8v(gun);
@@ -436,7 +442,7 @@ pub const Input = struct {
         in.motion = Motion.readFine(r);
         in.fight = .{ .flags = r.u16v(), .yaw = r.i8v(), .pitch = r.i8v(), .cycle = r.i8v(), .select = r.u8v(), .side = @as(f32, @floatFromInt(r.i8v())) / 100 };
 
-        if (in.fight.flags & FightInput.rocket != 0) in.fight.rocket_aim = r.vec();
+        if (in.fight.flags & FightInput.camera != 0) in.fight.camera_aim = r.vec();
 
         in.loadout.revision = r.u16v();
         for (&in.loadout.guns) |*gun| gun.* = r.u8v();
@@ -997,10 +1003,30 @@ test "race state snapshot ranks all drivers consistently for different recipient
     try std.testing.expectEqual(@as(?u8, null), snapshot.position(0));
 }
 
-test "a rider's punches and rocket aim survive the trip and wait for the next tick" {
+test "race aim survives tap release, packet merging and continuous fire" {
+    const at: Vec3 = .{ .x = 12, .y = 3, .z = -40 };
+    var held: FightInput = .{};
+    held.hold(.{ .fire = true, .camera_aim = at });
+    held.spend();
+    try std.testing.expectEqual(at, held.intent(true).camera_aim.?);
+    held.flags |= FightInput.tap;
+    held.hold(.{});
+    var w: Writer = .{};
+    (Input{ .fight = held }).write(&w);
+    var reader: Reader = .{ .data = w.bytes() };
+    var merged: FightInput = .{};
+    merged.merge(Input.read(&reader).fight);
+    try std.testing.expect(reader.ok and merged.intent(true).fire);
+    try std.testing.expectEqual(at, merged.intent(true).camera_aim.?);
+    merged.spend();
+    merged.hold(.{});
+    try std.testing.expect(merged.intent(true).camera_aim == null);
+}
+
+test "a rider's punches survive the trip and wait for the next tick" {
     var held: FightInput = .{};
 
-    held.hold(.{ .kick = true, .attack = true, .side = -1, .rocket_aim = .{ .x = 12, .y = 3, .z = -40 } });
+    held.hold(.{ .kick = true, .attack = true, .side = -1, .camera_aim = .{ .x = 12, .y = 3, .z = -40 } });
     held.hold(.{ .attack_held = true });
 
     var w: Writer = .{};

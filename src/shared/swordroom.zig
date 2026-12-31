@@ -36,7 +36,7 @@ const lock_reach: f32 = 16;
 const warp: f32 = 1.8;
 pub const finisher_reach: f32 = 2.4;
 const finisher_gap: f32 = 1.35;
-const finisher_hits = [2]f32{ 0.66, 1.15 };
+pub const finisher_hits = [2]f32{ 0.66, 1.15 };
 const walk_speed: f32 = 3.3;
 const run_speed: f32 = 6.2;
 const accel: f32 = 34;
@@ -78,6 +78,17 @@ pub const Arsenal = struct {
 
     pub fn resolve(kit: Kit, id: u8) u8 {
         return if (id < kits.len and kits[id] == kit) id else @intFromBool(kit == .long);
+    }
+
+    // Grip to tip, in metres. The shared long-kit animation was authored
+    // with the full polearm span. Keep that span for Breaker and Northstar.
+    pub const sword_length: f32 = 1.13;
+
+    pub fn reach(steel: u8) f32 {
+        return switch (steel) {
+            1, 2 => sword_length,
+            else => kits[steel].blade(),
+        };
     }
 
     pub fn bot(kit: Kit, slot: usize) u8 {
@@ -380,8 +391,12 @@ pub const Fighter = struct {
         return f.body.pos.add(x.scale(p.x)).add(z.scale(p.z)).add(.{ .y = p.y });
     }
 
+    pub fn spacing(f: *const Fighter) f32 {
+        return f.kit.gap() - (f.kit.blade() - Arsenal.reach(Arsenal.resolve(f.kit, f.weapon)));
+    }
+
     pub fn blade(f: *const Fighter, t: f32) path.Frame {
-        const local = path.at(f.kit, f.act, t);
+        const local = path.forWeapon(Arsenal.resolve(f.kit, f.weapon), f.act, t);
 
         return .{ .hilt = f.place(local.hilt), .tip = f.place(local.tip) };
     }
@@ -621,7 +636,7 @@ pub const Match = struct {
 
         if (own < 0.01) return;
 
-        const room = if (f.act == .bash) 0.95 else f.kit.gap();
+        const room = if (f.act == .bash) 0.95 else f.spacing();
 
         f.drive = std.math.clamp((to.flatLength() - room) / own, 0, if (f.act == .thrust) 1.25 else warp);
     }
@@ -879,7 +894,7 @@ pub const Match = struct {
 
             f.flat = f.way.scale(f.drive * (path.drive(f.kit, clip, from + f.t) - path.drive(f.kit, clip, from + f.was)) / dt);
 
-            if (f.act.strikes() and f.flat.dot(f.way) > 0 and far < f.kit.gap() - 0.35) f.flat = .{};
+            if (f.act.strikes() and f.flat.dot(f.way) > 0 and far < f.spacing() - 0.35) f.flat = .{};
         }
 
         f.push = f.push.scale(@exp(-7 * dt));
@@ -1639,4 +1654,29 @@ test "sword: movement crosses the original duel edge with camera-relative strafi
     l.run(40);
     try std.testing.expect(f.body.pos.z < -3.5);
     try std.testing.expectEqual(none, f.foe);
+}
+
+test "sword: a thrust cannot hit past the new long sword or saber tip" {
+    const t = 17.0 / 60.0;
+    const spec_at = spec(.long, .thrust);
+    var f: Fighter = .{ .kit = .long, .act = .thrust, .t = t, .was = t };
+    const baked = f.blade(t);
+    var target: Fighter = .{};
+    // Place the target capsule in the 22 cm removed from the original path.
+    target.body.pos = .{ .z = 2.40 };
+    for ([_]u8{ 1, 2, 255 }) |id| {
+        f.weapon = id;
+        const b = f.blade(t);
+        try std.testing.expectApproxEqAbs(@as(f32, 1.13), b.tip.distance(b.hilt), 0.0001);
+        try std.testing.expectEqual(baked.hilt, b.hilt);
+        try std.testing.expect(touch(&f, &target, spec_at) == null);
+        target.body.pos.z -= 0.22;
+        try std.testing.expect(touch(&f, &target, spec_at) != null);
+        target.body.pos.z += 0.22;
+    }
+    for ([_]u8{ 5, 6 }) |id| {
+        f.weapon = id;
+        try std.testing.expectApproxEqAbs(@as(f32, 1.35), f.blade(t).tip.distance(baked.hilt), 0.001);
+        try std.testing.expect(touch(&f, &target, spec_at) != null);
+    }
 }

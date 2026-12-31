@@ -3,6 +3,7 @@ const api = @import("api.zig");
 const maps = @import("battle_maps.zig");
 const land = @import("battle_island_land.zig");
 const roads = @import("battle_island_roads.zig");
+const trails = @import("battle_island_trails.zig");
 const parts = @import("battle_parts.zig");
 const beds = @import("battle_plants.zig");
 const town = @import("battle_island_town.zig");
@@ -574,7 +575,20 @@ fn blossom(c: Cell) void {
 }
 
 fn offRoad(p: beds.Plant) bool {
-    return table[p.kind].collide != .trunk or roads.distance(p.pos.x, p.pos.z) >= roads.half_width + 6;
+    if (table[p.kind].collide != .trunk) return true;
+    return roads.distance(p.pos.x, p.pos.z) >= roads.half_width + 6 and trails.distance(p.pos.x, p.pos.z) >= 6;
+}
+
+fn hillside(p: beds.Plant) bool {
+    if (!offRoad(p)) return false;
+    const x = p.pos.x;
+    const z = p.pos.z;
+    // Open connected clearings on the gentler benches. Keep continuous
+    // canopy on the steep faces and groups of trees between clearings.
+    const grade = slope(x, z);
+    if (grade >= 0.46) return true;
+    const grove = tr.fbm(x * 0.018 + 7, z * 0.018 + 4);
+    return grove >= 0.50 - 0.14 * tr.smooth(0.20, 0.46, grade);
 }
 
 fn woodland(p: beds.Plant) bool {
@@ -584,7 +598,7 @@ fn woodland(p: beds.Plant) bool {
 pub fn verge(p: beds.Plant) bool {
     if (table[p.kind].collide != .trunk) return true;
     const gap = roads.distance(p.pos.x, p.pos.z) - roads.half_width;
-    return gap >= 6 and (gap <= 9 or woodland(p));
+    return gap >= 6 and (gap <= 9 or woodland(p)) and trails.distance(p.pos.x, p.pos.z) >= 6;
 }
 
 pub fn plant(spare: []const [3]f32) void {
@@ -614,7 +628,7 @@ pub fn plant(spare: []const [3]f32) void {
     beds.stands(palms_start, 12.3, woodland);
     const forest_start = beds.list.items.len;
     grid(7.2, 1, forest);
-    beds.select(forest_start, offRoad);
+    beds.select(forest_start, hillside);
     nursery();
     const dryland_start = beds.list.items.len;
     grid(8.6, 11, dryland);

@@ -89,10 +89,17 @@ fn frontier(b: *Builder) void {
     dressHills(b);
 
     clearPads(b);
-    fitProps(b);
+    // The outer cliff walls use nearby perches to size their collision
+    // volumes. Finish fitting them before opening the streets.
+    var gaps: std.ArrayList(usize) = .empty;
+    defer gaps.deinit(b.gpa);
+
+    fitProps(b, &gaps);
     fitHouses(b);
     fitButtes(b);
     rimWalls(b);
+    std.mem.sort(usize, gaps.items, {}, std.sort.asc(usize));
+    b.solids.orderedRemoveMany(gaps.items);
 
     furnish(b);
 
@@ -130,10 +137,47 @@ fn clearPads(b: *Builder) void {
     }
 }
 
-fn fitProps(b: *Builder) void {
+// Preserve the corral, wired poles and first barrel at each storefront.
+// Evaluate after dressing so openings do not seed replacement clusters.
+fn streetGap(p: wd.Placement) bool {
+    const sites = @import("sites.zig");
+    const x = p.pos.x;
+    const z = p.pos.z;
+
+    return switch (p.kind) {
+        .kd_flag => sites.has(x, z, &.{ .{ -16.79, -69 }, .{ -1.59, 51 }, .{ 16, 31.3 }, .{ 45.3, -8 }, .{ 38.7, 7 } }),
+        .kd_fence => sites.has(x, z, &.{
+            .{ -15, -73 }, .{ -12.5, -73 }, .{ -10, -73 },    .{ -7.5, -73 },
+            .{ -5, -73 },  .{ -2.5, -73 },  .{ 2.25, -63.6 }, .{ 2.25, -61 },
+        }),
+        .kd_bench => sites.has(x, z, &.{ .{ 28.95, 3.97 }, .{ -43.51, 48.11 } }),
+        .kd_barrel => sites.has(x, z, &.{
+            .{ -39.83, 24.24 }, .{ -29.97, -3.33 }, .{ -21.6, -33.73 }, .{ 3.29, -33.73 },
+            .{ 8.33, -10.44 },  .{ 9.85, -61.4 },   .{ 12.55, -70.2 },  .{ 13.15, -54.5 },
+            .{ 23.77, -34.26 }, .{ 38.29, -10.29 }, .{ 46.56, 23.97 },
+        }),
+        .kd_rock_0 => sites.has(x, z, &.{ .{ 18.75, -71 }, .{ 2.75, -67.5 }, .{ 21.75, -64 } }),
+        .kd_rock_4 => sites.has(x, z, &.{
+            .{ -55.79, 34.59 }, .{ -27.62, -62.97 }, .{ 3.95, -66.8 },  .{ 7.75, -59 },
+            .{ 18.95, -55.8 },  .{ 22.95, -63.3 },   .{ 66.39, 42.13 },
+        }),
+        .kd_patch_1 => sites.has(x, z, &.{ .{ 16.75, -55.4 }, .{ 1.75, -66.4 }, .{ 20.75, -62.9 }, .{ -71.2, -55.8 } }),
+        else => false,
+    };
+}
+
+fn fitProps(b: *Builder, gaps: *std.ArrayList(usize)) void {
     const known = b.solids.items.len;
+    var kept: usize = 0;
 
     for (b.placed.items) |p| {
+        const skip = streetGap(p);
+
+        if (!skip) {
+            b.placed.items[kept] = p;
+            kept += 1;
+        }
+
         const info = props.info(p.kind);
 
         if (info.collide == .none or isMesa(p.kind)) continue;
@@ -153,8 +197,13 @@ fn fitProps(b: *Builder) void {
         } else null;
         const fitted: geom.Shape = if (info.group == .rock) .{ .box = boulderBox(p) } else shape;
 
+        const index = at orelse b.solids.items.len;
+
         if (at) |i| b.solids.items[i].shape = fitted else b.solid(fitted);
+        if (skip and index < b.solids.items.len) gaps.append(b.gpa, index) catch unreachable;
     }
+
+    b.placed.shrinkRetainingCapacity(kept);
 }
 
 fn boulderBox(p: wd.Placement) geom.Aabb {
@@ -359,26 +408,10 @@ const outcrops = [_]Touch{
     .{ .kind = .cairn, .x = -45.80, .z = 45.40, .yaw = 0.5, .scale = 1.05 },
     .{ .kind = .cairn, .x = -50.60, .z = 41.20, .yaw = 2.5, .scale = 0.80 },
     .{ .kind = .barrel, .x = 25.10, .z = -33.45, .yaw = 0.3, .scale = 1.00 },
-    .{ .kind = .barrel, .x = 25.05, .z = -32.70, .yaw = 1.3, .scale = 0.94 },
     .{ .kind = .barrel, .x = 10.70, .z = -34.10, .yaw = 0.8, .scale = 1.00 },
-    .{ .kind = .barrel, .x = 8.40, .z = -12.20, .yaw = 2.1, .scale = 1.00 },
     .{ .kind = .crate, .x = 1.25, .z = -38.40, .yaw = 1.57, .scale = 0.80 },
     .{ .kind = .crate, .x = -43.70, .z = -44.20, .yaw = 0.08, .scale = 0.72 },
     .{ .kind = .crate, .x = 8.20, .z = -9.13, .yaw = 1.57, .scale = 0.85 },
-    .{ .kind = .barrel, .x = 8.33, .z = -2.65, .yaw = 1.40, .scale = 1.03 },
-    .{ .kind = .barrel, .x = 22.24, .z = 11.25, .yaw = 0.67, .scale = 0.86 },
-    .{ .kind = .crate, .x = 21.07, .z = 11.27, .yaw = 0.30, .scale = 0.73 },
-    .{ .kind = .fence, .x = 24.60, .z = 15.60, .yaw = 0, .scale = 1.00 },
-    .{ .kind = .fence, .x = 27.00, .z = 15.60, .yaw = 0, .scale = 1.00 },
-    .{ .kind = .fence, .x = -20.40, .z = -55.70, .yaw = -0.02, .scale = 1.00 },
-    .{ .kind = .fence, .x = -18.00, .z = -55.65, .yaw = -0.02, .scale = 1.00 },
-    .{ .kind = .fence, .x = -15.60, .z = -55.60, .yaw = -0.02, .scale = 1.00 },
-    .{ .kind = .fence, .x = -12.00, .z = 50.00, .yaw = 1.57, .scale = 1.00 },
-    .{ .kind = .fence, .x = -12.00, .z = 52.40, .yaw = 1.57, .scale = 1.00 },
-    .{ .kind = .fence, .x = -12.00, .z = 54.80, .yaw = 1.57, .scale = 1.00 },
-    .{ .kind = .fence, .x = -12.00, .z = 59.60, .yaw = 1.57, .scale = 1.00 },
-    .{ .kind = .fence, .x = -12.00, .z = 62.00, .yaw = 1.57, .scale = 1.00 },
-    .{ .kind = .fence, .x = -12.00, .z = 64.40, .yaw = 1.57, .scale = 1.00 },
 };
 
 fn furnish(b: *Builder) void {

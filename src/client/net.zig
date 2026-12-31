@@ -1349,7 +1349,7 @@ fn blendRide(a: ?net.Ride, z: ?net.Ride, k: f32) ?net.Ride {
     return out;
 }
 
-fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
+fn applyRide(g: *Game, d: net.Ride, first: ?net.Ride, last: ?net.Ride, k: f32, dt: f32) void {
     switch (d.kind) {
         net.RideKind.ground => {
             if (d.index >= g.vehicles.len or driving.drives(d.index)) return;
@@ -1388,7 +1388,16 @@ fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
             v.grounded = d.flags & net.RideFlag.grounded != 0;
             driving.honking[d.index] = d.flags & net.RideFlag.horn != 0;
             v.vy = if (v.grounded) 0 else v.vy + (rate - v.vy) * 0.4;
-            v.spin += d.speed * dt / @max(v.spec().wheel, 0.1);
+            if (battle.online() and !v.twoWheeled()) {
+                // Blend angles, never the packed byte (which wraps at half travel).
+                const end = last orelse first orelse d;
+                const start = first orelse end;
+                const from = if (start.kind == end.kind and start.index == end.index and start.pos.distance(end.pos) <= 40) start.folds() else end.folds();
+                const to = end.folds();
+                shared.vehicle.mimicMarine(v, std.math.lerp(from[0], to[0], k), std.math.lerp(from[1], to[1], k), dt);
+            }
+            const road_spin = d.speed * dt / @max(v.spec().wheel, 0.1);
+            v.spin += shared.vehicle.amphibious.spinStep(v, road_spin, dt);
             shared.vehicle.mimic(v, fell, dt);
             ground_was[d.index] = true;
         },
@@ -1457,6 +1466,10 @@ fn applyParked(g: *Game) void {
                 v.roll = if (v.twoWheeled()) 0 else d.roll;
                 v.lean = if (v.twoWheeled()) d.roll else 0;
                 v.wheelie = 0;
+                if (battle.online() and !v.twoWheeled()) {
+                    const axles = d.folds();
+                    shared.vehicle.mimicMarine(v, axles[0], axles[1], shared.movement.dt);
+                }
                 v.speed = 0;
                 v.side = 0;
                 v.vy = 0;
@@ -1556,6 +1569,7 @@ fn groundRide(g: *Game, i: usize) net.Ride {
     const v = g.vehicles[i];
     var d: net.Ride = .{ .kind = net.RideKind.ground, .index = @intCast(i), .pos = v.pos, .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll + v.lean, .speed = v.speed, .steer = v.steer, .gun = v.wheelie };
 
+    if (battle.online() and !v.twoWheeled()) d.setFolds(v.marine.front, v.marine.rear);
     if (v.grounded) d.flags |= net.RideFlag.grounded;
     if (v.boosting) d.flags |= net.RideFlag.boosting;
     if (!v.alive()) d.flags |= net.RideFlag.wrecked;
@@ -1777,7 +1791,7 @@ fn applyOthers(g: *Game, dt: f32) void {
         }
 
         if (blendRide(rideOf(a), rideOf(z), span.k)) |d| {
-            if (d.carriesCar()) applyRide(g, d, dt);
+            if (d.carriesCar()) applyRide(g, d, rideOf(a), rideOf(z), span.k, dt);
 
             if ((d.drives() or d.seat() > 0) and d.flags & net.RideFlag.wrecked == 0) {
                 b.riding = true;

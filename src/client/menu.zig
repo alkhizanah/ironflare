@@ -113,14 +113,14 @@ const surface_detail = Item{
 };
 
 const graphics_desktop = [_]Item{
-    .{ .label = "Quality", .kind = .preset },
+    .{ .label = "Quality", .kind = .preset, .note = "Detail applies on map load, AA on restart" },
     .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
     map_detail,
     surface_detail,
     .{ .label = "Soft shadows", .kind = .{ .toggle = &settings.soft_shadows }, .custom = true },
     .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "Effects", .kind = .{ .choice = .{ .ptr = &settings.effects, .names = &settings.effects_names } }, .custom = true },
-    .{ .label = "Anti-aliasing", .kind = .{ .toggle = &settings.msaa } },
+    .{ .label = "Anti-aliasing", .custom = true, .kind = .{ .toggle = &settings.msaa }, .note = "Applies on restart" },
     .{ .label = "VSync", .kind = .{ .toggle = &settings.vsync } },
     .{ .label = "Fullscreen", .kind = .{ .toggle = &settings.fullscreen } },
     .{ .label = "Benchmark", .kind = .bench },

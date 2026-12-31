@@ -331,7 +331,7 @@ pub const Intent = struct {
     side: f32 = 0,
     aim_yaw: f32 = 0,
     aim_pitch: f32 = 0,
-    rocket_aim: ?Vec3 = null,
+    camera_aim: ?Vec3 = null,
     reload: bool = false,
     select: ?u8 = null,
     cycle: i8 = 0,
@@ -974,7 +974,7 @@ pub const Field = struct {
         if (fi.mags[k] == 0) fi.burst = 0;
 
         fi.shot = if (fi.burst > 0) g.burst_gap else g.interval;
-        f.shoot(state, cars, i, in.rocket_aim);
+        f.shoot(state, cars, i, in.camera_aim);
     }
 
     fn fallback(fi: Fighter, car: vehicle.Vehicle) Tool {
@@ -1095,23 +1095,37 @@ pub const Field = struct {
         return riderAt(target).add(.{ .y = if (cars[i].twoWheeled()) -0.25 else -0.3 });
     }
 
-    pub fn rocketAimPoint(f: *const Field, cars: []const vehicle.Vehicle, i: usize, eye: Vec3, dir: Vec3) Vec3 {
-        const muzzle_depth = carRocketMuzzle(cars[i]).sub(eye).dot(dir);
-        const min_depth = @max(0.25, muzzle_depth + 0.25);
-        const origin = eye.add(dir.scale(min_depth));
-        const reach = @max(0, gunSpec(boomer).range + muzzle_depth - min_depth);
-        var depth = if (movement.raycast(f.pieces, origin, dir, reach)) |hit| hit.t else reach;
-
-        for (cars, 0..) |other, j| {
-            if (j == i or j >= slots or f.fighters[j].out or !other.alive() or other.rush.wrecked()) continue;
-
-            if (rayBox(origin, dir, other, depth)) |hit| depth = hit;
-        }
-
-        return origin.add(dir.scale(depth));
+    pub fn crosshairPoint(f: *const Field, cars: []const vehicle.Vehicle, i: usize, eye: Vec3, dir: Vec3) Vec3 {
+        const gun = gunSpec(f.fighters[i].tool);
+        const from = if (gun.rocket) carRocketMuzzle(cars[i]) else f.muzzleOf(cars[i], i);
+        // Ignore the space behind the window, then intersect the camera
+        // ray with the weapon's range sphere centred on its true muzzle.
+        const offset = from.sub(eye);
+        const along = offset.dot(dir);
+        const side = offset.sub(dir.scale(along));
+        const start = @max(0.05, along + 0.05);
+        const origin = eye.add(dir.scale(start));
+        const reach = @max(0, along + @sqrt(@max(0, gun.range * gun.range - side.dot(side))) - start);
+        return f.cast(cars, i, origin, dir, f.worldReach(origin, dir, reach)).at;
     }
 
-    fn shoot(f: *Field, state: *race.State, cars: []vehicle.Vehicle, i: usize, rocket_aim: ?Vec3) void {
+    fn worldReach(f: *const Field, origin: Vec3, dir: Vec3, range: f32) f32 {
+        const limit = if (movement.raycast(f.pieces, origin, dir, range)) |hit| hit.t else range;
+        // Match the asphalt lift in models.zig. Unpaved shoulders keep the
+        // collision terrain, and nothing can extend a shot through cover.
+        switch (terrain.current) {
+            .forest_race, .desert_race, .neon_race => {
+                if (terrain.raycast(origin.sub(.{ .y = 0.065 }), dir, limit)) |t| {
+                    const p = origin.add(dir.scale(t));
+                    if (terrain.onRoad(p.x, p.z)) return t;
+                }
+            },
+            else => {},
+        }
+        return limit;
+    }
+
+    fn shoot(f: *Field, state: *race.State, cars: []vehicle.Vehicle, i: usize, camera_aim: ?Vec3) void {
         const fi = &f.fighters[i];
         const car = cars[i];
         const g = gunSpec(fi.tool);
@@ -1119,16 +1133,23 @@ pub const Field = struct {
 
         if (bike and fi.lock != none) fi.side = if (cars[fi.lock].pos.sub(car.pos).dot(lateral(car)) >= 0) 1 else -1;
 
-        const muzzle = f.muzzleOf(car, i);
-        if (g.rocket and !bike) if (rocket_aim) |at| {
-            const from = carRocketMuzzle(car);
-
-            return f.launch(cars, i, from, at.sub(from).normalize(), false);
-        };
-
+        const muzzle = if (g.rocket and !bike) carRocketMuzzle(car) else f.muzzleOf(car, i);
         var dir = if (bike) car.forward() else math.lookDir(car.yaw + fi.aim_yaw, fi.aim_pitch);
-
-        if (f.aimPoint(cars, i)) |at| {
+        const manual = !bike and camera_aim != null;
+        if (manual) {
+            const delta = camera_aim.?.sub(muzzle);
+            const distance = delta.length();
+            if (!(distance > 0.001)) return;
+            if (state.referee) {
+                // The packet supplies a point, never a hit. Allow the camera
+                // offset and quantised look angles, but reject a shot pointing
+                // behind the driver or far outside the requested sightline.
+                const depth = delta.dot(dir);
+                if (depth < -0.15 or distance > g.range + 6 or delta.sub(dir.scale(depth)).length() > 3.5 + 0.12 * distance) return;
+            }
+            dir = delta.scale(1 / distance);
+            if (g.rocket) return f.launch(cars, i, muzzle, dir, false);
+        } else if (f.aimPoint(cars, i)) |at| {
             const to = at.sub(muzzle).normalize();
 
             dir = if (bike or fi.wheel != no_wheel) to else dir.lerp(to, 0.65).normalize();
@@ -1143,7 +1164,7 @@ pub const Field = struct {
         const reach = if (fi.lock != none) cars[fi.lock].pos.distance(car.pos) else g.range;
         const pace = math.clamp01(@abs(car.speed) / @max(car.topSpeed(), 1));
         const settle: f32 = if (bike and fi.lock_time < lock_settle) 0.03 else 0;
-        const wander = if (g.pellets > 1) 0.015 + pace * 0.015 else g.spread * 0.7 + math.clamp01(reach / g.range) * (if (g.spread < 0.02) @as(f32, 0.012) else 0.05) + pace * (if (g.spread < 0.02) @as(f32, 0.008) else 0.022) + settle;
+        const wander: f32 = if (manual) 0 else if (g.pellets > 1) 0.015 + pace * 0.015 else g.spread * 0.7 + math.clamp01(reach / g.range) * (if (g.spread < 0.02) @as(f32, 0.012) else 0.05) + pace * (if (g.spread < 0.02) @as(f32, 0.008) else 0.022) + settle;
         const salt: u32 = @intCast(i * 64);
         const yaw = std.math.atan2(dir.x, dir.z) + (unitRand(f.seed, f.tick, salt) - 0.5) * 2 * wander;
         const pitch = std.math.asin(std.math.clamp(dir.y, -1, 1)) + (unitRand(f.seed, f.tick, salt + 1) - 0.5) * wander * (if (fi.wheel != no_wheel) @as(f32, 0.35) else 1);
@@ -1156,7 +1177,7 @@ pub const Field = struct {
             var a = yaw;
             var b = pitch;
 
-            if (g.pellets > 1) {
+            if (g.pellets > 1 and (!manual or k != 0)) {
                 const turn = unitRand(f.seed, f.tick, salt +% 2 +% @as(u32, @intCast(k)) * 2) * std.math.tau;
                 const out = @sqrt(unitRand(f.seed, f.tick, salt +% 3 +% @as(u32, @intCast(k)) * 2)) * g.spread;
 
@@ -1164,10 +1185,13 @@ pub const Field = struct {
                 b += @sin(turn) * out * 0.6;
             }
 
-            const ray = math.lookDir(a, b);
-            const hit = f.cast(cars, i, muzzle, ray, g.range);
+            const ray = if (manual and k == 0) dir else math.lookDir(a, b);
+            // Recast from the window on the authoritative simulation. A
+            // camera sightline above a fence cannot shoot through that fence.
+            const range = if (manual or (!bike and state.referee and state.external[i])) f.worldReach(muzzle, ray, g.range) else g.range;
+            const hit = f.cast(cars, i, muzzle, ray, range);
 
-            if (k == 0 or (first.victim == none and hit.victim != none)) first = hit;
+            if (k == 0 or (!manual and first.victim == none and hit.victim != none)) first = hit;
 
             if (k > 0 and k < 5) f.emit(.{ .kind = .pellet, .from = @intCast(i), .to = hit.victim, .tool = fi.tool, .at = muzzle, .dir = muzzle.add(ray.scale(hit.distance)) });
 
@@ -1539,7 +1563,7 @@ pub const Field = struct {
         var out: Hit = .{ .distance = range };
 
         for (cars, 0..) |other, j| {
-            if (j == i or j >= slots or f.fighters[j].out or !other.alive()) continue;
+            if (j == i or j >= slots or f.fighters[j].out or !other.alive() or other.rush.wrecked()) continue;
 
             if (rayBox(muzzle, dir, other, out.distance)) |d| {
                 out.distance = d;
@@ -2468,6 +2492,94 @@ test "a choke drains health while alongside and breaks when apart" {
     try std.testing.expectEqual(Move.none, f.fighters[0].move);
 }
 
+test "leaning car guns keep the first pellet on the crosshair at any range and speed" {
+    var cars = [_]vehicle.Vehicle{
+        vehicle.spawn(0, .{ .y = 200 }, 0),
+        vehicle.spawn(1, .{ .y = 200, .x = 4, .z = 10 }, 0),
+    };
+    var state = runningState();
+    var f: Field = .{};
+    f.init(5, &cars);
+    cars[0].speed = 60;
+    f.fighters[0].lock = 1;
+    const eye: Vec3 = .{ .y = 201.9, .z = -3 };
+    const dir = (Vec3{ .y = -0.03, .z = 1 }).normalize();
+    for (gun_list) |tool| {
+        if (gunSpec(tool).rocket) continue;
+        f.arm(0, tool);
+        const at = f.crosshairPoint(&cars, 0, eye, dir);
+        const head = f.event_head;
+        f.shoot(&state, &cars, 0, at);
+        var events = f.eventsSince(head);
+        var central = false;
+        while (events.next()) |event| {
+            if (event.kind != .shot) continue;
+            central = true;
+            try std.testing.expect(event.dir.distance(at) < 0.001);
+            try std.testing.expect(event.at.distance(windowMuzzle(cars[0])) < 0.001);
+            try std.testing.expectApproxEqAbs(gunSpec(tool).range, event.at.distance(event.dir), 0.001);
+        }
+        try std.testing.expect(central);
+    }
+}
+
+test "leaning car shots cross the reticle on a rival but stop at muzzle-side cover" {
+    var cars = [_]vehicle.Vehicle{
+        vehicle.spawn(0, .{ .y = 200 }, 0),
+        vehicle.spawn(0, .{ .y = 200, .z = 14 }, 0),
+    };
+    var state = runningState();
+    state.referee = true;
+    state.external[0] = true;
+    var f: Field = .{};
+    f.init(7, &cars);
+    const eye: Vec3 = .{ .y = 200.8, .z = -3 };
+    const dir: Vec3 = .{ .z = 1 };
+    const at = f.crosshairPoint(&cars, 0, eye, dir);
+    try std.testing.expectApproxEqAbs(14 - cars[1].spec().length * 0.5, at.z, 0.001);
+    f.shoot(&state, &cars, 0, at);
+    try std.testing.expect(f.events[0].dir.distance(at) < 0.001);
+    try std.testing.expectEqual(@as(u8, 1), f.events[0].to);
+    const before = f.fighters[1].hull;
+    const x = windowMuzzle(cars[0]).x;
+    const fence = [_]map.Piece{.{ .shape = .{ .box = .{
+        .min = .{ .x = x - 0.6, .y = 200, .z = 1.5 },
+        .max = .{ .x = x + 0.6, .y = 202, .z = 2 },
+    } } }};
+    f.pieces = &fence;
+    try std.testing.expect(f.crosshairPoint(&cars, 0, eye, dir).distance(at) < 0.001);
+    const head = f.event_head;
+    f.shoot(&state, &cars, 0, at);
+    const stopped = f.events[head % event_cap];
+    try std.testing.expectEqual(none, stopped.to);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.5), stopped.dir.z, 0.001);
+    try std.testing.expectEqual(before, f.fighters[1].hull);
+    f.shoot(&state, &cars, 0, .{ .y = 201, .z = -15 });
+    try std.testing.expectEqual(head + 1, f.event_head);
+}
+
+test "leaning car shots converge on the raised racing road" {
+    const old = terrain.current;
+    defer {
+        terrain.current = old;
+        terrain.configure();
+    }
+    terrain.current = .neon_race;
+    terrain.configure();
+    const grid_slot = @import("maps/neon_race.zig").route.grid[0];
+    const base = math.vec(grid_slot.x, terrain.height(grid_slot.x, grid_slot.z), grid_slot.z);
+    var cars = [_]vehicle.Vehicle{vehicle.spawn(0, base, grid_slot.yaw)};
+    var state = runningState();
+    var f: Field = .{};
+    f.init(8, &cars);
+    const eye = base.sub(cars[0].forward().scale(3)).add(.{ .y = 2 });
+    const ray = cars[0].forward().add(.{ .y = -0.24 }).normalize();
+    const at = f.crosshairPoint(&cars, 0, eye, ray);
+    f.shoot(&state, &cars, 0, at);
+    try std.testing.expectApproxEqAbs(terrain.height(at.x, at.z) + 0.065, at.y, 0.001);
+    try std.testing.expect(f.events[0].dir.distance(at) < 0.01);
+}
+
 test "a manually aimed car rocket converges on the camera ray" {
     var cars = [_]vehicle.Vehicle{
         vehicle.spawn(0, .{ .y = 200 }, 0),
@@ -2481,7 +2593,7 @@ test "a manually aimed car rocket converges on the camera ray" {
 
     const eye: Vec3 = .{ .y = 201, .z = -3 };
     const dir: Vec3 = .{ .z = 1 };
-    const aim = f.rocketAimPoint(&cars, 0, eye, dir);
+    const aim = f.crosshairPoint(&cars, 0, eye, dir);
     try std.testing.expectApproxEqAbs(@as(f32, 24) - cars[1].spec().length * 0.5, aim.z, 0.001);
 
     f.shoot(&state, &cars, 0, aim);

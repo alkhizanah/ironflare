@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const assets = @import("assets.zig");
+const blades = @import("bladesweep.zig");
 const audio = @import("audio.zig");
 const fx_mod = @import("fx.zig");
 const game_mod = @import("game.zig");
@@ -32,7 +33,6 @@ const mark_cap = if (lean) 24 else 64;
 const quad_cap = if (lean) 1100 else 3400;
 const drift_cap = if (lean) 48 else 84;
 const slots = 8;
-const trail_points = 40;
 const lamp_side = if (lean) 6 else 12;
 const sheet = 512;
 
@@ -47,13 +47,9 @@ const Cell = struct { x: u16, y: u16, w: u16, h: u16 };
 const cells = struct {
     const spark: Cell = .{ .x = 0, .y = 0, .w = 256, .h = 32 };
     const ray: Cell = .{ .x = 256, .y = 0, .w = 256, .h = 32 };
-    const trail: Cell = .{ .x = 0, .y = 32, .w = 256, .h = 96 };
 
-    const filament: Cell = .{ .x = 0, .y = 128, .w = 256, .h = 96 };
-    const current: Cell = .{ .x = 256, .y = 32, .w = 256, .h = 64 };
     const scratch: Cell = .{ .x = 256, .y = 96, .w = 256, .h = 32 };
     const core: Cell = .{ .x = 256, .y = 128, .w = 128, .h = 128 };
-    const hole: Cell = .{ .x = 384, .y = 128, .w = 128, .h = 128 };
     const puff = [4]Cell{ .{ .x = 0, .y = 256, .w = 128, .h = 128 }, .{ .x = 128, .y = 256, .w = 128, .h = 128 }, .{ .x = 256, .y = 256, .w = 128, .h = 128 }, .{ .x = 384, .y = 256, .w = 128, .h = 128 } };
     const leaf: Cell = .{ .x = 0, .y = 384, .w = 64, .h = 64 };
     const chip: Cell = .{ .x = 64, .y = 384, .w = 64, .h = 64 };
@@ -139,18 +135,14 @@ const Flash = struct { at: Vec3 = .{}, size: f32 = 1, age: f32 = 0, life: f32 = 
 const Glow = struct { at: Vec3 = .{}, tint: Rgb = gold, power: f32 = 0, reach: f32 = 3, age: f32 = 0, life: f32 = 0, hold: f32 = 0.05 };
 const Mark = struct { at: Vec3 = .{}, normal: Vec3 = .{}, way: Vec3 = .{}, long: f32 = 0.4, age: f32 = 0, life: f32 = 0, hot: f32 = 0 };
 const Dent = struct { x: f32 = 0, y: f32 = 0, turn: f32 = 0, long: f32 = 0.2, age: f32 = 1e9, hard: f32 = 0 };
-const Point = struct { hilt: Vec3 = .{}, tip: Vec3 = .{}, born: f32 = 0, speed: f32 = 0 };
-const Trail = struct { contact: Contact = .{}, points: [trail_points]Point = @splat(.{}), n: usize = 0, live: bool = false, tint: Rgb = steel, hot: f32 = 1, wide: f32 = 0.3, stay: f32 = 0.13, thick: f32 = 0.55 };
 const Warning = struct { age: f32 = 1e9, on: f32 = 0 };
 const Contact = struct { at: Vec3 = .{}, age: f32 = 1, strength: f32 = 0 };
 var contacts: [slots]Contact = @splat(.{});
+const Parry = struct { e: room.Event, wait: f32 = 0 };
+var parries: [slots * 2]?Parry = @splat(null);
 
-const ion: Rgb = .{ 0.035, 0.68, 1.0 };
-const arc: Rgb = .{ 0.44, 0.39, 1.0 };
 const gold: Rgb = .{ 1, 0.62, 0.22 };
 const amber: Rgb = .{ 1, 0.5, 0.12 };
-const steel: Rgb = .{ 0.92, 0.88, 0.9 };
-const crimson: Rgb = .{ 1, 0.09, 0.02 };
 const hot_white: Rgb = .{ 1, 0.93, 0.78 };
 
 var sparks: [spark_cap]Spark = @splat(.{});
@@ -167,7 +159,6 @@ var glows: [glow_cap]Glow = @splat(.{});
 var glow_at: usize = 0;
 var marks: [mark_cap]Mark = @splat(.{});
 var mark_at: usize = 0;
-var trails: [slots]Trail = @splat(.{});
 var warnings: [slots]Warning = @splat(.{});
 var dents: [slots][6]Dent = @splat(@splat(.{}));
 var dent_at: [slots]u8 = @splat(0);
@@ -177,15 +168,6 @@ var drifts: [drift_cap]Drift = @splat(.{});
 var drifting = false;
 
 var clock: f32 = 0;
-var pause: f32 = 0;
-var slow: f32 = 0;
-var shade: f32 = 0;
-var shade_want: f32 = 0;
-var shade_left: f32 = 0;
-var shade_at: Vec3 = .{};
-var push: Kick = .{};
-var zoom_left: f32 = 0;
-var zoom: f32 = 0;
 var rng: u32 = 0x1d872b41;
 var seen: View = .{ .eye = .{}, .right = .{ .x = 1 }, .up = .{ .y = 1 }, .forward = .{ .z = 1 } };
 
@@ -292,18 +274,13 @@ pub fn reset() void {
     flashes = @splat(.{});
     glows = @splat(.{});
     marks = @splat(.{});
-    trails = @splat(.{});
+    blades.reset();
+    clock = 0;
     warnings = @splat(.{});
     contacts = @splat(.{});
+    parries = @splat(null);
     dents = @splat(@splat(.{}));
     drifting = false;
-    push = .{};
-    pause = 0;
-    slow = 0;
-    shade = 0;
-    shade_left = 0;
-    zoom = 0;
-    zoom_left = 0;
 }
 
 fn spark(s: Spark) void {
@@ -385,32 +362,22 @@ fn filings(at: Vec3, along: Vec3, count: f32, speed: f32, silver: bool) void {
 
     for (0..n) |i| {
         const spread_at = (@as(f32, @floatFromInt(i)) + rand()) / @as(f32, @floatFromInt(n)) - 0.5;
-        const path = along.add(side.scale(spread_at * 0.84)).add(up.scale(spread(0.23))).normalize();
+        // Slower flecks scatter above and below the contact plane. Keep
+        // a narrow stream of faster fragments along the actual sword.
+        const scatter: f32 = if (i % 3 == 0) 0.68 else 1.65;
+        const path = along.add(side.scale(spread_at * scatter)).add(up.scale(spread(0.49 * scatter))).normalize();
         const fast = i % 3 == 0;
         spark(.{
             .at = at,
             .vel = path.scale(speed * (if (fast) within(0.91, 1.09) else within(0.44, 0.83))),
             .floor = floor,
-            .life = if (fast) within(0.18, 0.30) else within(0.095, 0.19),
-            .wide = if (fast) within(0.004, 0.0054) else within(0.0023, 0.0035),
-            .long = if (fast) within(1.35, 1.84) else within(0.84, 1.26),
+            .life = if (fast) within(0.23, 0.34) else within(0.14, 0.24),
+            .wide = if (fast) within(0.0045, 0.0061) else within(0.0030, 0.0042),
+            .long = if (fast) within(1.10, 1.50) else within(0.42, 0.85),
             .drag = if (fast) within(3.8, 5.4) else within(5.5, 9.5),
             .fall = within(9, 14),
             .filing = if (silver) .silver else .gold,
         });
-    }
-}
-
-fn embers(at: Vec3, k: f32) void {
-    const floor = groundAt(at.x, at.z, at.y);
-    const grey = fx_mod.inAir(.{ 0.6, 0.59, 0.58 });
-
-    for (0..few(9 + 7 * k)) |_| {
-        spark(.{ .at = at.add(ball().scale(0.05)), .vel = ball().scale(0.7).add(.{ .y = within(0.5, 1.7) }), .floor = floor, .life = within(0.4, 1), .wide = within(0.0016, 0.003), .drag = within(2, 5), .long = 0.8, .fall = within(1.2, 4), .warm = within(0.1, 0.4) });
-    }
-
-    for (0..few(4 + 2 * k)) |_| {
-        puff(.{ .at = at.add(ball().scale(0.05)), .vel = .{ .x = spread(0.3), .y = within(0.4, 1.1), .z = spread(0.3) }, .life = within(0.45, 0.9), .from = within(0.03, 0.06), .to = within(0.2, 0.4), .tint = grey, .alpha = within(0.2, 0.36), .turn = rand() * 6, .spin = spread(1.2), .cell = @intFromFloat(rand() * 3.99) });
     }
 }
 
@@ -446,13 +413,6 @@ fn contact(at: Vec3, slide: Vec3, k: f32, tint: Rgb) void {
     flash(.{ .at = at, .way = slide, .size = size * 0.76, .life = 0.073, .turn = 0.5, .tint = tint });
     line(.{ .at = at, .way = slide, .reach = size * 1.14, .wide = 0.010 + 0.006 * k, .open = 0.018, .life = 0.084 + 0.024 * k, .tint = tint, .hot = 0.92, .front = 0.027 });
     glow(.{ .at = at, .tint = mix3(tint, hot_white, 0.32), .power = 0.42 + 0.78 * k, .reach = 1.7 + k, .life = 0.12 + 0.045 * k, .hold = 0.018 });
-}
-
-fn kicked(way: Vec3, k: f32) void {
-    push.yaw += -way.dot(seen.right) * 0.012 * k;
-    push.pitch += way.dot(seen.up) * 0.010 * k;
-    push.roll += -way.dot(seen.right) * 0.012 * k;
-    push.back += -0.035 * k;
 }
 
 const Soil = enum { grass, snow, sand, stone, wood };
@@ -518,15 +478,14 @@ fn ground(at: Vec3, way: Vec3, k: f32, count: f32) void {
     }
 }
 
-fn cloth(at: Vec3, way: Vec3, k: f32) void {
-    const tint = fx_mod.inAir(.{ 0.66, 0.6, 0.52 });
-
-    for (0..few(4 + 3 * k)) |_| {
-        puff(.{ .at = at.add(ball().scale(0.035)), .vel = way.scale(within(0.55, 1.7)).add(ball().scale(0.4)), .life = within(0.14, 0.29), .from = 0.035, .to = within(0.13, 0.23) * (0.8 + 0.4 * k), .tint = tint, .alpha = within(0.16, 0.29), .turn = rand() * 6, .spin = spread(2), .cell = @intFromFloat(rand() * 3.99) });
+pub fn cloth(at: Vec3, way: Vec3, k: f32) void {
+    const tint = fx_mod.inAir(.{ 0.61, 0.59, 0.56 });
+    const floor = groundAt(at.x, at.z, at.y);
+    for (0..few(2 + 2 * k)) |_| {
+        puff(.{ .at = at.add(ball().scale(0.018)), .vel = way.scale(within(0.19, 0.66)).add(ball().scale(0.24)), .life = within(0.12, 0.23), .from = 0.023, .to = within(0.079, 0.16), .tint = tint, .alpha = within(0.10, 0.20), .turn = rand() * 6, .spin = spread(2), .cell = @intFromFloat(rand() * 3.99) });
     }
-
-    for (0..few(7 + 9 * k)) |_| {
-        bit(.{ .kind = if (rand() < 0.5) .thread else .sliver, .at = at, .vel = way.scale(within(1, 4.2)).add(ball().scale(1.5)), .life = within(0.3, 0.75), .size = within(0.01, 0.026), .tint = times(tint, within(0.35, 0.9)), .turn = rand() * 6, .spin = spread(12), .tilt = rand() * 6, .floor = groundAt(at.x, at.z, at.y), .drag = 4.2, .fall = 4 });
+    for (0..few(4 + 4 * k)) |_| {
+        bit(.{ .kind = .thread, .at = at, .vel = way.scale(within(0.35, 1.8)).add(ball().scale(0.88)), .life = within(0.12, 0.29), .size = within(0.006, 0.014), .tint = times(tint, within(0.62, 1.12)), .turn = rand() * 6, .spin = spread(12), .tilt = rand() * 6, .floor = floor, .drag = 4.2, .fall = 4 });
     }
 }
 
@@ -706,16 +665,6 @@ fn drawDrift() void {
     }
 }
 
-fn halt(seconds: f32) void {
-    pause = @max(pause, seconds);
-}
-
-fn darken(at: Vec3, k: f32, seconds: f32) void {
-    shade_at = at;
-    shade_want = k;
-    shade_left = seconds;
-}
-
 fn visibleSteel(g: *const Game, e: room.Event) Vec3 {
     const mine = swordmode.you;
     if ((e.by != mine and e.to != mine) or !swordmode.firstPerson()) return e.at;
@@ -741,101 +690,67 @@ fn visibleSteel(g: *const Game, e: room.Event) Vec3 {
     return if (a.cross(ray).dot(plane) >= 0 and ray.cross(b).dot(plane) >= 0) p else projected;
 }
 
+fn strike(g: *Game, e: room.Event, allow_wait: bool) bool {
+    const k = math.clamp01(e.strength);
+    const way = if (e.dir.length() < 0.1) Vec3{ .y = -1 } else e.dir.normalize();
+    const plate = if (e.kind != .clash) shieldFrame(e.by) else null;
+    const shield = plate != null;
+    var point = e.at;
+    if (plate) |f| {
+        if (swordanim.blade(e.to)) |b| {
+            const steel = sockets(b, swordmode.steelOf(e.to));
+            const axis = steel.tip.sub(steel.base);
+            const facing_dot = f.z.dot(axis);
+            const along = if (@abs(facing_dot) > 0.001)
+                (f.at.sub(steel.base).dot(f.z) + 0.06) / facing_dot
+            else
+                f.at.sub(steel.base).dot(axis) / @max(0.001, axis.dot(axis));
+            const blade_point = steel.base.add(axis.scale(math.clamp01(along)));
+            const xy = onPlate(e.by, f, blade_point);
+            point = f.at.add(f.x.scale(xy[0])).add(f.y.scale(xy[1])).add(f.z.scale(shieldDepth(worn[e.by], xy[0], xy[1])));
+            if (allow_wait and point.distance(blade_point) > 0.15) return false;
+        }
+    } else if (swordmode.firstPerson() and (e.by == swordmode.you or e.to == swordmode.you)) {
+        point = visibleSteel(g, e);
+    } else point = steelContact(e);
+    const slide = slideOf(if (e.kind == .clash) e.to else e.by, way);
+    const strength: f32 = if (e.kind == .perfect) 1 else if (e.kind == .clash) 0.81 else 0.50 + 0.17 * k;
+    if (e.to < slots) contacts[e.to] = .{ .at = point, .age = 0, .strength = strength };
+    if (e.by < slots and !shield) contacts[e.by] = .{ .at = point, .age = 0, .strength = strength };
+    if (shield) dent(e.by, point, way, k);
+    const opposite = slide.neg().add(.{ .y = 0.38 }).normalize();
+    // A short contact flash reads at gameplay distance even when the
+    // blade stops on the guard and the metallic fragments have separated.
+    flash(.{ .at = point, .way = slide, .size = 0.120 + 0.098 * strength, .life = 0.102, .turn = 0.5, .tint = .{ 1.0, 0.865, 0.63 } });
+    filings(point, slide, 9 + 9 * strength, 4.2 + 3.2 * strength, true);
+    filings(point, opposite, 5 + 6 * strength, 5.2, false);
+    line(.{ .at = point, .way = slide, .reach = 0.047 + 0.044 * strength, .wide = 0.005, .open = 0.009, .life = 0.064, .tint = .{ 0.94, 0.91, 0.82 }, .hot = 0.55, .front = 0.006 });
+    return true;
+}
+
 pub fn event(g: *Game, e: room.Event) void {
     const k = math.clamp01(e.strength);
     const way = if (e.dir.length() < 0.1) Vec3{ .y = -1 } else e.dir.normalize();
-    const mine = swordmode.you;
-    const near = e.by == mine or e.to == mine;
-    const felt: f32 = if (near) 1 else 0.25;
-
-    if (e.kind == .clash or e.kind == .block or e.kind == .perfect) {
-        const strength: f32 = if (e.kind == .perfect) 1 else if (e.kind == .clash) 0.88 else 0.49 + 0.26 * k;
-        if (e.to < slots) contacts[e.to] = .{ .at = e.at, .age = 0, .strength = strength };
-        if (e.by < slots and (e.kind == .clash or shieldFrame(e.by) == null))
-            contacts[e.by] = .{ .at = e.at, .age = 0, .strength = strength };
-    }
-
     switch (e.kind) {
         .swing => {},
         .warn => if (e.by < slots) {
             warnings[e.by].age = 0;
         },
-        .clash => {
-            const slide = slideOf(e.to, way);
-            const point = visibleSteel(g, e);
-
-            contact(point, slide, 0.55 + 0.4 * k, gold);
-            const reverse = slide.neg().add(.{ .y = 0.32 }).normalize();
-            filings(point, slide, 10 + 6 * k, 11.8, false);
-            filings(point, reverse, 6, 7.6, false);
-            fan(point, slide, 34 + 17 * k, 9.2, 0.54, 0.02);
-            fan(point, reverse, 16, 6.4, 0.67, 0.11);
-            embers(point, k);
-            kicked(way, 0.8 * felt);
-            halt(0.09);
-        },
-        .perfect => {
-            const face = facing(e.by, e.to, way);
-            const slide = slideOf(e.by, way);
-            const front = visibleSteel(g, e).add(face.scale(0.025));
-
-            const across = seen.forward.cross(slide).normalize();
-            const deflect = slide.scale(0.32).add(across.scale(if (across.y < 0) -0.82 else 0.82)).add(face.scale(0.22)).normalize();
-            const frost: Rgb = .{ 0.23, 0.78, 1 };
-            contact(front, slide, 1.05, frost);
-            line(.{ .at = front, .way = deflect, .reach = 0.29, .wide = 0.012, .open = 0.025, .life = 0.135, .tint = frost, .hot = 0.76, .front = 0.026 });
-            filings(front, deflect, 14, 11.7, true);
-            filings(front, slide, 12, 10.3, false);
-            filings(front, slide.neg(), 8, 8.1, true);
-            fan(front, slide, 42, 9.4, 0.58, 0);
-            fan(front, slide.neg().add(.{ .y = 0.3 }).normalize(), 20, 6, 0.72, 0.1);
-            embers(front, 1);
-            dent(e.by, e.at, way, 1);
-            kicked(way, 1.1 * felt);
-            halt(0.11);
-            slow = @max(slow, 0.33);
-            glow(.{ .at = e.at, .tint = frost, .power = 0.34, .reach = 2.6, .life = 0.26, .hold = 0.042 });
-
-            if (near) {
-                zoom_left = 0.36;
-                darken(e.at, 0.5, 0.34);
+        .clash, .block, .perfect => {
+            // Animation consumes this event before this frame's final IK solve.
+            for (&parries) |*pending| {
+                if (pending.* != null) continue;
+                pending.* = .{ .e = e };
+                return;
             }
-
-            if (bodyOf(e.to)) |foe| ground(foe, face, 0.7, 9);
-            if (bodyOf(e.by)) |me| ground(me, face.neg(), 0.4, 6);
+            _ = strike(g, e, false);
         },
-        .block => {
-            const on_shield = shieldFrame(e.by) != null;
-            const back = facing(e.by, e.to, way);
-            const front = visibleSteel(g, e).add(back.scale(0.025));
-
-            const slide = slideOf(e.by, way);
-
-            contact(front, slide, 0.3 + 0.45 * k, gold);
-            filings(front, slide, 6, 7.9, false);
-            fan(front, slide, 18 + 17 * k, 7.2, 0.65, 0.04);
-            fan(front, slide.neg().add(.{ .y = -0.38 }).normalize(), 12, 4.2, 0.94, 0.13);
-            if (on_shield) dent(e.by, e.at, way, k);
-            kicked(way, 0.6 * felt);
-            halt(0.05);
-            if (bodyOf(e.by)) |me| ground(me, back.neg(), 0.25 + 0.5 * k, 6);
-        },
-        .hit => {
-            const foe = facing(e.to, e.by, way);
-            const at = e.at.add(foe.scale(0.068));
-            const cut = way.sub(seen.forward.scale(way.dot(seen.forward)));
-            const axis = if (cut.length() > 0.13) cut.normalize() else seen.up;
-            line(.{ .at = at, .way = axis, .reach = 0.088 + 0.12 * k, .wide = 0.011, .open = 0.012, .life = 0.074, .tint = .{ 1, 0.47, 0.18 }, .hot = 0.63, .front = 0.018 });
-            cloth(at, way.add(foe.scale(0.4)).normalize(), 0.5 + 0.65 * k);
-            kicked(way, (0.5 + 0.4 * k) * felt);
-            halt(0.062);
+        // The room emits these only after applying damage. The two scripted
+        // finisher contacts share an action serial but have distinct strengths.
+        .hit, .finisher => if (e.by < slots and e.to < slots and e.strength > 0) {
+            blades.hit(e.by, e.serial, e.kind == .finisher and k > 0.85);
         },
         .bash => {
-            tear(e.at, seen.up, 0.24, 0.045, .{ 1, 0.84, 0.62 });
-            cloth(e.at, way, 0.8);
-            glow(.{ .at = e.at, .tint = gold, .power = 0.5, .reach = 1.8, .life = 0.14 });
-            kicked(way, 0.8 * felt);
-            halt(0.05);
             if (bodyOf(e.to)) |foe| ground(foe, way, 0.5, 8);
         },
         .broken => {
@@ -843,25 +758,7 @@ pub fn event(g: *Game, e: room.Event) void {
             splinters(e.at, way, 40);
             fan(e.at, way, 34, 8, 0.9, 0.2);
             glow(.{ .at = e.at, .tint = amber, .power = 0.9, .reach = 2.8, .life = 0.24 });
-            kicked(way, 1.2 * felt);
-            halt(0.12);
             if (bodyOf(e.to)) |foe| ground(foe, way, 0.9, 14);
-        },
-        .finisher => {
-            const last = k > 0.85;
-            const feet = bodyOf(e.to) orelse e.at;
-            const on: Vec3 = .{ .x = feet.x, .y = e.at.y, .z = feet.z };
-
-            line(.{ .at = on, .way = way, .reach = if (last) 1.5 else 0.9, .wide = if (last) 0.012 else 0.008, .life = if (last) 0.3 else 0.16, .open = 0.035, .tint = .{ 1, 0.86, 0.72 }, .hot = 1, .front = 0.12 });
-            tear(on, way, if (last) 0.36 else 0.24, 0.05, gold);
-            cloth(on, way, 1);
-            fan(on, way, if (last) 90 else 40, 9, 0.7, 0.08);
-            glow(.{ .at = on, .tint = hot_white, .power = 1, .reach = 3, .life = 0.3 });
-            darken(on, if (last) 0.9 else 0.8, if (last) 0.6 else 0.75);
-            kicked(way, 1 * felt);
-            halt(0.13);
-            slow = @max(slow, @as(f32, if (last) 0.4 else 0.2));
-            if (last) if (bodyOf(e.to)) |foe| ground(foe, way, 1, 16);
         },
         .wall => {
             const from = e.at.sub(way.scale(0.3));
@@ -873,60 +770,23 @@ pub fn event(g: *Game, e: room.Event) void {
             contact(at, if (along.length() > 0.1) along.normalize() else sideOf(normal), 0.2, gold);
             fan(at.add(normal.scale(0.03)), along.add(normal.scale(0.8)).normalize(), 28, 7, 0.7, 0.15);
             mark(.{ .at = at, .normal = normal, .way = if (along.length() > 0.1) along.normalize() else sideOf(normal), .long = within(0.28, 0.5), .life = 24, .hot = 1 });
-            kicked(way, 0.45 * felt);
             for (0..few(6)) |_| bit(.{ .kind = .chip, .at = at, .vel = normal.scale(within(0.8, 2.6)).add(ball().scale(1.2)), .life = within(0.4, 0.9), .size = within(0.008, 0.024), .tint = times(dusty(.stone), within(0.5, 0.9)), .turn = rand() * 6, .spin = spread(14), .tilt = rand() * 6, .floor = groundAt(at.x, at.z, at.y), .drag = 0.8 });
         },
         .slip => {
             if (bodyOf(e.to)) |me| ground(me, way, 0.35, 7);
-            if (near) slow = @max(slow, 0.16);
         },
         .land => {
             ground(e.at, .{}, 0.4 + 0.7 * k, 12 + 8 * k);
             blow(e.at, .{ .y = 0.6 }, 2.4, 1.6 + 1.8 * k);
-            push.pitch += -0.012 * k * felt;
         },
         .step => ground(e.at, way.neg(), k, 6),
         .fall => ground(e.at, way, 0.9, 16),
         .round => {},
     }
-
-    sound(e, k);
 }
 
-fn sound(e: room.Event, k: f32) void {
-    switch (e.kind) {
-        .swing => audio.cue(if (k > 0.5) .sword_heave else .sword_swing, e.at, 0.4 + 0.45 * k, 1.12 - 0.22 * k),
-        .warn => audio.cue(.sword_draw, e.at, 0.65, 0.9),
-        .clash => audio.cue(.sword_clash, e.at, 1, within(0.95, 1.06)),
-        .perfect => audio.cue(.sword_ring, e.at, 1.15, 1),
-        .block => {
-            const on_shield = shieldFrame(e.by) != null;
-
-            audio.cue(if (on_shield) .shield_hit else .sword_clash, e.at, 0.65 + 0.35 * k, 1.04 - 0.12 * k);
-        },
-        .hit => audio.cue(.sword_body, e.at, 0.7 + 0.3 * k, 1.05 - 0.15 * k),
-        .bash => audio.cue(.shield_hit, e.at, 1, 0.8),
-        .broken => audio.cue(.shield_break, e.at, 1.1, 1),
-        .finisher => {
-            audio.cue(.sword_body, e.at, 1, 0.86);
-            audio.cue(if (k > 0.85) .sword_heave else .sword_swing, e.at, 0.9, 0.85);
-        },
-        .wall => audio.cue(.sword_clash, e.at, 0.6, 1.12),
-        .slip => audio.cue(.sword_cloth, e.at, 0.7, 1.1),
-        .step => audio.cue(.sword_cloth, e.at, 0.4, 1),
-        .fall => audio.cue(.sword_cloth, e.at, 0.9, 0.8),
-        .land, .round => {},
-    }
-}
-
-pub fn kick(g: *const Game) Kick {
-    _ = g;
-
-    var out = push;
-
-    out.back -= 0.3 * zoom;
-
-    return out;
+pub fn kick(_: *const Game) Kick {
+    return .{};
 }
 
 pub fn lit(at: Vec3) ?[2]Rgb {
@@ -967,29 +827,17 @@ fn lampPower(b: Glow) f32 {
 
 pub fn update(g: *Game, dt: f32) void {
     const real = @min(dt, 0.05);
+    for (&parries) |*entry| {
+        if (entry.*) |*p| {
+            // Bound corrections to the existing visible hold on a shield.
+            p.wait += dt;
+            if (strike(g, p.e, p.wait <= 0.04)) entry.* = null;
+        }
+    }
 
     clock += real;
-    pause = @max(0, pause - real);
-    if (pause <= 0) slow = @max(0, slow - real);
-
-    const pace: f32 = if (pause > 0) 0.3 else if (slow > 0) 0.38 else 1;
-    const step = real * pace;
-
-    const calm = @exp(-real * 13);
-
-    push.yaw *= calm;
-    push.pitch *= calm;
-    push.roll *= calm;
-    push.back *= calm;
-
-    zoom_left = @max(0, zoom_left - real);
-    zoom += ((if (zoom_left > 0) @as(f32, 1) else 0) - zoom) * (1 - @exp(-real * (if (zoom_left > 0) @as(f32, 16) else 7)));
-
-    shade_left = @max(0, shade_left - real);
-    const want: f32 = if (shade_left > 0) shade_want else 0;
-    shade += (want - shade) * (1 - @exp(-real * (if (want > shade) @as(f32, 22) else 8)));
-
-    const spark_step = @max(step, real * 0.86);
+    const step = real;
+    const spark_step = real;
     for (&sparks) |*s| {
         if (s.age >= s.life) continue;
 
@@ -1056,13 +904,13 @@ pub fn update(g: *Game, dt: f32) void {
         for (row) |*d| d.age += step;
     }
 
-    for (0..slots) |i| follow(g, @intCast(i), real, step);
+    for (0..slots) |i| follow(g, @intCast(i), dt);
 
     drift(step);
 }
 
 pub fn clearSweep(slot: u8) void {
-    trails[slot] = .{};
+    blades.clear(slot);
 }
 
 // Local camera coordinates. The server and both fighters' contact poses
@@ -1133,106 +981,78 @@ pub fn displayBlade(g: *const Game, slot: u8) ?swordanim.Blade {
     const edge = z.sub(x.scale(0.4));
     const rotated = edge.sub(direction.add(y).scale(edge.dot(direction) / (1 + y.dot(direction))));
     const lift = pose.shield;
-    return .{ .hilt = hilt, .tip = hilt.add(direction.scale(v.kit.blade())), .edge = rotated, .shield = if (b.shield != null) .{ .at = cam.eye.sub(x.scale(0.39 - 0.20 * lift)).sub(y.scale(0.35 - 0.21 * lift)).add(z.scale(0.54 + 0.16 * lift)), .face = z.add(x.scale(-0.28)).normalize(), .up = y } else null };
+    return .{ .hilt = hilt, .tip = hilt.add(direction.scale(room.Arsenal.reach(swordmode.steelOf(slot)))), .edge = rotated, .shield = if (b.shield != null) .{ .at = cam.eye.sub(x.scale(0.39 - 0.20 * lift)).sub(y.scale(0.35 - 0.21 * lift)).add(z.scale(0.54 + 0.16 * lift)), .face = z.add(x.scale(-0.28)).normalize(), .up = y } else null };
 }
 
-fn strikingPoint(b: swordanim.Blade, weapon: u8) Vec3 {
-    if (weapon != 3 and weapon != 5) return b.tip;
-    const shaft = b.tip.sub(b.hilt).normalize();
-    const edge = b.edge.sub(shaft.scale(b.edge.dot(shaft))).normalize();
-    return if (weapon == 3) b.hilt.add(shaft.scale(0.922)).add(edge.scale(0.193)) else b.hilt.add(shaft.scale(1.246)).add(edge.scale(0.224));
+// Local steel endpoints measured from the seven authored GLBs. Heads and
+// hafted weapons sweep only their striking faces, never the wooden shaft.
+fn sockets(b: swordanim.Blade, weapon: u8) blades.Edge {
+    const span = b.tip.sub(b.hilt);
+    const axis = span.normalize();
+    const edge = b.edge.sub(axis.scale(b.edge.dot(axis))).normalize();
+    const scale = span.length() / room.Arsenal.reach(weapon);
+    const local: [4]f32 = switch (weapon) {
+        0 => .{ 0.081, 0, 0.949, -0.017 },
+        1 => .{ 0.101, 0, room.Arsenal.sword_length, 0 },
+        2 => .{ 0.178, 0, room.Arsenal.sword_length, 0 },
+        3 => .{ 0.582, 0.24, 0.922, 0.193 },
+        4 => .{ 0.708, 0.066, 0.939, 0.042 },
+        5 => .{ 1.065, 0.22, 1.246, 0.224 },
+        6 => .{ 0.795, 0, 1.349, 0 },
+        else => return .{ .base = b.hilt.lerp(b.tip, 0.12), .tip = b.tip },
+    };
+    return .{
+        .base = b.hilt.add(axis.scale(local[0] * scale)).add(edge.scale(local[1] * scale)),
+        .tip = b.hilt.add(axis.scale(local[2] * scale)).add(edge.scale(local[3] * scale)),
+    };
 }
 
-fn follow(g: *Game, slot: u8, real: f32, step: f32) void {
-    const t = &trails[slot];
+fn nearest(a: blades.Edge, b: blades.Edge) Vec3 {
+    const u = a.tip.sub(a.base);
+    const v = b.tip.sub(b.base);
+    const d = a.base.sub(b.base);
+    const uu = @max(0.000001, u.dot(u));
+    const vv = @max(0.000001, v.dot(v));
+    const uv = u.dot(v);
+    const det = uu * vv - uv * uv;
+    var x = if (det > 0.000001) math.clamp01((uv * v.dot(d) - vv * u.dot(d)) / det) else 0;
+    const y = math.clamp01((v.dot(d) + uv * x) / vv);
+    x = math.clamp01((uv * y - u.dot(d)) / uu);
+    return a.base.add(u.scale(x)).lerp(b.base.add(v.scale(y)), 0.5);
+}
+
+fn steelContact(e: room.Event) Vec3 {
+    const a = swordanim.blade(e.by) orelse return e.at;
+    const b = swordanim.blade(e.to) orelse return e.at;
+    return nearest(sockets(a, swordmode.steelOf(e.by)), sockets(b, swordmode.steelOf(e.to)));
+}
+
+fn follow(g: *Game, slot: u8, dt: f32) void {
     const w = &warnings[slot];
-
-    w.age += real;
-    t.contact = contacts[slot];
-
+    w.age += dt;
     const v = swordmode.view(slot) orelse {
-        t.* = .{};
         w.on = 0;
-
-        return;
+        return blades.clear(slot);
     };
-    const b = displayBlade(g, slot) orelse {
-        t.* = .{};
-        return;
-    };
-    const weapon = swordmode.steelOf(slot);
-    const sweep = if (v.act.cuts()) room.spec(v.kit, v.act) else null;
-    const active_cut = if (sweep) |span| v.t >= span.open - 0.085 and v.t <= span.close + 0.063 else room.cutting(v.kit, v.act, v.t);
-    const cutting = active_cut or (v.act == .finisher and ((v.t > 0.57 and v.t < 0.78) or (v.t > 1.04 and v.t < 1.27)));
-
-    w.on += ((if (v.red and (v.act == .charge or v.act == .heavy)) @as(f32, 1) else 0) - w.on) * (1 - @exp(-real * 18));
-
-    if (cutting) {
-        if (!t.live) t.n = 0;
-
-        t.live = true;
-        const id = weapon;
-
-        t.tint = switch (id) {
-            2 => ion,
-            3 => .{ 1, 0.41, 0.14 },
-            4 => gold,
-            5 => .{ 1, 0.25, 0.09 },
-            6 => arc,
-            else => .{ 0.44, 0.77, 1 },
-        };
-        t.hot = if (id < 2) 0.76 else 0.94;
-        t.thick = if (id < 2) 0.29 else 0.38;
-        t.wide = switch (v.act) {
-            .heavy, .light4, .jumpcut, .finisher => 0.84,
-            .thrust => 0.2,
-            else => 0.76,
-        };
-        t.stay = switch (v.act) {
-            .heavy, .light4, .jumpcut, .finisher => 0.15,
-            else => 0.12,
-        };
-        if (id == 3 or id == 4 or id == 5) t.wide *= 0.43;
-        if (id == 6) t.wide *= 0.65;
-    } else t.live = t.live and t.n > 0 and t.contact.age < 0.061 and t.contact.strength > 0;
-
-    for (t.points[0..t.n]) |*p| p.born += if (t.live) step else real;
-
-    while (t.n > 0 and t.points[t.n - 1].born > t.stay) t.n -= 1;
-
-    if (!t.live) return;
-    const tip = strikingPoint(b, weapon);
-    if (t.n > 0 and t.points[0].tip.distance(tip) < 0.004) return;
-    if (t.n == trail_points) t.n -= 1;
-
-    var i = t.n;
-
-    while (i > 0) : (i -= 1) t.points[i] = t.points[i - 1];
-
-    if (t.wide > 0.8 and t.n > 0) blow(b.hilt.lerp(tip, 0.7), tip.sub(t.points[1].tip).normalize(), 1.3, 0.8);
-
-    // Subtract hand travel so running does not paint an arc. Discard
-    // corrections that jump the blade across the arena in a single frame.
-    var speed: f32 = 0;
-    if (t.n > 0) {
-        const old = t.points[1];
-        const prior_axis = old.tip.sub(old.hilt).normalize();
-        const next_axis = tip.sub(b.hilt).normalize();
-        if (old.hilt.distance(b.hilt) > 1.15 or prior_axis.dot(next_axis) < -0.75) {
-            t.n = 0;
-        } else {
-            const travel = tip.sub(b.hilt).distance(old.tip.sub(old.hilt));
-            const dt = @max(old.born, 0.004);
-            speed = smooth(1.7, 9.8, travel / dt);
-            if (v.act == .thrust) {
-                const reach = b.hilt.sub(old.hilt).scale(1 / dt).sub(v.vel);
-                speed = @max(speed, smooth(0.55, 2.1, reach.dot(b.tip.sub(b.hilt).normalize())));
-            }
-            if (t.n == 1) t.points[1].speed = speed;
-        }
+    if (!v.alive) {
+        w.on = 0;
+        return blades.clear(slot);
     }
-    t.points[0] = .{ .hilt = b.hilt, .tip = tip, .speed = speed };
-    t.n += 1;
+    const b = displayBlade(g, slot) orelse return blades.clear(slot);
+    const weapon = swordmode.steelOf(slot);
+    const held = slot == swordmode.you and swordmode.firstPerson();
+    const power = if (v.act == .finisher)
+        @max(window(v.t, 0.16, 0.68), window(v.t, 0.99, 1.26))
+    else if (v.act.cuts()) blk: {
+        const span = room.spec(v.kit, v.act);
+        break :blk window(v.t, span.open, span.close);
+    } else 0;
+    w.on += ((if (v.red and (v.act == .charge or v.act == .heavy)) @as(f32, 1) else 0) - w.on) * (1 - @exp(-dt * 18));
+    blades.sample(slot, sockets(b, weapon), v.pos, dt, power, v.frozen, weapon, held, v.serial, blades.stroke(slot, v.act, v.t));
+}
+
+fn window(t: f32, open: f32, close: f32) f32 {
+    return smooth(@max(0.0, open - 0.20), open - 0.045, t) * (1 - smooth(close + 0.046, close + 0.185, t));
 }
 
 fn byte(v: f32) u8 {
@@ -1435,7 +1255,7 @@ fn drawSparks() void {
         const back = s.at.sub(s.vel.scale(ago)).sub(.{ .y = 0.5 * s.fall * ago * ago });
         const away = s.at.distance(seen.eye);
         const need = away * tall;
-        const half = @max(s.wide, need) * (1 - 0.26 * k) * 2.1;
+        const half = @max(s.wide, need) * (1 - 0.26 * k) * (if (s.filing != .none and !swordmode.firstPerson()) @as(f32, 2.65) else 2.1);
         const a = (1 - smooth(0.54, 1, k)) * @min(1, @max(0.62, s.wide / @max(need, 0.001)));
 
         if (s.bounced > 0 and s.bounced < 3 and s.since < 0.13) {
@@ -1447,14 +1267,18 @@ fn drawSparks() void {
         }
 
         const silver = s.filing == .silver;
-        const tint = if (silver) mix3(.{ 0.48, 0.9, 1 }, .{ 0.09, 0.28, 0.58 }, heat) else heatOf(heat);
+        const tint = switch (s.filing) {
+            .silver => mix3(.{ 0.92, 0.96, 1 }, .{ 0.32, 0.42, 0.55 }, heat),
+            .gold => mix3(.{ 1, 0.88, 0.67 }, .{ 0.55, 0.36, 0.17 }, heat),
+            .none => heatOf(heat),
+        };
         const glow_head = a * (1 - smooth(0.16, 0.77, heat));
         if (span > half) {
             const axis = s.vel.cross(s.at.sub(seen.eye)).normalize();
             const tail = axis.scale(half * 0.47);
             const head = axis.scale(half);
             const hot = if (s.filing == .none) @as(f32, 0.54) else 0.95;
-            const cooled: Rgb = if (silver) .{ 0.05, 0.4, 1 } else .{ 1, 0.19, 0.012 };
+            const cooled: Rgb = if (silver) .{ 0.35, 0.45, 0.56 } else if (s.filing == .gold) .{ 0.72, 0.49, 0.25 } else .{ 1, 0.19, 0.012 };
             mixed(cells.spark, .{ back.sub(tail), s.at.sub(head), s.at.add(head), back.add(tail) }, .{ 0, 0, 1, 1 }, .{ .tint = cooled, .gain = a * 0.48, .cover = a * 0.22 }, .{ .tint = tint, .gain = a, .hot = glow_head * hot, .cover = a * 0.46 });
         }
         if (span <= half or s.wide >= 0.0034) facingQuad(cells.core, s.at, half * 1.48, 0, .{ .tint = tint, .gain = a, .hot = glow_head });
@@ -1495,119 +1319,21 @@ fn drawFlashes() void {
     }
 }
 
-fn curve(a: Vec3, b: Vec3, c: Vec3, d: Vec3, t: f32) Vec3 {
-    const t2 = t * t;
-    const t3 = t2 * t;
-
-    return a.scale(-0.5 * t3 + t2 - 0.5 * t).add(b.scale(1.5 * t3 - 2.5 * t2 + 1)).add(c.scale(-1.5 * t3 + 2 * t2 + 0.5 * t)).add(d.scale(0.5 * t3 - 0.5 * t2));
-}
-
-fn drawTrail(t: *const Trail, held: bool) void {
-    if (t.n < 2) return;
-
-    const head = t.points[0];
-    const blade = head.tip.distance(head.hilt);
-    const depth = head.tip.sub(seen.eye).dot(seen.forward);
-    const reach = @min(blade * @as(f32, if (held) 1 else 1.55), depth * @as(f32, if (held) 0.62 else 0.66));
-    if (reach < 0.04) return;
-
-    var distance: [trail_points]f32 = undefined;
-    distance[0] = 0;
-    var end: usize = 0;
-    while (end + 1 < t.n and distance[end] < reach) {
-        const delta = t.points[end].tip.distance(t.points[end + 1].tip);
-        distance[end + 1] = distance[end] + delta;
-        end += 1;
-    }
-    const span = @min(reach, distance[end]);
-    if (span < 0.004) return;
-    const sweep = span / @max(0.1, blade);
-    const veil = smooth(0.11, 0.56, sweep) * 0.95;
-    const segments: f32 = if (lean) 10 else 18;
-    const count: usize = @intFromFloat(@ceil(std.math.clamp(sweep * segments, 2, segments)));
-    var i: usize = 0;
-    var last: [2]Vec3 = undefined;
-    var fringe: [2]Vec3 = undefined;
-    var last_light: Ink = undefined;
-    var last_ink: Ink = undefined;
-    var last_u: f32 = 0;
-    for (0..count + 1) |j| {
-        const long = @as(f32, @floatFromInt(j)) / @as(f32, @floatFromInt(count));
-        const sample = long * span;
-        while (i + 1 < end and distance[i + 1] < sample) i += 1;
-        const f = math.clamp01((sample - distance[i]) / @max(1e-6, distance[i + 1] - distance[i]));
-        const p0 = t.points[i -| 1];
-        const p1 = t.points[i];
-        const p2 = t.points[i + 1];
-        const p3 = t.points[@min(i + 2, t.n - 1)];
-        const hilt = curve(p0.hilt, p1.hilt, p2.hilt, p3.hilt, f);
-        const axis_at = curve(p0.tip, p1.tip, p2.tip, p3.tip, f).sub(hilt).normalize();
-        const tip = hilt.add(axis_at.scale(blade));
-        const travel = head.tip.distance(tip) / reach;
-        const visible = smooth(0.14, 0.42, tip.sub(seen.eye).dot(seen.forward)) * (1 - smooth(0.7, 1, travel));
-        const u = math.clamp01((p1.born + (p2.born - p1.born) * f) / t.stay);
-        const wide = t.wide * (1 - 0.76 * long);
-        const fade = (1 - u * u) * (1 - long * (0.57 + 0.43 * long));
-        const pulse = (1 - smooth(0.012, 0.102, t.contact.age)) * t.contact.strength;
-        const speed = std.math.lerp(p1.speed, p2.speed, f);
-        const a = visible * fade * (0.94 * speed + (1 - 0.87 * speed) * pulse);
-        const edge = tip.lerp(hilt, 0.022 + 0.048 * long * long);
-        const p = [2]Vec3{ edge, edge.lerp(hilt, wide) };
-        const tone = mix3(t.tint, hot_white, 0.24 * pulse);
-        const rays = veil * a * (0.86 + 0.42 * pulse);
-        const ink: Ink = .{ .tint = tone, .gain = rays, .hot = rays * (0.34 + 0.18 * pulse), .cover = rays * t.thick, .held = held };
-        const tangent = p2.tip.sub(p0.tip).lerp(p3.tip.sub(p1.tip), f);
-        const radial = edge.sub(seen.eye);
-        const half = @max(0.045, radial.length() * 0.013) * (1 - 0.87 * long);
-        const axis = tangent.cross(radial).normalize().scale(half);
-        const strip = [2]Vec3{ edge.sub(axis), edge.add(axis) };
-        const strength = a * (0.89 + 0.24 * pulse);
-        const light: Ink = .{ .tint = tone, .gain = strength, .hot = strength * t.hot, .cover = strength * 0.58, .held = held };
-        if (j > 0) {
-            if (veil > 0) mixed(if (pulse > 0.05) cells.current else cells.trail, .{ last[0], p[0], p[1], last[1] }, .{ last_u, 0, long, 1 }, last_ink, ink);
-            mixed(cells.filament, .{ fringe[0], strip[0], strip[1], fringe[1] }, .{ last_u, 0, long, 1 }, last_light, light);
-        }
-
-        fringe = strip;
-        last_light = light;
-        last = p;
-        last_ink = ink;
-        last_u = long;
-    }
-}
-
 fn drawEdges(g: *const Game, first: bool) void {
     for (contacts, 0..) |c, i| {
-        const t = &trails[i];
-        const speed = if (t.live and t.n > 1) t.points[0].speed * (1 - smooth(0.01, 0.051, t.points[0].born)) else 0;
-        if (c.age >= 0.115 and speed <= 0.04) continue;
+        if (c.age >= 0.095) continue;
         const slot: u8 = @intCast(i);
         const b = displayBlade(g, slot) orelse continue;
         const held = first and i == swordmode.you;
-        if (speed > 0.04 and t.n > 2) {
-            const start = towardEye(b.hilt.lerp(t.points[0].tip, 1 - t.wide), 0.038);
-            const stop = towardEye(t.points[0].tip, 0.038);
-            const half = @max(0.042, 0.011 * stop.distance(seen.eye));
-            ribbon(cells.ray, start, stop, half, .{ .held = held, .tint = t.tint, .gain = speed * 0.86, .hot = speed * 0.39 });
-        }
-        if (c.age >= 0.115) continue;
-        const source = if (held) swordanim.blade(slot) orelse b else b;
-        const axis = source.tip.sub(source.hilt);
-        const along = std.math.clamp(c.at.sub(source.hilt).dot(axis) / @max(0.01, axis.dot(axis)), 0.23, 0.96);
-        const at = b.hilt.lerp(b.tip, along);
-        const gap = source.hilt.lerp(source.tip, along).distance(c.at);
-        if (gap > 0.32) continue;
-        const k = c.strength * (1 - smooth(0.015, 0.115, c.age)) * (1 - smooth(0.09, 0.32, gap));
-        const tone = switch (swordmode.steelOf(slot)) {
-            2 => ion,
-            6 => arc,
-            else => hot_white,
-        };
-        const reach = 0.14 + 0.22 * k;
-        const a = towardEye(b.hilt.lerp(b.tip, @max(0.1, along - reach)), 0.018);
-        const z = towardEye(b.hilt.lerp(b.tip, @min(1, along + reach)), 0.018);
-        ribbon(cells.ray, a, z, 0.033, .{ .held = held, .tint = tone, .gain = k, .hot = 0.91 * k });
-        facingQuad(cells.soft, towardEye(at, 0.025), 0.20, 0, .{ .held = held, .tint = tone, .gain = 0.54 * k });
+        const steel = sockets(b, swordmode.steelOf(slot));
+        const axis = steel.tip.sub(steel.base);
+        const along = math.clamp01(c.at.sub(steel.base).dot(axis) / @max(0.001, axis.dot(axis)));
+        const at = steel.base.lerp(steel.tip, along);
+        const gap = at.distance(c.at);
+        if (gap > 0.18) continue;
+        const k = c.strength * (1 - smooth(0.012, 0.095, c.age)) * (1 - smooth(0.045, 0.18, gap));
+        const tint: Rgb = .{ 0.91, 0.92, 0.96 };
+        facingQuad(cells.core, towardEye(at, 0.009), 0.064, 0, .{ .held = held, .tint = tint, .gain = k, .hot = 0.46 * k });
     }
 }
 
@@ -1617,10 +1343,9 @@ fn drawWarnings() void {
 
         const b = swordanim.blade(@intCast(i)) orelse continue;
         const burst = 1 - smooth(0, 0.28, w.age);
-        // A small red tell above the attacker keeps the heavy readable
-        // without turning the entire blade into an emissive strip.
+        // Preserve the heavy-attack tell without using the damage colour.
         const at = towardEye(b.hilt.add(.{ .y = 0.12 }), 0.05);
-        facingQuad(cells.core, at, 0.05 + 0.03 * burst, 0, .{ .tint = crimson, .gain = w.on, .hot = burst * 0.35 });
+        facingQuad(cells.core, at, 0.05 + 0.03 * burst, 0, .{ .tint = .{ 1, 0.76, 0.44 }, .gain = w.on, .hot = burst * 0.35 });
     }
 }
 
@@ -1676,19 +1401,6 @@ fn drawDents() void {
     }
 }
 
-fn drawShade() void {
-    if (shade < 0.01) return;
-
-    const at = seen.eye.add(seen.forward.scale(0.4));
-    const rel = shade_at.sub(seen.eye);
-    const ahead = @max(0.5, rel.dot(seen.forward));
-    const mid = at.add(seen.right.scale(std.math.clamp(rel.dot(seen.right) / ahead * 0.4, -0.2, 0.2))).add(seen.up.scale(std.math.clamp((rel.dot(seen.up) - 0.1) / ahead * 0.4, -0.12, 0.12)));
-    const x = seen.right.scale(1.15);
-    const y = seen.up.scale(0.8);
-
-    quad(cells.hole, .{ mid.sub(x).add(y), mid.add(x).add(y), mid.add(x).sub(y), mid.sub(x).sub(y) }, .{ .tint = .{ 0, 0, 0 }, .gain = 0, .cover = shade });
-}
-
 pub fn drawShield(r: *gfx.Renderer, slot: u8, at: Vec3, face: Vec3, up: Vec3) void {
     if (slot >= slots) return;
 
@@ -1704,14 +1416,14 @@ pub fn drawShield(r: *gfx.Renderer, slot: u8, at: Vec3, face: Vec3, up: Vec3) vo
 pub fn drawSword(r: *gfx.Renderer, slot: u8, hilt: Vec3, tip: Vec3, edge: Vec3) bool {
     const line_of = tip.sub(hilt);
     const long = line_of.length();
-    const heavy = long > 1.15;
     const id = swordmode.steelOf(slot);
-    const steel_of = if (steels[id].full != null) &steels[id] else &steels[@intFromBool(heavy)];
+    const model_id = if (steels[id].full != null) id else @as(u8, @intFromBool(room.Arsenal.kits[id] == .long));
+    const steel_of = &steels[model_id];
     const size = gfx.pixelSize(hilt, long);
     const model = (if (size >= (if (lean) 520 else 190)) steel_of.full else if (size >= 60) steel_of.lods[0] else steel_of.lods[1]) orelse steel_of.full orelse return false;
     const y = line_of.scale(1 / @max(long, 0.01));
     const x = edge.sub(y.scale(edge.dot(y))).normalize();
-    const s = long / (if (heavy) @as(f32, 1.35) else 0.95);
+    const s = long / room.Arsenal.reach(model_id);
 
     r.drawAuthoredModel(model, mesh.transform(hilt, .{ .x = x, .y = y, .z = x.cross(y) }, s));
 
@@ -1719,7 +1431,7 @@ pub fn drawSword(r: *gfx.Renderer, slot: u8, hilt: Vec3, tip: Vec3, edge: Vec3) 
 }
 
 pub fn draw(r: *gfx.Renderer, g: *const Game, view: View) void {
-    if (!ready or r.phase != .main) return;
+    if (!ready or r.phase != .main or !swordmode.active()) return;
 
     seen = view;
     seen.night = r.environment.night;
@@ -1730,7 +1442,6 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, view: View) void {
 
     warmGround(lamps);
 
-    drawShade();
     drawMarks();
     drawDents();
     drawDrift();
@@ -1738,18 +1449,14 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, view: View) void {
     drawBits();
 
     const first = swordmode.firstPerson();
-    drawTrail(&trails[swordmode.you], first);
-    for (&trails, 0..) |*t, i| {
-        if (i != swordmode.you) drawTrail(t, false);
-    }
-
+    const swept = blades.prepare(view.eye);
     drawEdges(g, first);
     drawWarnings();
     drawFlashes();
     drawLines();
     drawSparks();
 
-    if (used == 0) return;
+    if (used == 0 and !swept) return;
 
     const project = gfx.eyeProjection(view.eye);
 
@@ -1760,22 +1467,24 @@ pub fn draw(r: *gfx.Renderer, g: *const Game, view: View) void {
     gl.enable(gl.depth_test, true);
     gl.depthTest(gl.less_equal);
     gl.depthWrites(false);
-    gl.use(program);
-    gl.setMatrix(locs[0], &project);
-    gl.bind(0, gl.flat, atlas);
-    gl.array(array);
-    gl.refill(stream, std.mem.sliceAsBytes(vertices[0..used]));
+    if (swept) blades.draw(&project, clock);
+    if (used > 0) {
+        gl.use(program);
+        gl.setMatrix(locs[0], &project);
+        gl.bind(0, gl.flat, atlas);
+        gl.array(array);
+        gl.refill(stream, std.mem.sliceAsBytes(vertices[0..used]));
 
-    if (lamps > 0) {
-        gl.blendMode(0x0306, 1);
-        gl.drawElements(0, @intCast(lamps / 4 * 6), false);
+        if (lamps > 0) {
+            gl.blendMode(0x0306, 1);
+            gl.drawElements(0, @intCast(lamps / 4 * 6), false);
+        }
+
+        if (used > lamps) {
+            gl.blendMode(1, 0x0303);
+            gl.drawElements(lamps / 4 * 6, @intCast((used - lamps) / 4 * 6), false);
+        }
     }
-
-    if (used > lamps) {
-        gl.blendMode(1, 0x0303);
-        gl.drawElements(lamps / 4 * 6, @intCast((used - lamps) / 4 * 6), false);
-    }
-
     gl.array(0);
     gl.blendNormal();
     gl.depthWrites(true);
@@ -1818,6 +1527,7 @@ fn forge() void {
 
 pub fn warm() void {
     forge();
+    blades.warm();
 
     if (ready) return;
 
@@ -1870,6 +1580,7 @@ pub fn warm() void {
 }
 
 pub fn drop() void {
+    blades.drop();
     ready = false;
     gl.dropTexture(&atlas);
     gl.dropProgram(&program);
@@ -1925,40 +1636,6 @@ fn rayShape(u: f32, v: f32, _: f32) [3]f32 {
     return .{ bell(y, w) * std.math.pow(f32, 1 - x, 0.8), bell(y, w * 2) * fade * rim, bell(y, w * 1.2) * fade };
 }
 
-fn filamentShape(u: f32, v: f32, _: f32) [3]f32 {
-    const y = 2 * v - 1;
-    const core = bell(y, 0.093);
-    const halo = bell(y, 0.42);
-    const echo = bell(y - 0.52 + 0.32 * u, 0.049) * (1 - u);
-    return .{ core, 0.49 * halo + 0.48 * core + 0.35 * echo, 0.72 * core + 0.23 * halo };
-}
-
-fn sweepShape(u: f32, v: f32, impact: bool) [3]f32 {
-    const curl = 4 * u * (1 - u);
-    const grain = noise(8 * u, 2.4, 64) - 0.5;
-    const d = v + 0.011 * grain * u;
-    const w = 1 - 0.41 * u;
-    const rim = bell(d - 0.065, 0.022 * w);
-    const split = d - (0.206 + 0.082 * curl - 0.092 * u);
-    const inside = d - (0.44 + 0.14 * curl - 0.18 * u);
-    const thread = bell(split, 0.019 * w) * (1 - smooth(0.52, 0.94, u));
-    const fine = bell(inside, 0.017 * w) * (1 - smooth(0.26, 0.76, u));
-    const outer = if (impact) 0.78 * bell(d - 0.73 + 0.19 * u, 0.018 * w) * (1 - smooth(0.18, 0.62, u)) else 0;
-    const cuts = rim + 0.91 * thread + 0.71 * fine + outer;
-    const glow_band = 0.33 * bell(d - 0.065, 0.062) + 0.18 * bell(split, 0.052) + 0.12 * bell(inside, 0.045);
-    const mist = 0.065 * bell(d - 0.18, 0.35) * (0.6 + noise(3 * u, 28 * v, 64));
-    const fade = smooth(0, 0.035, v) * (1 - smooth(0.78, 1, v));
-    return .{ fade * cuts, fade * (cuts + glow_band + mist), fade * (0.58 * cuts + 0.31 * glow_band) };
-}
-
-fn currentShape(u: f32, v: f32, _: f32) [3]f32 {
-    return sweepShape(u, v, true);
-}
-
-fn trailShape(u: f32, v: f32, _: f32) [3]f32 {
-    return sweepShape(u, v, false);
-}
-
 fn scratchShape(u: f32, v: f32, _: f32) [3]f32 {
     const y = v * 2 - 1 + 0.16 * (noise(u * 7, 3.2, 16) - 0.5);
     const taper = smooth(0, 0.18, u) * (1 - smooth(0.7, 1, u));
@@ -1978,13 +1655,6 @@ fn coreShape(u: f32, v: f32, _: f32) [3]f32 {
     const d = r * rag;
 
     return .{ 1 - smooth(0.12, 0.5, d), std.math.pow(f32, math.clamp01(1 - d / 0.95), 2) * (1 - smooth(0.8, 1, r)), 1 - smooth(0.2, 0.62, d) };
-}
-
-fn holeShape(u: f32, v: f32, _: f32) [3]f32 {
-    const x = u * 2 - 1;
-    const y = v * 2 - 1;
-
-    return .{ 0, 0, smooth(0.05, 0.3, @sqrt(x * x + y * y)) };
 }
 
 fn puffShape(u: f32, v: f32, seed: f32) [3]f32 {
@@ -2095,13 +1765,9 @@ fn paint(pixels: []u8) void {
     @memset(pixels, 0);
     plot(pixels, cells.spark, sparkShape, 0);
     plot(pixels, cells.ray, rayShape, 0);
-    plot(pixels, cells.trail, trailShape, 0);
 
-    plot(pixels, cells.filament, filamentShape, 0);
-    plot(pixels, cells.current, currentShape, 0);
     plot(pixels, cells.scratch, scratchShape, 0);
     plot(pixels, cells.core, coreShape, 0);
-    plot(pixels, cells.hole, holeShape, 0);
 
     for (cells.puff, 0..) |c, i| plot(pixels, c, puffShape, @floatFromInt(i));
 
@@ -2115,4 +1781,24 @@ fn paint(pixels: []u8) void {
     plot(pixels, cells.rip, ripShape, 0);
     plot(pixels, cells.petal, petalShape, 0);
     plot(pixels, cells.soft, softShape, 0);
+}
+
+test "sweep: parry points stay on finite blade segments" {
+    const a: blades.Edge = .{ .base = .{}, .tip = .{ .x = 1 } };
+    const cross = nearest(a, .{ .base = .{ .x = 0.4, .y = -1 }, .tip = .{ .x = 0.4, .y = 1 } });
+    try std.testing.expect(cross.distance(.{ .x = 0.4 }) < 0.00001);
+    const wide = nearest(a, .{ .base = .{ .x = 2, .y = 1 }, .tip = .{ .x = 2, .y = 2 } });
+    try std.testing.expect(wide.distance(.{ .x = 1.5, .y = 0.5 }) < 0.00001);
+    const parallel = nearest(a, .{ .base = .{ .x = 0.5, .y = 0.1 }, .tip = .{ .x = 2, .y = 0.1 } });
+    try std.testing.expect(parallel.distance(.{ .x = 0.5, .y = 0.05 }) < 0.00001);
+}
+
+test "sweep: both long sword sockets stop at the tip without moving the guard" {
+    const start = Vec3{ .x = 2, .y = 3, .z = -4 };
+    const end = start.add(.{ .x = 1.13 });
+    for ([_]u8{ 1, 2 }, [_]f32{ 0.101, 0.178 }) |id, guard| {
+        const edge = sockets(.{ .hilt = start, .tip = end, .edge = .{ .z = 1 } }, id);
+        try std.testing.expectApproxEqAbs(guard, edge.base.distance(start), 0.0001);
+        try std.testing.expectApproxEqAbs(@as(f32, 0), edge.tip.distance(end), 0.0001);
+    }
 }

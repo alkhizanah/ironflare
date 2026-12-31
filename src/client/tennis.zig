@@ -2,6 +2,8 @@ const std = @import("std");
 const shared = @import("shared");
 const rl = @import("raylib");
 const game_mod = @import("game.zig");
+const style = @import("courtstyle.zig");
+const effects = @import("courtfx.zig");
 const parry = @import("parry.zig");
 const touch = @import("touch.zig");
 const settings = @import("settings.zig");
@@ -121,14 +123,16 @@ pub const Prism = struct {
     const Mark = struct { at: Vec3, tint: [3]f32, time: f32 };
 
     strikes: u16 = 0,
-    tint: [3]f32 = palette[0],
+    id: style.Id = .glacier,
+    tint: [3]f32 = style.rgb(.glacier),
     perfect: bool = false,
     marks: [16]Mark = undefined,
     count: usize = 0,
     next: usize = 0,
 
     fn strike(p: *Prism, grade: Grade) void {
-        p.tint = palette[p.strikes % palette.len];
+        p.id = style.forStrike(p.strikes);
+        p.tint = if (style.legacy) palette[p.strikes % palette.len] else style.rgb(p.id);
         p.strikes +%= 1;
         p.perfect = grade == .perfect;
     }
@@ -215,6 +219,7 @@ var sequence: u16 = 0;
 pub var net_press: ?shuttle.online.Press = null;
 
 pub fn enter(mode: ?shuttle.Mode) void {
+    if (hosted and mode == null) effects.deinit();
     hosted = mode != null;
     rackets = @splat(0);
     on = hosted;
@@ -324,6 +329,7 @@ pub fn corner(i: usize, j: usize) Vec3 {
 }
 
 pub fn start(g: *Game) void {
+    effects.reset();
     const map = shared.terrain.current;
 
     if (court_map != map or court_duel != duel) {
@@ -780,6 +786,7 @@ fn struck(g: *Game, p: *Projectile, slot: usize) void {
 
     if (own) state.own_spot = seenSpot(g, at);
 
+    effects.hit(slot, at, p.vel);
     parry.strings(g, at, own, @backingInt(shot), 0.8 + state.force);
 
     if (!own) return;
@@ -817,9 +824,13 @@ fn point(g: *Game, p: *Projectile, at: Vec3) void {
 }
 
 fn pointEffects(g: *Game, at: Vec3, l: [2]f32) void {
-    state.prism.land(grounded(at), g.time);
+    if (style.legacy) {
+        state.prism.land(grounded(at), g.time);
+        g.feelBlast(at, 1.2);
+    } else {
+        effects.finish(at, state.flight.velocity(state.flight.lasts()));
+    }
     state.tap = .{ .x = l[0], .y = 0.9, .push = 0.42 / (1 + @abs(l[1])) * @as(f32, if (l[1] < 0) 1 else -1), .time = g.time + @abs(l[1]) * 0.02 };
-    g.feelBlast(at, 1.2);
 }
 
 pub const Give = struct { strings: f32 = 0, frame: f32 = 0 };
@@ -1112,10 +1123,15 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
     if (!hosted) return;
     const u = latest.badminton orelse return;
     const first = serial == null;
+    // Reject stale confirmations, including a delayed rally packet after a point.
+    if (packet_at) |last| {
+        if (latest.time -% last > std.math.maxInt(u32) / 2 and g.match_phase != .results) return;
+    }
     const changed = serial != u.serial;
     const new_packet = packet_at != latest.time;
     const fell = state.phase != .point or changed;
     if (first) {
+        effects.reset();
         state = .{ .court = u.layout.court };
         half_length = u.layout.length;
         half_width = u.layout.width;
@@ -1131,6 +1147,7 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
             state.cam_z = 0;
             state.best = 0;
             state.prism = .{};
+            effects.reset();
         }
     }
     serial = u.serial;
@@ -1144,6 +1161,7 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
     state.hits = u.hits;
     state.held = u.phase == .serve;
     state.hitter = team.of(if (state.held) u.server else u.by);
+    if (changed and state.held) @import("silk.zig").reset();
     if (changed and !state.held) {
         const served = (g.score[0] + g.score[1]) -| @as(u16, @intFromBool(u.phase == .point));
         state.prism.strikes = u.serial -% served -% 1;
@@ -1165,6 +1183,7 @@ pub fn sync(g: *Game, latest: *const shared.net.Snapshot, dt: f32) void {
         const swing = &state.swings[state.hit_by];
         swing.* = .{ .live = true, .met = true, .at = u.from, .shot = u.shot, .stroke = u.stroke, .grade = u.grade, .t = shuttle.swing_s + u.age, .lead = shuttle.swing_s, .serve = u.hits == 1, .dash = swing.dash, .way = swing.way };
         if (u.phase == .rally and u.age < 0.2) {
+            effects.hit(state.hit_by, u.from, state.flight.velocity(0));
             parry.strings(g, u.from, own, @backingInt(u.shot), 0.8 + state.force);
             if (own) {
                 state.grade = u.grade;
@@ -1572,8 +1591,8 @@ test "rally lights advance on contact and preserve the last sixteen landings" {
     try std.testing.expect(!lights.perfect);
     try std.testing.expectEqual(@as(usize, 16), lights.count);
     try std.testing.expectEqual(@as(f32, 16), lights.marks[0].at.x);
-    try std.testing.expectEqual(Prism.palette[1], lights.marks[1].tint);
-    try std.testing.expectEqual(Prism.palette[7], lights.marks[0].tint);
+    try std.testing.expectEqual(style.rgb(.copper), lights.marks[1].tint);
+    try std.testing.expectEqual(style.rgb(.copper), lights.marks[0].tint);
 }
 
 test "a lob lands where it is aimed and clears the net" {

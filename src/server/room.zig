@@ -4388,6 +4388,40 @@ test "bot sim points rooms" {
     }
 }
 
+test "Battle room relays both amphibious axles and preserves the boosting driver's claim" {
+    const r = try testRoom(79, 10);
+    defer dropTestRoom(r);
+    r.battle = shared.maps.battle.get(.battle_island).?;
+    const half = terrain.half;
+    defer terrain.half = half;
+    terrain.half = shared.maps.battle.half;
+    const driver = r.join(.{ .port = 9100, .addr = 0x0100007f }, net.nameOf("Driver"), 0, 1, 0).?;
+    const other = r.join(.{ .port = 9101, .addr = 0x0100007f }, net.nameOf("Observer"), 0, 2, 0).?;
+    var ride: net.Ride = .{ .kind = net.RideKind.ground, .index = 0, .pos = .{ .x = 910, .y = 0.22, .z = -340 }, .flags = net.RideFlag.occupied | net.RideFlag.boosting };
+    for ([_][2]f32{ .{ 0, 0 }, .{ 0.8, 0.2 }, .{ 1, 1 }, .{ 0.2, 0.8 }, .{ 0, 0 } }, 1..) |folds, tick| {
+        ride.setFolds(folds[0], folds[1]);
+        const command: net.Input = .{ .time = @intCast(tick), .pos = ride.pos, .flags = net.InFlag.alive, .ride = ride };
+        var request: net.Writer = .{};
+        command.write(&request);
+        var rd: net.Reader = .{ .data = request.bytes() };
+        const input = net.Input.read(&rd);
+        try std.testing.expect(rd.ok);
+        r.onInput(driver, r.ents[driver].addr, input, @as(f64, @floatFromInt(tick)) / 60);
+        const car = r.ents[driver].ride;
+        try std.testing.expect(!r.available(other, ride));
+        var snapshot: net.Snapshot = .{ .count = 1, .you = @intCast(other) };
+        snapshot.ents[0] = .{ .slot = @intCast(driver), .flags = net.EntFlag.riding | net.EntFlag.wide, .ride = car, .pos = car.pos };
+        var packet: net.Writer = .{};
+        snapshot.write(&packet);
+        var view: net.Reader = .{ .data = packet.bytes() };
+        const seen = net.Snapshot.read(&view).ents[0].ride;
+        try std.testing.expect(view.ok and seen.drives());
+        try std.testing.expectEqual(ride.flags, seen.flags);
+        try std.testing.expectEqual(ride.pos, seen.pos);
+        try std.testing.expectEqual(folds, seen.folds());
+    }
+}
+
 test "battle room reserves rides, scores hull damage once, and waits for redeployment" {
     const r = try testRoom(78, 10);
     defer dropTestRoom(r);

@@ -113,6 +113,12 @@ pub fn frame(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const game_mod.G
     car.body_pitch = 0;
     car.body_roll = 0;
     car.before.set = false;
+    if (field(body, "marine")) |travel| {
+        const t = floats(3, travel);
+        car.marine.front = shared.math.clamp01(t[0]);
+        car.marine.rear = shared.math.clamp01(t[1]);
+        car.marine.hull = shared.math.clamp01(t[2]);
+    }
     vehicleart.pose_steer = 0;
 
     var lines = std.mem.tokenizeScalar(u8, body, '\n');

@@ -95,6 +95,10 @@ pub const Sample = struct {
 pub var active = false;
 pub var adaptive = false;
 pub var bazooka_round = false;
+/// Run two sampling windows of the same auto-played match. Keep the normal
+/// camera and simulation, including point transitions and accumulated marks.
+pub var badminton = false;
+pub var legacy_court = false;
 pub var screen = false;
 pub var clock: f32 = 0;
 pub var relaunch: *const fn () void = undefined;
@@ -257,6 +261,9 @@ pub fn boot() ?Map {
     state.armed = 0;
     store();
     active = true;
+    badminton = std.mem.startsWith(u8, &state.token, "court-");
+    legacy_court = std.mem.startsWith(u8, &state.token, "court-old-");
+    if (badminton) scale = 1;
     bazooka_round = std.mem.startsWith(u8, &state.token, "bazooka-");
     adaptive = bazooka_round or std.mem.startsWith(u8, &state.token, "adaptive");
     screen = false;
@@ -302,7 +309,7 @@ pub fn configure() void {
     settings.render_scale = scale;
     settings.view_dist = 1;
     settings.fov = 80;
-    settings.effects = 0;
+    if (!badminton) settings.effects = 0;
     settings.show_fps = false;
     settings.vibration = false;
     game_mod.god_mode = true;

@@ -594,10 +594,13 @@ fn playerIntent(g: *Game, c: Controls) void {
 
     const f = field.fighters[slot];
     const dt = shared.movement.dt;
-    if (f.tool == rules.boomer and in.fire and f.lean >= 0.8 and f.shot <= dt and f.reload <= dt) if (aim_camera) |cam| {
+    // The HUD is centred on the rendered, damped camera. Burst follow-ups
+    // and online trigger taps must use that same ray even after mouse-up.
+    const firing = in.fire or f.burst > 0 or (online and c.fire_pressed);
+    if (f.tool.gun() and firing and (online or (f.shot <= dt and f.reload <= dt))) if (aim_camera) |cam| {
         const eye: Vec3 = .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
         const target: Vec3 = .{ .x = cam.target.x, .y = cam.target.y, .z = cam.target.z };
-        in.rocket_aim = field.rocketAimPoint(g.vehicles[0..race.racer_count], slot, eye, target.sub(eye).normalize());
+        in.camera_aim = field.crosshairPoint(g.vehicles[0..race.racer_count], slot, eye, target.sub(eye).normalize());
     };
 }
 

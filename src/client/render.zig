@@ -964,6 +964,7 @@ pub fn drawGunBare(r: *gfx.Renderer, models: *const Models, arts: *const [weapon
 
 pub fn drawRacket(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, slot: usize, origin: Vec3, basis: Basis, near: bool) void {
     const art = gunart.racketFor(slot) orelse arts[weapons.knife];
+    if (r.phase == .main) @import("strings.zig").bendInsert(slot, origin, basis, false, near);
     drawBareArt(r, models, art, weapons.knife, origin, basis, 1, near);
 }
 
@@ -2485,19 +2486,34 @@ pub fn headlights(r: *const gfx.Renderer, g: *const Game, eye: Vec3) void {
     }
 }
 
-fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View, panes: ?*vehicleart.Panes) void {
+// The player's opaque chassis covers the most expensive part of the ground.
+// Reserve this ordering for the normal chase pass. Keep wrecks, cockpit,
+// secondary views, weapons and blended glass on their original path.
+fn stageDriver(r: *const gfx.Renderer, g: *const Game, v: View) bool {
+    if (assets.mobile or r.phase != .main or r.skip or g.racing or !battle.active() or !on(1024) or
+        driving.camera != .chase or driving.place != 0 or nitrofx.pass != .all or !gfx.matchesCullEye(v.eye) or
+        dronemode.active or air.flying() or gpuparts.plain()) return false;
+    const car = driving.current(g) orelse return false;
+    return car.alive() and !car.twoWheeled() and !car.smash.on() and !car.rush.wrecked() and car.pos.distance(v.eye) <= 8;
+}
+
+const VehiclePass = enum { ordinary, driver, remaining };
+
+fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v: View, panes: ?*vehicleart.Panes, pass: VehiclePass) void {
     const casting = r.phase == .shadow;
     vehicleart.eye = v.eye;
     vehicleart.soft_on = on(2048);
 
-    if (r.phase == .main) vehicleart.rank(&g.vehicles);
+    if (r.phase == .main and pass != .remaining) vehicleart.rank(&g.vehicles);
     if (r.phase == .main and ridgeline.active()) ridgeline.look(v.eye);
 
     const cars_from = gfx.draw_tris;
 
     if (vehicleart.warm_pending and r.phase == .main) vehicleart.warm(r, cars);
 
-    for (nearestCars(g, v.eye)) |car_i| {
+    const driver = [_]usize{driving.seat orelse 0};
+    const order: []const usize = if (pass == .driver) &driver else &nearestCars(g, v.eye);
+    for (order) |car_i| {
         if (!on(1024)) break;
 
         const car = g.vehicles[car_i];
@@ -2522,11 +2538,16 @@ fn drawVehicles(r: *gfx.Renderer, cars: *const vehicleart.Art, g: *const Game, v
         r.standAt(car.pos.add(.{ .y = 1 }));
         if (!assets.mobile and g.racing and r.phase == .main and car.occupied and dist < 60) r.carMotion(&car, car_i == driving.seat, g.accumulator / movement.dt);
         const shown = if (g.racing) nitrofx.showBurningCar(car, car_i) else car;
-        vehicleart.drawBody(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i), if (car.racing) panes else null);
+        if (pass == .remaining and car_i == driving.seat) {
+            panes.?.draw(r, cars);
+        } else {
+            vehicleart.drawBody(r, cars, shown, g.accumulator / movement.dt, windowOpening(g, car_i), if (car.racing or pass == .driver) panes else null);
+        }
+        if (pass == .driver) continue;
         @import("carguns.zig").draw(r, car, car_i, g.accumulator / movement.dt, dist);
     }
 
-    @import("wreckparts.zig").draw(r, cars, v.eye, g.accumulator / movement.dt);
+    if (pass != .driver) @import("wreckparts.zig").draw(r, cars, v.eye, g.accumulator / movement.dt);
 
     if (r.phase == .main) car_tris += gfx.draw_tris -| cars_from;
 }
@@ -2563,11 +2584,12 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     var panes: vehicleart.Panes = .{};
     const early_cars = g.racing and r.phase == .main and
         (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race or shared.terrain.current == .neon_race);
-    if (early_cars) {
+    const driver_first = stageDriver(r, g, v);
+    if (early_cars or driver_first) {
         r.setDetailMode(0);
         r.setSurface(.{ .roughness = 0.5 });
         r.setSheen(0.75);
-        drawVehicles(r, cars, g, v, &panes);
+        drawVehicles(r, cars, g, v, &panes, if (driver_first) .driver else .ordinary);
         r.setSheen(0);
         mark(4);
     }
@@ -2677,7 +2699,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     air.view_eye = v.eye;
     const late_from = gfx.draw_tris;
-    if (early_cars) panes.draw(r, cars) else drawVehicles(r, cars, g, v, null);
+    if (early_cars) panes.draw(r, cars) else drawVehicles(r, cars, g, v, if (driver_first) &panes else null, if (driver_first) .remaining else .ordinary);
 
     if (r.phase == .main) {
         const shadows_from = if (early_cars) late_from else gfx.draw_tris;
@@ -2788,6 +2810,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     mark(5);
     r.setSurface(.{ .roughness = 0.5 });
 
+    if (!casting and tennis.active()) courtfx.collapse(r, .{ .eye = v.eye, .up = v.up, .right = v.right, .forward = v.forward });
     for (g.projectiles.items) |p| {
         if (!p.active) continue;
 
@@ -2941,6 +2964,7 @@ fn drawForeground(r: *gfx.Renderer, models: *const Models, arts: *const [weapons
         aim_optic = if (g.ads > 0.5) aim_art.optic else null;
         cosmetic_finish = profile.equippedFinish(held.weapon);
         barrel_turn = a.turn;
+        if (racket.used(held.weapon)) @import("strings.zig").bendInsert(game_mod.you, pose.origin, pose.basis, true, true);
         drawViewGun(r, models, held_art, held.weapon, pose, rp, kind, held.mag > 0);
 
         if (racket.used(held.weapon)) @import("strings.zig").draw(r, game_mod.you, pose.origin, pose.basis, true);

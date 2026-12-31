@@ -98,6 +98,10 @@ pub fn tick(g: *const game_mod.Game, dt: f32) void {
         if (!v.alive()) continue;
         if (!own and (assets.mobile or v.pos.distance(g.player.pos) > reach)) continue;
 
+        if (v.marine.contact != 0 or v.marine.support > 0) {
+            aloft[i] = 0;
+            continue;
+        }
         if (!v.grounded) {
             aloft[i] += dt;
 
@@ -260,7 +264,7 @@ pub fn draw(fx: fxs.Fx, v: fxs.View, g: *const game_mod.Game) void {
         lump(v, b, at, fade);
     }
 
-    if (g.racing) return;
+    if (g.racing or battle.active()) return;
 
     for (&g.vehicles) |*car| {
         if (!longtravel.is(car.kind) or !car.alive() or !car.boosting) continue;

@@ -302,6 +302,26 @@ pub const Ride = struct {
     steer: f32 = 0,
     gun: f32 = 0,
 
+    // Ground cars have no wheelie angle. Reuse its signed byte for the two
+    // independent pivots, including during a reversing or aborted launch.
+    pub fn setFolds(d: *Ride, front: f32, rear: f32) void {
+        const a = qbyte(std.math.clamp(front, 0, 1), 15);
+        const b = qbyte(std.math.clamp(rear, 0, 1), 15);
+        const raw: i8 = @bitCast(a | (b << 4));
+        d.gun = @as(f32, @floatFromInt(raw)) / 200;
+    }
+
+    pub fn folds(d: Ride) [2]f32 {
+        const raw: u8 = @bitCast(d.gunByte());
+        return .{ @as(f32, @floatFromInt(raw & 15)) / 15, @as(f32, @floatFromInt(raw >> 4)) / 15 };
+    }
+
+    fn gunByte(d: Ride) i8 {
+        if (d.kind == RideKind.ground and d.gun <= -0.64) return -128;
+
+        return qsmall(d.gun, 200);
+    }
+
     pub fn write(d: Ride, w: *Writer) void {
         w.u8v(d.kind);
 
@@ -316,7 +336,7 @@ pub const Ride = struct {
         w.i16v(qangle(d.roll));
         w.i16v(@intFromFloat(std.math.clamp(@round(d.speed * 64), -32767, 32767)));
         w.i8v(qsmall(d.steer, 100));
-        w.i8v(qsmall(d.gun, 200));
+        w.i8v(d.gunByte());
     }
 
     pub fn read(r: *Reader) Ride {
@@ -1151,6 +1171,21 @@ test "jetpack height stays within the measured segment" {
         const k = @as(f32, @floatFromInt(frame)) / 100;
         const y = flightHeight(9, 8.7, -20, 20, 0.05, k);
         try std.testing.expect(y >= 8.7 - 0.001 and y <= 9.001);
+    }
+}
+
+test "Battle axle positions round trip through the existing ground ride byte" {
+    for (0..256) |pair| {
+        const front = @as(f32, @floatFromInt(pair & 15)) / 15;
+        const rear = @as(f32, @floatFromInt(pair >> 4)) / 15;
+        var d: Ride = .{ .kind = RideKind.ground };
+        d.setFolds(front, rear);
+        var w: Writer = .{};
+        d.write(&w);
+        var r: Reader = .{ .data = w.bytes() };
+        const out = Ride.read(&r);
+        try std.testing.expect(r.ok);
+        try std.testing.expectEqual([2]f32{ front, rear }, out.folds());
     }
 }
 

@@ -164,7 +164,7 @@ pub const Brain = struct {
         const to = o.body.pos.sub(f.body.pos);
         const far = to.flatLength();
         const yaw = std.math.atan2(to.x, to.z);
-        const reach = f.kit.gap() + 0.75;
+        const reach = f.spacing() + 0.75;
         const right = math.flatDir(yaw).cross(math.up);
 
         if (f.act == .idle and !b.idle and b.cuts == 0) b.part(reach);

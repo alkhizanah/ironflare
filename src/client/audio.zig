@@ -17,6 +17,7 @@ const enginevoice = @import("enginevoice.zig");
 const dronesound = @import("dronesound.zig");
 const soundfx = @import("soundfx.zig");
 const soundrec = @import("soundrec.zig");
+const courtaudio = @import("courtaudio.zig");
 const dronemode = @import("dronemode.zig");
 const energy = @import("energy.zig");
 
@@ -191,13 +192,15 @@ pub const Clip = enum {
     robot_down,
     robot_break,
     robot_spark,
-    sword_swing,
-    sword_heave,
     sword_draw,
-    sword_clash,
-    sword_ring,
-    sword_body,
-    sword_cloth,
+    sword_air,
+    sword_swing,
+    sword_heavy_swing,
+    sword_dodge,
+    sword_parry,
+    sword_cloth_hit,
+    sword_heavy_hit,
+    sword_plant,
     shield_hit,
     shield_break,
 };
@@ -420,10 +423,11 @@ fn polyphony(c: Clip) u8 {
         .shell, .mag_out, .mag_in, .mag_slap, .charge, .pistol_out, .pistol_in, .slide, .bolt_open, .bolt_close, .rocket_in, .rocket_seat, .cell_out, .cell_in => 2,
         .step_sand_L1, .step_sand_L2, .step_sand_L3, .step_sand_R1, .step_sand_R2, .step_sand_R3 => 2,
         .step_stone_L1, .step_stone_L2, .step_stone_L3, .step_stone_R1, .step_stone_R2, .step_stone_R3 => 2,
-        .step_snow, .step_wood, .sword_clash => 8,
-        .sword_swing, .shield_hit => 6,
-        .sword_ring, .shield_break, .sword_draw => 2,
-        .sword_heave, .sword_body, .sword_cloth => 4,
+        .step_snow, .step_wood => 8,
+        .shield_hit => 6,
+        .sword_parry, .sword_plant, .sword_swing => 4,
+        .sword_heavy_swing, .sword_cloth_hit, .sword_heavy_hit, .sword_air, .sword_dodge => 3,
+        .shield_break, .sword_draw => 2,
         .step_grass, .step_metal, .hit_stone, .hit_metal, .glass_break, .robot_step, .robot_hit => 6,
         .hit_wood, .laser_hit => 4,
         .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close, .spin_up, .spin_down, .vent, .cell_ready => 1,
@@ -460,12 +464,6 @@ fn takesOf(c: Clip) ?Takes {
         .robot_servo => .{ .n = 3, .seconds = 0.42 },
         .robot_spark => .{ .n = 4, .seconds = 0.26 },
         .glass_break => .{ .n = 3, .seconds = 0.62 },
-        .sword_swing => .{ .n = 6, .seconds = 0.4 },
-        .sword_heave => .{ .n = 4, .seconds = 0.5 },
-        .sword_clash => .{ .n = 8, .seconds = 0.9 },
-        .sword_ring => .{ .n = 2, .seconds = 2.4 },
-        .sword_body => .{ .n = 4, .seconds = 0.4 },
-        .sword_cloth => .{ .n = 4, .seconds = 0.45 },
         .shield_hit => .{ .n = 6, .seconds = 0.6 },
         else => null,
     };
@@ -508,12 +506,27 @@ const ModeBank = enum { common, sword, robots };
 fn modeBank(c: Clip) ModeBank {
     return switch (c) {
         .robot_step, .robot_stomp, .robot_hit, .robot_servo, .robot_charge, .robot_down, .robot_break, .robot_spark => .robots,
-        .sword_swing, .sword_heave, .sword_draw, .sword_clash, .sword_ring, .sword_body, .sword_cloth, .shield_hit, .shield_break => .sword,
+        .sword_draw, .sword_air, .sword_swing, .sword_heavy_swing, .sword_dodge, .sword_parry, .sword_cloth_hit, .sword_heavy_hit, .sword_plant, .shield_hit, .shield_break => .sword,
         else => .common,
     };
 }
 
+fn swordSample(c: Clip) ?[]const u8 {
+    return switch (c) {
+        inline .sword_air, .sword_swing, .sword_heavy_swing, .sword_dodge, .sword_parry, .sword_cloth_hit, .sword_heavy_hit, .sword_plant => |clip| @embedFile("sworddata/sfx/" ++ @tagName(clip)["sword_".len..] ++ ".wav"),
+        else => null,
+    };
+}
+
 fn loadBank(c: Clip) void {
+    if (swordSample(c)) |pcm| {
+        const wave = rl.LoadWaveFromMemory(".wav", pcm.ptr, @intCast(pcm.len));
+        defer rl.UnloadWave(wave);
+        if (wave.frameCount > 0 and wave.sampleRate == 48000 and wave.sampleSize == 16 and wave.channels == 1)
+            fillBank(c, &banks[@backingInt(c)], wave);
+        return;
+    }
+
     var buf: [512]u8 = undefined;
     var sub: [64]u8 = undefined;
     const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
@@ -529,14 +542,16 @@ fn loadBank(c: Clip) void {
     fillBank(c, &banks[@backingInt(c)], wave);
 }
 
-pub fn warmMode(sword: bool, robots: bool) void {
-    if (!assets.mobile or (!sword and !robots)) return;
-
+pub fn waitForDevice() bool {
     if (loader) |t| {
         t.join();
         loader = null;
     }
-    if (!ready.load(.acquire)) return;
+    return ready.load(.acquire);
+}
+
+pub fn warmMode(sword: bool, robots: bool) void {
+    if (!assets.mobile or (!sword and !robots) or !waitForDevice()) return;
 
     for (std.enums.values(Clip)) |c| {
         const needed = switch (modeBank(c)) {
@@ -880,6 +895,7 @@ pub fn deinit() void {
     if (loader) |t| t.join();
 
     loader = null;
+    courtaudio.deinit();
     soundrec.save();
 
     if (!ready.load(.acquire)) return;
@@ -1332,6 +1348,16 @@ fn stepClip(on: Surface, left: bool) Clip {
     };
 }
 
+pub fn swordPlant(feet: Vec3, left: bool, weight: f32) void {
+    if (!ready.load(.acquire)) return;
+    if (terrain.waterSurface(feet.x, feet.z)) |surface| {
+        if (feet.y <= surface + 0.035) return waterSplash(feet, 0.4 * weight);
+    }
+    const on = surfaceAt(feet);
+    at(.sword_plant, feet, 0.72 * weight, 8, 0.09);
+    at(stepClip(on, left), feet, 0.21 * weight, 7, 0.08);
+}
+
 fn hitClip(on: Surface) Clip {
     return switch (on) {
         .stone => .hit_stone,
@@ -1378,6 +1404,7 @@ pub fn hold(on: bool) void {
     if (on == audio_held) return;
 
     audio_held = on;
+    courtaudio.hold(on);
 
     if (!ready.load(.acquire)) return;
 
@@ -1444,16 +1471,18 @@ pub fn update(g: *const Game, dt: f32) void {
 
     listener_vel = if (moved.length() < 500) listener_vel.lerp(moved, 1 - @exp(-10 * dt)) else .{};
     listener = .{ .pos = v.eye, .right = v.right };
+    courtaudio.update(v.eye, v.right);
 
-    player(g);
+    const sword = @import("swordmode.zig").active();
+    if (!sword) player(g);
     launchers();
     flyby(dt);
     motor(spinning(g));
-    bots(g);
+    if (!sword) bots(g);
     blasts(g, dt);
     projectiles(g);
     parries(g);
-    melee(g);
+    if (!sword) melee(g);
     feed(g);
     strikes(g, dt);
     milestones(g);
@@ -1935,6 +1964,10 @@ fn blasts(g: *const Game, dt: f32) void {
 
 fn projectiles(g: *const Game) void {
     for (g.projectiles.items, 0..) |p, i| {
+        if (p.ball and courtaudio.active()) {
+            mem.proj[i] = false;
+            continue;
+        }
         if (p.active and !mem.proj[i]) {
             switch (p.kind) {
                 .fireball => at(.fireball, p.pos, 0.8, 12, 0.1),
@@ -1986,7 +2019,7 @@ fn parries(g: *const Game) void {
         const n = s.notes[mem.parries % s.notes.len];
 
         if (n.kind == .strings) {
-            strings(n);
+            if (!courtaudio.active()) strings(n);
 
             continue;
         }
@@ -2720,6 +2753,7 @@ fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
 }
 
 pub fn reset() void {
+    courtaudio.deinit();
     audio_held = false;
     rainfall = 0;
     drive = .{};

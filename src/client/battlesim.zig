@@ -756,6 +756,26 @@ fn testRoofMissiles(g: *Game, i: usize, bike: u8) !void {
     const car = shared.vehicle.spawn(0, g.vehicles[i].pos, 0);
     const from: shared.guided.Target = .{ .vehicle = @intCast(i) };
     const way = car.forward();
+    // A cross-slope formerly pushed a downhill shot high and sideways.
+    const look = shared.math.lookDir(0.24, -0.31);
+    const ship = car.pos.add(look.scale(372));
+    for ([_]f32{ -0.68, 0.68 }) |bank| {
+        var tilted = car;
+        tilted.roll = bank;
+        tilted.pitch = 0.74;
+        g.vehicles[i] = tilted;
+        rack.* = guns.full(tilted.kind);
+        for (0..2) |side| {
+            const muzzle = carguns.bazookaBore(tilted, i);
+            arms.shots = @splat(.{});
+            try std.testing.expect(carguns.rocketFor(g, i, game_mod.you, carguns.converged(muzzle, ship, look)));
+            const shot = arms.shots[0];
+            try std.testing.expect(shot.m.vel.normalize().cross(ship.sub(shot.m.pos)).length() < 0.002);
+            try std.testing.expect(shot.root.add(shot.rail.?.scale(0.596)).distance(muzzle) < 0.001);
+            try std.testing.expectEqual(side == 0, rack.right_barrel);
+            guns.clock(rack, guns.car, guns.shell_gap);
+        }
+    }
     g.vehicles[i] = car;
     rack.* = guns.full(car.kind);
     arms.shots = @splat(.{});

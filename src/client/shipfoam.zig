@@ -12,7 +12,7 @@ const Vec3 = math.Vec3;
 const wide = if (assets.mobile) 128 else 256;
 const tall = wide * 2;
 
-pub const Side = struct { left: Vec3, right: Vec3, along: f32, alpha: f32 };
+pub const Side = struct { left: Vec3, right: Vec3, along: f32, alpha: f32, tint: ?[3]u8 = null };
 
 var texture: ?rl.Texture2D = null;
 var tone: [3]u8 = .{ 255, 255, 255 };
@@ -139,8 +139,17 @@ pub fn end() void {
     gfx.draw_calls += 1;
 }
 
+pub fn reflected(blue: f32) [3]u8 {
+    return .{
+        @intFromFloat(@as(f32, @floatFromInt(tone[0])) * (1 - 0.76 * blue)),
+        @intFromFloat(@as(f32, @floatFromInt(tone[1])) * (1 - 0.26 * blue)),
+        tone[2],
+    };
+}
+
 fn corner(p: Vec3, u: f32, s: Side) void {
-    rlgl.rlColor4ub(tone[0], tone[1], tone[2], @intFromFloat(255 * math.clamp01(s.alpha)));
+    const rgb = s.tint orelse tone;
+    rlgl.rlColor4ub(rgb[0], rgb[1], rgb[2], @intFromFloat(255 * math.clamp01(s.alpha)));
     rlgl.rlTexCoord2f(u, s.along);
     rlgl.rlVertex3f(p.x, p.y, p.z);
 }

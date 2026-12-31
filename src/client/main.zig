@@ -840,6 +840,41 @@ var loadout: loadout_mod.Loadout = .{};
 var static_map: ?shared.terrain.Map = null;
 var ao_map: ?shared.terrain.Map = null;
 var vsync_on = true;
+
+// Keep one frame of CPU/GPU overlap. Without a bound the Linux driver can
+// queue many frames, then block for several swaps when the queue drains.
+const FrameQueue = struct {
+    const enabled = builtin.os.tag == .linux and !assets.mobile;
+    const Sync = *opaque {};
+    extern fn glFenceSync(condition: c_uint, flags: c_uint) ?Sync;
+    extern fn glClientWaitSync(sync: Sync, flags: c_uint, timeout_ns: u64) c_uint;
+    extern fn glDeleteSync(sync: Sync) void;
+    extern fn glFlush() void;
+
+    previous: ?Sync = null,
+    failed: bool = false,
+
+    fn submit(q: *FrameQueue) void {
+        if (!enabled or q.failed) return;
+        rlgl.rlDrawRenderBatchActive();
+        const current = glFenceSync(0x9117, 0); // GL_SYNC_GPU_COMMANDS_COMPLETE
+        glFlush();
+        if (q.previous) |fence| {
+            // Bound the wait even during a GPU reset. A timeout leaves
+            // queued rendering intact and lets the event loop keep running.
+            const result = glClientWaitSync(fence, 0, 100 * std.time.ns_per_ms);
+            glDeleteSync(fence);
+            if (result == 0x911D) q.failed = true; // GL_WAIT_FAILED
+        }
+        q.previous = current;
+        if (current == null) q.failed = true;
+    }
+
+    fn deinit(q: *FrameQueue) void {
+        if (enabled) if (q.previous) |fence| glDeleteSync(fence);
+    }
+};
+
 var scene_targets: [if (assets.mobile) 2 else 1]?rl.RenderTexture2D = @splat(null);
 var scene_target_index: usize = 0;
 var galaxy_a21s = false;
@@ -1889,6 +1924,7 @@ pub fn main() void {
     defer audio.deinit();
     defer @import("waterfx.zig").deinit();
     defer @import("courtfx.zig").deinit();
+    defer @import("swordfx.zig").drop();
 
     _ = rl.SetGamepadMappings(controller_db);
     rl.SetWindowMinSize(640, 360);
@@ -1980,6 +2016,14 @@ fn session(ui_dir: []const u8) bool {
 
     if (bench.boot()) |chosen| {
         shared.terrain.current = chosen;
+        if (bench.badminton) {
+            matchsetup.clear();
+            const court = @import("tennis.zig");
+            court.on = true;
+            court.duel = true;
+            court.auto = true;
+            game_mod.team_mode = .tdm3;
+        }
         race.active = race.isRaceMap(chosen);
         show_loading = true;
         mapselect.setDir(ui_dir);
@@ -2815,6 +2859,8 @@ fn session(ui_dir: []const u8) bool {
     rlgl.rlSetRenderBatchActive(&ring_batch);
     defer rlgl.rlSetRenderBatchActive(null);
 
+    var frame_queue: FrameQueue = .{};
+    defer frame_queue.deinit();
     while (!rl.WindowShouldClose() and !go_home) {
         const frame_dt = if (cliprec.active) cliprec.step else brawl.fixedStep() orelse fixed_step orelse rl.GetFrameTime();
 
@@ -3272,7 +3318,9 @@ fn session(ui_dir: []const u8) bool {
 
         const sim_dt: f32 = if (frozen_now) 0 else if (bench.screen) 0 else if (bench.active and !bench.bazooka_round) bench.step else freeze.dtAfter(frame_dt, resumed_now);
 
-        if (bench.active and !game.racing) {
+        if (bench.active and bench.badminton) {
+            controls = .{};
+        } else if (bench.active and !game.racing) {
             bench.place(&game);
             controls = bench.drive(&game);
             gfx.clock = bench.clock;
@@ -3284,7 +3332,7 @@ fn session(ui_dir: []const u8) bool {
 
         game.simulate(step_dt, controls);
 
-        if (bench.active and !game.racing) bench.place(&game);
+        if (bench.active and !bench.badminton and !game.racing) bench.place(&game);
 
         if (phone_cam_len > 1) placeCamera(&game, phone_cam[0..phone_cam_len]);
 
@@ -3337,7 +3385,8 @@ fn session(ui_dir: []const u8) bool {
 
         const player_view = game.renderView();
         const scene_view = cliprec.view(killcam.take(&game, @import("downcam.zig").take(&game, @import("missilecam.zig").take(if (dronemode.active) dronemode.smooth(player_view, frame_dt) else if (air.flying()) air.smooth(player_view, frame_dt) else if (driving.driving()) crash.camera(&game, driving.smooth(player_view, frame_dt), frame_dt) else player_view, frame_dt), frame_dt)));
-        const now = walkcam.reviewView(@import("battlescope.zig").view(&game, scene_view));
+        const reviewed = walkcam.reviewView(@import("battlescope.zig").view(&game, scene_view));
+        const now = if (test_run and on_court) @import("courtfx.zig").review(&game, reviewed) else reviewed;
         driveLog(&game, now, frame_dt);
 
         var render_view = now;
@@ -3668,6 +3717,7 @@ fn session(ui_dir: []const u8) bool {
         gputime.mark(2);
         gpuparts.cut(.final);
         dropDepth(true);
+        frame_queue.submit();
         rl.EndDrawing();
         gputime.endFrame();
         gpuparts.endFrame();

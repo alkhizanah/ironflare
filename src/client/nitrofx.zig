@@ -1010,6 +1010,40 @@ pub fn release() void {
     nitroskin.release();
 }
 
+// Battle loads the same shells without enabling the race damage splitter.
+// Record the sockets while the body vertices are still resident on the CPU.
+pub fn locatePipes(name: []const u8, model: rl.Model) void {
+    for (vehicleart.heroes) |h| {
+        if (!std.mem.eql(u8, name, h.dir) or vehicle.specs[h.kind].class == .bike) continue;
+        pipes[h.kind] = exhaustSpot(h.kind, model.meshes[0..@intCast(model.meshCount)]);
+        return;
+    }
+}
+
+pub const Socket = struct { tip: Vec3, way: Vec3 };
+
+pub fn battleSocket(kind: usize, i: usize, pos: Vec3, basis: Basis) ?Socket {
+    const h = vehicleart.heroes[kind];
+    const side: f32 = if (i % 2 == 0) -1 else 1;
+    const outlet = outletFor(kind);
+    const four = std.mem.eql(u8, h.dir, "veloce");
+    const p = if (four) blk: {
+        if (i >= 4) return null;
+        // Centers of the two mirrored pairs in tools/cars/veloce.py.
+        const x: f32 = if (i < 2) 0.06 else 0.152;
+        break :blk Vec3{ .x = x, .y = 0.562, .z = -2.296 + 0.021 * x };
+    } else blk: {
+        const spot = pipes[kind] orelse if (outlet) |o|
+            Vec3{ .x = o.x, .y = o.y, .z = o.z orelse -vehicle.specs[kind].length * 0.48 }
+        else
+            return null;
+        if (i >= 2 or (spot.x == 0 and i > 0)) return null;
+        break :blk Vec3{ .x = spot.x, .y = spot.y + h.ground, .z = spot.z - 0.04 };
+    };
+    const way = if (outlet) |o| basis.z.neg().add(basis.x.scale(side * o.splay)).add(basis.y.scale(o.rise)).normalize() else basis.z.neg();
+    return .{ .tip = pos.add(basis.x.scale(side * p.x)).add(basis.y.scale(p.y)).add(basis.z.scale(p.z)), .way = way };
+}
+
 fn exhaustSpot(kind: usize, meshes: []const rl.Mesh) ?Vec3 {
     const hero = vehicleart.heroes[kind];
     const s = vehicle.specs[hero.kind];

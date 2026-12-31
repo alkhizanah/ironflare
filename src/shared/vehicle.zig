@@ -3,6 +3,9 @@ const grid = @import("grid.zig");
 const math = @import("math.zig");
 const map = @import("map.zig");
 const terrain = @import("terrain.zig");
+pub const amphibious = @import("amphibious.zig");
+pub var marine_time: f32 = 0;
+
 const battle_ground = @import("maps/battle_ground.zig");
 const longtravel = @import("longtravel.zig");
 const rush = @import("rush.zig");
@@ -166,6 +169,7 @@ pub const stick = struct {
 pub const Class = enum { car, bike };
 
 pub const Pose = struct {
+    marine: amphibious.State = .{},
     yaw: f32 = 0,
     pitch: f32 = 0,
     roll: f32 = 0,
@@ -518,6 +522,7 @@ pub const Vehicle = struct {
     prev: Vec3,
     yaw: f32,
     before: Pose = .{},
+    marine: amphibious.State = .{},
     speed: f32 = 0,
     side: f32 = 0,
     vy: f32 = 0,
@@ -547,6 +552,7 @@ pub const Vehicle = struct {
     nitro_idle: f32 = 0,
     boosting: bool = false,
     boost_start: f32 = 0,
+    exhaust_heat: f32 = 0,
     yaw_rate: f32 = 0,
     ground_pitch: f32 = 0,
     ground_roll: f32 = 0,
@@ -604,7 +610,7 @@ pub const Vehicle = struct {
 
     pub fn remember(v: *Vehicle) void {
         v.prev = v.pos;
-        v.before = .{ .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll, .ground_pitch = v.ground_pitch, .ground_roll = v.ground_roll, .body_pitch = v.body_pitch, .body_roll = v.body_roll, .steer = v.steer, .spin = v.spin, .lean = v.lean, .wheelie = v.wheelie, .set = true };
+        v.before = .{ .marine = v.marine, .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll, .ground_pitch = v.ground_pitch, .ground_roll = v.ground_roll, .body_pitch = v.body_pitch, .body_roll = v.body_roll, .steer = v.steer, .spin = v.spin, .lean = v.lean, .wheelie = v.wheelie, .set = true };
     }
 
     pub fn eased(v: Vehicle, alpha: f32) Vehicle {
@@ -620,6 +626,7 @@ pub const Vehicle = struct {
 
         if (@abs(turn) > pose_jump or v.prev.distance(v.pos) > 3) return out;
 
+        out.marine.blend(b.marine, alpha);
         out.yaw = b.yaw + turn * alpha;
         out.pitch = b.pitch + (v.pitch - b.pitch) * alpha;
         out.roll = b.roll + (v.roll - b.roll) * alpha;
@@ -1882,7 +1889,7 @@ fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
 
     if (v.whirling() and blocked(pieces, at.sub(fwd.scale(half * dir_sign)), r, climb, h)) return true;
 
-    if (seaward(pieces, v.pos, at) or seaward(pieces, v.pos.add(fwd.scale(half * dir_sign)), lead)) return true;
+    if (!amphibious.enabled(&v) and (seaward(pieces, v.pos, at) or seaward(pieces, v.pos.add(fwd.scale(half * dir_sign)), lead))) return true;
 
     if (s.class == .bike) return false;
 
@@ -1891,6 +1898,10 @@ fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
     if (blocked(pieces, lead.add(w), r * 0.6, climb, h) or blocked(pieces, lead.sub(w), r * 0.6, climb, h)) return true;
 
     return false;
+}
+
+pub fn mimicMarine(v: *Vehicle, front: f32, rear: f32, dt: f32) void {
+    amphibious.mimic(v, front, rear, dt);
 }
 
 pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
@@ -1939,27 +1950,28 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const h = v.handling();
     const setup = &race_setups[v.kind];
     const brake = if (v.racing) setup.brake else brake_decel;
-    const mu = surfaceGrip(v.paved);
+    const water = v.marine.support;
+    const mu = std.math.lerp(surfaceGrip(v.paved), @as(f32, 1), water);
     const soft = 1 - mu;
     const surface = if (h.offroad_top) |k| (if (v.paved) @as(f32, 1) else k) else 1 - soft * 0.5;
     const boost_top: f32 = if (v.racing) rush.tune(v.rush.tier).top else 1.35;
     const ease = math.clamp01(v.rush.since / 0.18);
     const swell: f32 = (if (v.racing and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1) * driftThrust(v.*);
     const draft: f32 = if (v.racing) v.rush.draft else 0;
-    const slope = if (ramps.under(v.pos.x, v.pos.z)) 0 else @sin(v.ground_pitch);
+    const slope = if (ramps.under(v.pos.x, v.pos.z)) 0 else @sin(v.ground_pitch) * (1 - water);
     const top = (if (v.boosting) h.top * boost_top else h.top) * surface * (1 + rush.draft_top * draft) * (1 + stick.downhill * @max(0, -slope));
     const before = v.speed;
     var long_accel: f32 = 0;
 
     v.loose = @max(0, v.loose - dt);
 
-    const planted = v.rush.planted(v.grounded) or (v.rush.air == .none and v.aloft > 0 and v.aloft < @as(f32, if (v.drift_dir != 0) stick.slide_coast else stick.coast));
+    const planted = water > 0.02 or v.rush.planted(v.grounded) or (v.rush.air == .none and v.aloft > 0 and v.aloft < @as(f32, if (v.drift_dir != 0) stick.slide_coast else stick.coast));
 
     if (planted) {
         if (v.occupied and (throttle != 0 or @abs(v.speed) > stick.hold_speed)) {
             v.speed -= gravity * stick.slope_share * slope * dt;
 
-            if (!two) v.side -= gravity * stick.slope_share * @sin(v.ground_roll) * dt * battle_ground.bankSign();
+            if (!two) v.side -= gravity * stick.slope_share * @sin(v.ground_roll) * dt * battle_ground.bankSign() * (1 - water);
         }
 
         const thrust = driftThrust(v.*);
@@ -1999,6 +2011,11 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const air: f32 = if (v.racing) 1 - math.clamp01(throttle) else 1;
 
         v.speed = math.approach(v.speed, 0, (soft * 1.5 + v.speed * v.speed * 0.0004 * air) * dt);
+
+        if (water > 0) {
+            const drag = 0.039 * @abs(v.speed) + v.speed * v.speed * 0.00068;
+            v.speed = math.approach(v.speed, 0, water * drag * dt);
+        }
 
         if (v.speed > top) {
             const ease_down = if (v.racing and v.paved) overBleed(v.*) else if (v.racing) (v.speed - top) * (1 - @exp(-dt / race_settle)) / dt else h.accel * 0.6;
@@ -2055,6 +2072,13 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             target_rate = std.math.clamp(target_rate, -cap, cap);
 
             if (handbrake) target_rate *= 1.7;
+
+            if (water > 0) {
+                const pace = @abs(v.speed);
+                const helm = @min(1.4, 36 / @max(1, pace)) * terrain.smooth(0, 5.5, pace);
+                const rudder = std.math.clamp(input.steer, -1, 1) * std.math.sign(v.speed) * helm;
+                target_rate = std.math.lerp(target_rate, rudder, water);
+            }
         }
 
         target_rate += (hurt.turn + hurt.shimmy) * math.clamp01(@abs(v.speed) / 15) * std.math.sign(v.speed);
@@ -2064,7 +2088,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     const yaw_response: f32 = if (!planted) 3 else if (drifting) 8 else if (!handbrake or v.racing) yawResponse(v.*, h, target_rate) else 3;
 
-    v.yaw_rate += (target_rate - v.yaw_rate) * @min(1, dt * yaw_response);
+    v.yaw_rate += (target_rate - v.yaw_rate) * @min(1, dt * std.math.lerp(yaw_response, @as(f32, 5.2), water));
 
     const fwd0 = v.forward();
     const right0 = v.right();
@@ -2093,7 +2117,11 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const lat_grip: f32 = drift_grip orelse if (handbrake and !v.racing) lat_max * 0.22 else if (counter) shaped * 1.3 else shaped;
         const mag = @sqrt(v.speed * v.speed + v.side * v.side);
 
-        v.side = math.approach(v.side, 0, lat_grip * dt);
+        const road_side = math.approach(v.side, 0, lat_grip * dt);
+        if (water > 0) {
+            const drag = if (handbrake) @as(f32, 1.8) else 3.35 + 0.12 * slide;
+            v.side = std.math.lerp(road_side, v.side / (1 + dt * drag), water);
+        } else v.side = road_side;
 
         if (drifting or recovering) {
             const angle = std.math.clamp(std.math.atan2(slide, @max(@abs(v.speed), 4)) / 0.5, 0.5, 1.25);
@@ -2232,14 +2260,16 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     v.paved = touch.paved or v.rush.air != .none;
 
-    const stand = footing(v.*, touch, under);
+    const bed = footing(v.*, touch, under);
+    const ride = amphibious.update(v, bed, dt);
+    const stand = @max(bed, ride.clearance);
     const flew = !v.grounded;
 
     if (v.grounded) stick.hug(v, stand, touch.pitch, dt);
 
     v.raised = 0;
 
-    if (!v.grounded) {
+    if (!v.grounded and !ride.afloat) {
         const high = v.pos.y;
 
         v.aloft += dt;
@@ -2281,7 +2311,13 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     if (v.racing and pushOut(v)) return;
 
-    if (v.grounded) {
+    if (ride.afloat) {
+        const damp = 1 - @exp(-dt * 8);
+        v.ground_pitch += (ride.pitch - v.ground_pitch) * damp;
+        v.ground_roll += (ride.roll - v.ground_roll) * damp;
+        v.rush.pitch_v = 0;
+        v.rush.roll_v = 0;
+    } else if (v.grounded) {
         const was = v.ground_pitch;
         const hold: f32 = if (v.racing and ramps.under(v.pos.x, v.pos.z)) 18 else 12;
         const follow: f32 = if (v.racing and !two and !touch.paved) 12 + 90 * @abs(touch.roll - v.ground_roll) else 12;
@@ -2358,7 +2394,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     v.tilt_time = if (tilted and slow and v.grounded) v.tilt_time + dt else 0;
 
     if (v.tilt_time > 2) reset(v);
-    v.spin += v.speed * (if (two) @as(f32, 1) else @cos(v.rush.spin)) * dt / @max(s.wheel, 0.1);
+    const road_spin = v.speed * (if (two) @as(f32, 1) else @cos(v.rush.spin)) * dt / @max(s.wheel, 0.1);
+    v.spin += amphibious.spinStep(v, road_spin, dt);
 
     if (v.racing) rush.after(v, dt) else rush.springs(v, dt);
 }
@@ -2646,6 +2683,7 @@ pub fn hit(v: *Vehicle, speed: f32, side: f32) void {
 }
 
 pub fn settle(v: *Vehicle, pieces: []const map.Piece) void {
+    v.marine = .{};
     v.pos.y = terrain.height(v.pos.x, v.pos.z);
 
     const touch = contact(pieces, v.*, v.pos);
@@ -2722,7 +2760,9 @@ fn rightingStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
 
     if (touch.lane) |i| v.lane = i;
 
-    v.pos.y += (touch.y + 0.6 * (v.righting / 0.6) - v.pos.y) * k;
+    const surface = if (amphibious.enabled(v)) amphibious.levelAt(v.pos.x, v.pos.z) else null;
+    const level = if (surface) |y| @max(touch.y, y + amphibious.idle_height) else touch.y;
+    v.pos.y += (level + 0.6 * (v.righting / 0.6) - v.pos.y) * k;
 
     if (v.righting <= 0) {
         v.grounded = false;

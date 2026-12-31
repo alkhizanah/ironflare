@@ -136,6 +136,18 @@ pub fn volume(kind: enum { sfx, ui }) f32 {
 pub fn applyPreset(p: Preset) void {
     preset = p;
     if (p != .custom) soft_shadows = p == .high;
+    // A desktop preset must give the same cost whether selected from High,
+    // Custom or a saved configuration. Keep the phone's independent controls.
+    if (!assets.mobile and p != .custom) {
+        map_detail = switch (p) {
+            .low => 0,
+            .medium => 1,
+            .high => max_map_detail,
+            .custom => unreachable,
+        };
+        surface_detail = p != .low;
+        msaa = p != .low;
+    }
 
     switch (p) {
         .low => {
@@ -149,10 +161,6 @@ pub fn applyPreset(p: Preset) void {
             view_dist = 0.8;
         },
         .high => {
-            if (!assets.mobile) {
-                map_detail = max_map_detail;
-                surface_detail = true;
-            }
             effects = if (assets.mobile) 0 else 1;
             render_scale = 1;
             view_dist = 1;
@@ -454,9 +462,13 @@ pub fn load() void {
         }
     }
 
-    if (!assets.mobile and preset != .custom) render_scale = 1;
-    if (!assets.mobile and preset == .high) applyPreset(.high);
-    if (preset != .custom) soft_shadows = preset == .high;
+    if (!assets.mobile and preset != .custom) {
+        // Older builds allowed independent AA without marking the preset
+        // Custom. Retain an explicit opt-out on existing Medium/High installs.
+        const aa = msaa;
+        applyPreset(preset);
+        if (preset != .low) msaa = aa;
+    } else if (preset != .custom) soft_shadows = preset == .high;
     environment = @backingInt(shared.environment.Id.fromByte(environment));
     if (tuning < tuning_level) retune();
 

@@ -807,6 +807,25 @@ pub fn drawLakes(r: *gfx.Renderer) void {
     r.drawOpenSea(inland.?, identity);
 }
 
+// The finest tiles keep their true sampled bounds even when a coarser
+// mesh is drawn. Inspect at most nine, without rebuilding a coastline mask.
+// Island has no elevated lakes. Unknown bounds conservatively keep the copy.
+pub fn nearSea(eye: Vec3) bool {
+    if (nodes.len == 0 or shared.terrain.current != .battle_island) return true;
+    const extent = battle.half - finest;
+    if (@abs(eye.x) >= extent or @abs(eye.z) >= extent) return true;
+    const x: usize = @intFromFloat((eye.x + battle.half) / finest);
+    const z: usize = @intFromFloat((eye.z + battle.half) / finest);
+    const wet_limit = map().sea_level + 0.5;
+    const n = across(0);
+    for (z -| 1..@min(n, z + 2)) |j| {
+        for (x -| 1..@min(n, x + 2)) |i| {
+            if (nodes[j * n + i].low <= wet_limit) return true;
+        }
+    }
+    return false;
+}
+
 pub fn backdrop(r: *gfx.Renderer, eye: Vec3, sky: bool, sea: bool) void {
     const above = battlesea.murk == null;
 

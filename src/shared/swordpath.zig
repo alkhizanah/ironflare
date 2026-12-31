@@ -58,6 +58,17 @@ pub fn at(kit: rules.Kit, act: rules.Act, seconds: f32) Frame {
     return .{ .hilt = point(s, 0), .tip = point(s, 6) };
 }
 
+// Apply weapon length after interpolating the baked hand and direction.
+// The hand, angular motion and timing are identical for the entire kit.
+pub fn forWeapon(steel: u8, act: rules.Act, seconds: f32) Frame {
+    const kit = rules.Arsenal.kits[steel];
+    const frame = at(kit, act, seconds);
+    const reach = rules.Arsenal.reach(steel);
+    if (reach == kit.blade()) return frame;
+    const dir = frame.tip.sub(frame.hilt).normalize();
+    return .{ .hilt = frame.hilt, .tip = frame.hilt.add(dir.scale(reach)) };
+}
+
 pub fn drive(kit: rules.Kit, act: rules.Act, seconds: f32) f32 {
     const s = spot(kit, act, seconds);
     const a = number(s.from + 12);

@@ -292,6 +292,7 @@ pub fn current(g: *const Game) ?vehicle.Vehicle {
 pub fn tick(g: *Game, c: Controls) void {
     if (g.racing) return raceTick(g, c);
 
+    vehicle.marine_time = g.time;
     arms.tick(g, c);
 
     const dt = movement.dt;
@@ -335,10 +336,22 @@ pub fn tick(g: *Game, c: Controls) void {
 
             boost_view = v.boosting;
             speedfeel.tick(v.*, dt);
-            cam_shake = @max(cam_shake * @exp(-dt * 7), v.impact * 0.6);
+            const afloat = v.marine.progress;
+            const skim = afloat * math.clamp01(@abs(v.speed) / 35);
+            roll_want = std.math.clamp(v.roll * 0.18, -0.024, 0.024) * skim;
+            speed_fov = 1.7 * skim;
+            // Smooth only the chase target. Aiming and the weapon transform stay
+            // tied to the actual player pose, including through a water landing.
+            if (afloat == 0 or !cam_ready) float_y = v.pos.y;
+            float_y += (v.pos.y - float_y) * (1 - @exp(-dt * 9));
+            const landing = @min(0.22, v.marine.impact * 0.014);
+            const buzz: f32 = if (v.boosting) 0.044 * skim else 0;
+            cam_shake = @max(cam_shake * @exp(-dt * 7), v.impact * 0.6, landing, buzz);
+        } else if (@import("battleplay.zig").on and @import("seatrial.zig").beside(i)) {
+            vehicle.step(v, .{ .throttle = c.forward, .steer = c.right, .boost = c.boost }, world.pieces, dt);
         } else if (crews.wheel(i)) |hands| {
             vehicle.step(v, hands, world.pieces, dt);
-        } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0 or !v.grounded or v.rush.landed > 0)) {
+        } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0 or v.marine.phase != .road or !v.grounded or v.rush.landed > 0)) {
             vehicle.step(v, .{}, world.pieces, dt);
         }
     }
@@ -700,6 +713,10 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
             continue;
         }
 
+        if (battle.active() and !v.twoWheeled()) {
+            const target: f32 = if (v.boosting) 1 else 0;
+            v.exhaust_heat = math.approach(v.exhaust_heat, target, dt * (if (v.boosting) @as(f32, 11) else 6));
+        }
         v.since_hurt += dt;
 
         if (v.since_hurt > vehicle.regen_delay) v.hp = @min(v.spec().hp, v.hp + v.spec().hp * vehicle.regen_rate * dt);
@@ -1002,6 +1019,8 @@ fn board(g: *Game, i: usize, slot: u8) void {
     landfx.reset();
     boost_view = false;
     speed_fov = 0;
+    float_y = g.vehicles[i].pos.y;
+    roll_want = 0;
     honking[i] = false;
 
     if (slot == 0) g.vehicles[i].occupied = true;
@@ -1053,6 +1072,7 @@ pub fn exit(g: *Game) void {
     place = 0;
     boost_view = false;
     speed_fov = 0;
+    roll_want = 0;
     fov_extra = 0;
     fov_widen = 0;
     g.player.pos = spot;
@@ -1066,6 +1086,10 @@ pub fn view(g: *const Game) ?View {
     const i = seat orelse return null;
     const alpha = g.accumulator / movement.dt;
     const v = g.vehicles[i].eased(alpha);
+    if (@import("battleplay.zig").on) if (@import("seatrial.zig").inspect(v)) |shot| {
+        cam_focus = shot.eye.add(shot.forward.scale(5));
+        return shot;
+    };
     const s = v.spec();
     const pos = if (g.racing) v.pos.sub(shared.rush.swayed(v, alpha)) else v.pos;
     const out = if (g.racing and place == 0 and !v.twoWheeled()) brawl.lean_view else 0;
@@ -1080,6 +1104,15 @@ pub fn view(g: *const Game) ?View {
     var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3)).sub(.{ .y = landfx.dip(alpha) });
 
     if (gunner) target.y += if (v.twoWheeled()) 0.6 else 0.62;
+
+    if (v.marine.progress > 0 and camera == .chase and place == 0) {
+        const wet = v.marine.progress;
+        const ahead = math.clamp01(v.speed / 42) * math.clamp01(dir.dot(v.forward()));
+        // Leave space below the transom for the folded wheels and spray.
+        const drop: f32 = if (high) 0.48 else 0.12;
+        target.y += wet * (std.math.clamp(float_y - pos.y, -0.18, 0.18) - drop);
+        target = target.add(v.forward().scale(0.19 * wet * ahead));
+    }
 
     if (g.racing and i < brawl.tumbles.len and brawl.tumbles[i].active) {
         const thrown = brawl.tumbles[i];
@@ -1106,7 +1139,8 @@ pub fn view(g: *const Game) ?View {
     const surge: f32 = if (chase and !g.racing) speedfeel.pullback() + (if (high) aimcam.back(aim) else 0) else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
     const room: f32 = if (!shared.longtravel.is(v.kind)) 1 else if (g.racing) 1.06 else 1.16;
-    const full_dist = (follow * room + surge) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
+    const keel_room: f32 = if (chase) 0.30 * v.marine.progress else 0;
+    const full_dist = (follow * room + surge + keel_room) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
     const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle - 0.090 * flow else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), if (g.racing and chase) std.math.lerp(@min(pitch - tilt_down, race_low_orbit + 0.043 * flow), pitch - tilt_down, out) else pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
@@ -1202,6 +1236,7 @@ pub var last_eye: Vec3 = .{};
 pub var fov_extra: f32 = 0;
 pub var fov_widen: f32 = 0;
 pub var boost_view = false;
+var float_y: f32 = 0;
 var speed_fov: f32 = 0;
 var cam_roll: f32 = 0;
 var fov_trim: f32 = 0;

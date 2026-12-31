@@ -16,6 +16,8 @@ from visual_capture import OUTPUT, ROOT, SETTINGS, game_env, run
 
 
 DEFAULT_MAPS = ("islands", "forest_race")
+DEFAULT_GPU = "0"  # Mesa's default adapter, the integrated GPU on the test PC.
+SCREEN = (1920, 1080)
 PHASES = {"run": (120, 1020), "full_match": (1140, 1590)}
 FRAME = re.compile(r"bench (?:tick|slow) frame (\d+) (.+)")
 FIELDS = {
@@ -72,6 +74,10 @@ def summarize(frames, stats):
 def completed_run(destination, map_name, vsync):
     report = destination / "results.json"
     result = json.loads(report.read_text())
+    if tuple(result["screen"]) != SCREEN or result["render_scale"] != 1:
+        raise ValueError(f"expected native 1920x1080 in {report}")
+    if not result.get("gpu"):
+        raise ValueError(f"missing OpenGL renderer in {report}")
     if [row["map"] for row in result["maps"]] != [map_name]:
         raise ValueError(f"wrong map in {report}")
     source = result["maps"][0]
@@ -81,6 +87,8 @@ def completed_run(destination, map_name, vsync):
             "map": map_name,
             "phase": phase,
             "vsync": vsync,
+            "gpu": result["gpu"],
+            "resolution": "%dx%d" % SCREEN,
             "refresh_hz": result["refresh_hz"],
             "scale": result["render_scale"],
             "load_s": source["load_s"],
@@ -90,13 +98,15 @@ def completed_run(destination, map_name, vsync):
     ]
 
 
-def benchmark(binary, build_hash, destination, map_name, vsync, dri_prime="1"):
+def benchmark(binary, build_hash, destination, map_name, vsync, dri_prime=DEFAULT_GPU):
     destination.mkdir(parents=True, exist_ok=False)
     # Keep persisted diagnostic outputs apart from transient game settings.
     report = destination / "results.json"
     settings = SETTINGS.replace("vsync=1", f"vsync={int(vsync)}")
     overrides = {
         "DRI_PRIME": dri_prime,
+        "DF_WIN": "%dx%d" % SCREEN,
+        "DF_BENCH_SCALE": "1",
         "DF_BENCH": f"visual-desktop:{map_name}",
         "DF_BENCH_DIR": str(destination),
         "DF_BENCH_LOGALL": "1",
@@ -105,7 +115,7 @@ def benchmark(binary, build_hash, destination, map_name, vsync, dri_prime="1"):
     env = game_env(destination, settings, overrides)
     log = destination / "run.log"
     command = ["nice", "-n", "19", str(ROOT / "tools/gamelock.sh"), str(binary)]
-    deadline = time.monotonic() + 150
+    deadline = time.monotonic() + 300
     with run(command, log, env) as process:
         while not report.is_file() or "benchmark results " not in log.read_text(errors="replace")[-2048:]:
             if process.poll() is not None or time.monotonic() >= deadline:
@@ -138,7 +148,7 @@ def main():
     parser.add_argument("--resume", action="store_true", help="reuse completed runs with matching binary hashes")
     parser.add_argument("--vsync-only", action="store_true", help="skip uncapped runs")
     parser.add_argument("--before-only", action="store_true", help="collect the baseline before the new build is available")
-    parser.add_argument("--dri-prime", default="1", help="Mesa GPU selector (0 uses the default GPU)")
+    parser.add_argument("--dri-prime", default=DEFAULT_GPU, help="Mesa GPU selector (default 0, the system's default GPU)")
     args = parser.parse_args()
     if args.repetitions < 1:
         parser.error("--repetitions must be positive")
@@ -172,7 +182,7 @@ def main():
                         if (
                             metadata["sha256"] != build_hash
                             or metadata["vsync"] != vsync
-                            or metadata["overrides"].get("DRI_PRIME", "1") != args.dri_prime
+                            or metadata["overrides"].get("DRI_PRIME") != args.dri_prime
                         ):
                             raise ValueError(f"build, VSync or GPU differs in {setup}")
                         rows = completed_run(destination, map_name, vsync)
@@ -181,6 +191,10 @@ def main():
                             suffix = time.strftime("%Y%m%d-%H%M%S")
                             destination.rename(destination.with_name(f"{destination.name}-interrupted-{suffix}"))
                         rows = benchmark(binary, build_hash, destination, map_name, vsync, args.dri_prime)
+                    if summary and rows[0]["gpu"] != summary[0]["gpu"]:
+                        raise ValueError(f"OpenGL renderer changed in {destination}")
+                    if not summary:
+                        print(f"Renderer {rows[0]['gpu']} at {rows[0]['resolution']}", flush=True)
                     summary.extend({"build": side, "repeat": repeat, **row} for row in rows)
                     write_csv(output / "summary.csv", summary)
     return 0

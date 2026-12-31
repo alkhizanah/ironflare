@@ -59,6 +59,7 @@ const Foot = struct {
     was: Vec3 = .{},
     toe: Vec3 = .{},
     known: bool = false,
+    planted: bool = false,
     probed: Vec3 = .{ .y = 1e9 },
     height: f32 = 0,
     normal: Vec3 = .{ .y = 1 },
@@ -241,6 +242,30 @@ pub fn blade(slot: u8) ?Blade {
     return slots[slot].blade;
 }
 
+pub const Anchor = struct { pos: Vec3, basis: Basis };
+
+/// Index follows swordclips.bone_names, independent of the skin's bone order.
+pub fn anchor(slot: u8, index: usize) ?Anchor {
+    if (slot >= slots.len or !slots[slot].live or index >= clips.count or body.total == 0) return null;
+    const s = &slots[slot];
+    const joint = s.joints[body.bones[index]];
+    const rotation = settle.mul(spin(.{ .y = 1 }, s.yaw), joint.rotation);
+    return .{ .pos = outside(s, vec(joint.translation)), .basis = .{
+        .x = vec(settle.turned(rotation, xyz(.{ .x = 1 }))),
+        .y = vec(settle.turned(rotation, xyz(.{ .y = 1 }))),
+        .z = vec(settle.turned(rotation, xyz(.{ .z = 1 }))),
+    } };
+}
+
+pub fn feet(slot: u8) ?[2]?Vec3 {
+    if (slot >= slots.len or !slots[slot].live) return null;
+    var toes: [2]?Vec3 = @splat(null);
+    for (&toes, slots[slot].feet) |*toe, f| {
+        if (f.known and f.planted) toe.* = f.toe;
+    }
+    return toes;
+}
+
 pub fn slotOf(index: usize, count: usize) ?u8 {
     if (!swordmode.active()) return null;
 
@@ -299,7 +324,13 @@ pub fn event(e: rules.Event) void {
         },
         .block, .perfect => {
             touch(e.by, e.at, true, 0.12);
-            if (e.kind == .perfect) touch(e.to, e.at, false, 0.015) else halt(e);
+            if (e.kind == .perfect) {
+                // The simulation already registered contact. Seed a firm wrist
+                // correction before the first frozen frame, even at 120 Hz.
+                touch(e.to, e.at, false, 0.015);
+                if (e.to < slots.len) slots[e.to].blade_touch.w = 0.8;
+                if (e.by < slots.len and slots[e.by].kit != .shield) slots[e.by].blade_touch.w = 0.8;
+            } else halt(e);
             if (e.kind == .perfect) {
                 if (e.by < slots.len) slots[e.by].shove = 0;
                 push(e.by, e.dir.scale(-1), 1.4);
@@ -370,7 +401,7 @@ fn meet(e: rules.Event) void {
 
     for (0..38) |k| {
         const off = -0.036 + @as(f32, @floatFromInt(k)) * 0.002;
-        const p = shared.swordpath.at(v.kit, v.act, v.t + off);
+        const p = shared.swordpath.forWeapon(swordmode.steelOf(v.slot), v.act, v.t + off);
         const near = between2(place(v.pos, v.yaw, p.hilt), place(v.pos, v.yaw, p.tip), hips, head);
 
         if (near.d >= best) continue;
@@ -504,11 +535,16 @@ fn dodged(v: swordmode.View, out: *clips.Pose) void {
 
     clips.sample(along, kit, v.t, false, out);
     clips.sample(side, kit, v.t, false, &other);
-    clips.mix(out, &other, @sin(a) * @sin(a));
+    // Keep the low backward evasion readable on diagonal inputs. The
+    // lateral pose still takes over continuously for a pure sidestep.
+    const side_weight = @sin(a) * @sin(a);
+    clips.mix(out, &other, if (along == .dodge_back) side_weight * side_weight else side_weight);
 }
 
 fn easing(act: rules.Act, from: rules.Act) f32 {
-    if (act.cuts() and from.cuts()) return 0.052;
+    // The third cut loads its rear foot in the first 100 ms. Retain the
+    // outgoing pose and velocity but clear the old follow-through earlier.
+    if (act.cuts() and from.cuts()) return 0.036;
     return switch (act) {
         .idle => if (from == .block) 0.055 else 0.095,
         .block => 0.03,
@@ -670,7 +706,7 @@ fn step(s: *Slot, seen: swordmode.View, dt: f32) void {
     if (v.act == .fall or v.act == .finished) restOn(s, v.grounded, flow);
     watch(s, v, flow);
     whip(s, v, flow);
-    contact(s, dt, v.frozen);
+    contact(s, dt, v.frozen, rules.Arsenal.reach(swordmode.steelOf(v.slot)));
     if (v.kit == .long) second(s, pose.second);
     shoulders(s);
     show(s, v);
@@ -1034,6 +1070,8 @@ fn legs(s: *Slot, v: swordmode.View, pose: *const clips.Pose, flow: f32) void {
     for (sk.legs, 0..) |leg, i| {
         s.feet[i].was = outside(s, vec(joints[leg.end].translation));
         s.feet[i].toe = outside(s, vec(joints[body.toes[i]].translation));
+        const grounded = joints[body.toes[i]].translation.y - body.bind[body.toes[i]].translation.y - s.feet[i].ground / scale < 0.046;
+        s.feet[i].planted = v.grounded and !lying and grounded and (if (s.foot_w > 0.5) s.feet[i].t >= 1 else pose.planted[i]);
         s.feet[i].known = true;
     }
 }
@@ -1144,7 +1182,7 @@ fn fade(t: *Touch, dt: f32, frozen: bool) void {
     } else t.w = toward(t.w, 0, 26, dt);
 }
 
-fn contact(s: *Slot, dt: f32, frozen: bool) void {
+fn contact(s: *Slot, dt: f32, frozen: bool, reach: f32) void {
     const joints = s.joints[0..body.total];
 
     fade(&s.blade_touch, dt, frozen);
@@ -1153,7 +1191,7 @@ fn contact(s: *Slot, dt: f32, frozen: bool) void {
     if (s.blade_touch.w > 0.01) {
         const at = inside(s, s.blade_touch.at);
         const palm = palmOf(joints, 1);
-        const along = std.math.clamp(at.sub(palm.grip).dot(palm.thumb), 0.25, s.kit.blade() / scale);
+        const along = std.math.clamp(at.sub(palm.grip).dot(palm.thumb), 0.25, reach / scale);
         var gap = at.sub(palm.grip.add(palm.thumb.scale(along)));
         const n = gap.length();
 
@@ -1198,23 +1236,23 @@ fn halt(e: rules.Event) void {
     if (slots[e.by].kit == .shield) board.at = board.at.add(board.face.scale(shield_thick));
 
     var t = v.t;
-    var f = shared.swordpath.at(v.kit, v.act, t);
+    var f = shared.swordpath.forWeapon(swordmode.steelOf(v.slot), v.act, t);
 
     for (0..9) |_| {
         if (!pierces(place(v.pos, v.yaw, f.hilt), place(v.pos, v.yaw, f.tip), board)) break;
 
         t -= 1.0 / 120.0;
-        f = shared.swordpath.at(v.kit, v.act, t);
+        f = shared.swordpath.forWeapon(swordmode.steelOf(v.slot), v.act, t);
     }
 
     const way = f.tip.sub(f.hilt).normalize();
     const at = inside(s, board.at.add(board.face.scale(0.01))).scale(scale);
-    var gap = at.sub(f.hilt.add(way.scale(std.math.clamp(at.sub(f.hilt).dot(way), 0.3, v.kit.blade()))));
+    var gap = at.sub(f.hilt.add(way.scale(std.math.clamp(at.sub(f.hilt).dot(way), 0.3, rules.Arsenal.reach(swordmode.steelOf(v.slot))))));
     const n = gap.length();
 
     if (n > 0.24) gap = gap.scale(@min(n - 0.24, 0.26) / n) else gap = .{};
 
-    const before = shared.swordpath.at(v.kit, v.act, t - 0.05);
+    const before = shared.swordpath.forWeapon(swordmode.steelOf(v.slot), v.act, t - 0.05);
 
     s.stop = .{
         .grip = f.hilt.add(gap).scale(1 / scale),
@@ -1349,7 +1387,7 @@ fn show(s: *Slot, v: swordmode.View) void {
 
     s.blade = .{
         .hilt = hilt,
-        .tip = hilt.add(dir.scale(v.kit.blade())),
+        .tip = hilt.add(dir.scale(rules.Arsenal.reach(swordmode.steelOf(v.slot)))),
         .edge = way(b, palm.along),
         .shield = if (v.kit == .shield) cleared(s, .{ .at = outside(s, board.at), .face = way(b, board.face), .up = way(b, board.up) }) else null,
     };

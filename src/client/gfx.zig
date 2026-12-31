@@ -1160,6 +1160,7 @@ const lit_inst_vs_head =
     \\uniform mat4 mvp;
     \\uniform float sway;
     \\uniform float swayTime;
+    \\uniform highp vec4 grassContact;
     \\uniform highp mat4 lightVP;
     \\uniform highp vec4 shadowBias;
     \\uniform highp mat4 dynVP;
@@ -1215,6 +1216,13 @@ const lit_inst_vs_main =
     \\    if (sway > 0.0) {
     \\        float bend = min(sway, 1.5) * max(vertexPosition.y - 0.7, 0.0) * 0.0009;
     \\        wp.xz += vec2(sin(swayTime * 0.47 + wp.x * 0.21 + wp.z * 0.17), cos(swayTime * 0.39 + wp.z * 0.19 - wp.x * 0.07)) * bend;
+    \\        if (grassContact.w > 0.0) {
+    \\            highp vec3 delta = wp - grassContact.xyz;
+    \\            float weight = (1.0 - smoothstep(0.008, 0.157, dot(delta.xz, delta.xz))) * grassContact.w;
+    \\            float tip = max(propHeight, 0.0) * smoothstep(0.0, 0.10, propHeight);
+    \\            wp.xz += delta.xz * (3.0 * tip * weight);
+    \\            wp.y -= tip * (0.40 * weight);
+    \\        }
     \\    }
     \\#endif
     \\    worldPos = wp;
@@ -2773,7 +2781,14 @@ const lit_fs_relief =
     \\    highp vec2 c = floor(p);
     \\    vec2 f = p - c;
     \\    ivec2 i = ivec2(c);
+    \\#ifdef GROUND_RECEIVER
+    \\    // Every corner shares the same cell origin. Unsigned addition gives
+    \\    // the same four wrapped seeds, including cells with negative indices.
+    \\    uint seed = uint(i.x) * 374761393u + uint(i.y) * 668265263u;
+    \\    uvec4 k = seed + uvec4(0u, 374761393u, 668265263u, 1043026656u);
+    \\#else
     \\    uvec4 k = uvec4(ivec4(i.x, i.x + 1, i.x, i.x + 1)) * 374761393u + uvec4(ivec4(i.y, i.y, i.y + 1, i.y + 1)) * 668265263u;
+    \\#endif
     \\    k = (k ^ (k >> 13u)) * 1274126177u;
     \\    vec4 h = vec4((k ^ (k >> 16u)) & 1023u) / 1023.0;
     \\    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -2783,6 +2798,23 @@ const lit_fs_relief =
     \\}
     \\vec3 micro(highp vec2 p, float px, vec3 freq, vec3 amp) {
     \\    vec3 total = vec3(0.0);
+    \\#ifdef GROUND_RECEIVER
+    \\    // Keep frequencies and amplitudes constant at each terrain call site.
+    \\    // This avoids dynamic vector indexing in the inner loop on the 610M.
+    \\    vec3 weights = 1.0 - smoothstep(vec3(0.22), vec3(0.62), freq * px);
+    \\    if (weights.x > 0.0) {
+    \\        vec3 w = swell(p * freq.x);
+    \\        total += vec3((w.x - 0.5) * 2.0, w.yz) * amp.x * weights.x;
+    \\    }
+    \\    if (weights.y > 0.0) {
+    \\        vec3 w = swell(p * freq.y + 17.3);
+    \\        total += vec3((w.x - 0.5) * 2.0, w.yz) * amp.y * weights.y;
+    \\    }
+    \\    if (weights.z > 0.0) {
+    \\        vec3 w = swell(p * freq.z + 34.6);
+    \\        total += vec3((w.x - 0.5) * 2.0, w.yz) * amp.z * weights.z;
+    \\    }
+    \\#else
     \\    for (int i = 0; i < 3; i++) {
     \\        float seen = 1.0 - smoothstep(0.22, 0.62, freq[i] * px);
     \\        if (seen > 0.0) {
@@ -2790,6 +2822,7 @@ const lit_fs_relief =
     \\            total += vec3((w.x - 0.5) * 2.0, w.yz) * amp[i] * seen;
     \\        }
     \\    }
+    \\#endif
     \\    return total;
     \\}
     \\vec3 fibres(highp vec2 p, float px, vec2 squash) {
@@ -3380,6 +3413,10 @@ const lit_fs_sea = std.fmt.comptimePrint("#define WATER_SLOPE {d}.0\n", .{matlib
     \\    float damp = smoothstep(0.285, 0.335, enc);
     \\#else
     \\    float damp = smoothstep(0.195, 0.322, enc);
+    \\#endif
+    \\#if defined(BIG_GROUND) && defined(CLEAN_ROAD)
+    \\    // Battle Island paint already shades the tidal wash.
+    \\    damp *= 0.60 * (1.0 - smoothstep(-0.04, 0.85, worldPos.y));
     \\#endif
     \\    return land * mix(vec3(1.0), vec3(0.54, 0.67, 0.70), damp);
     \\}
@@ -5051,6 +5088,7 @@ const actor_fs_decl =
     \\uniform vec4 actorLook;
     \\uniform vec4 actorSide;
     \\uniform vec4 actorForm;
+    \\uniform highp vec4 clothMark[3];
     \\
 ;
 const actor_fs_surface =
@@ -5166,6 +5204,17 @@ const actor_fs_light =
     \\        return;
     \\    }
     \\#endif
+    \\    if (clothMark[0].w > 0.0) {
+    \\        highp vec3 q = worldPos - clothMark[0].xyz;
+    \\        vec3 axis = clothMark[1].xyz, outward = clothMark[2].xyz;
+    \\        float taper = max(0.0, 1.0-abs(dot(q,axis))/clothMark[1].w);
+    \\        float d = abs(dot(q,cross(outward,axis)));
+    \\        float depth = abs(dot(q,outward));
+    \\        float a = (1.0-smoothstep(0.0,0.004+0.014*taper,d))*smoothstep(0.0,0.24,taper);
+    \\        a *= (1.0-smoothstep(0.045,0.103,depth))*smoothstep(-0.1,0.4,dot(n,outward));
+    \\        a *= smoothstep(0.0,0.233,clothMark[0].w);
+    \\        lin = mix(lin,mix(vec3(0.27,0.010,0.024),vec3(0.78,0.10,0.11),a*a),0.68*a);
+    \\    }
     \\    finalColor = vec4(airFog(finish(lin, 0.85), dist), 1.0);
     \\}
 ;
@@ -5345,10 +5394,12 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float grain = clamp(fine * mix(0.55, 0.39, feet) + tuft.x * 0.83 + straw.x * 0.17 + crest * close, -0.52, 0.57);
     \\    float keepSurface = lawn * mix(0.62, 0.40, close);
     \\    vec3 turf = mix(baked, col, keepSurface) * (1.0 + grain * vec3(1.06, 1.0, 0.78));
-    \\    float dry = 0.52 * cover + 0.48 * swell(p * 3.7 + 3.0).x + 0.32 * tuft.x + 0.13 * straw.x;
-    \\    float worn = smoothstep(0.54, 0.82, dry);
-    \\    float value = dot(turf, vec3(0.3, 0.59, 0.11));
-    \\    turf = mix(turf, value * mix(vec3(0.80, 0.99, 0.65), vec3(1.23, 0.99, 0.63), worn), (0.22 + 0.44 * worn) * close);
+    \\    if (close > 0.0) {
+    \\        float dry = 0.52 * cover + 0.48 * swell(p * 3.7 + 3.0).x + 0.32 * tuft.x + 0.13 * straw.x;
+    \\        float worn = smoothstep(0.54, 0.82, dry);
+    \\        float value = dot(turf, vec3(0.3, 0.59, 0.11));
+    \\        turf = mix(turf, value * mix(vec3(0.80, 0.99, 0.65), vec3(1.23, 0.99, 0.63), worn), (0.22 + 0.44 * worn) * close);
+    \\    }
     \\    turf *= mix(vec3(1.0), SOD * mix(1.0, 0.68, close * close), SOD_WHOLE > 0.5 ? sod : green);
     \\    return mix(col, turf, sod);
     \\}
@@ -5379,10 +5430,8 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\}
     \\#if !defined(WEAK_CARD) && !defined(SNOWFIELD)
     \\#define UNTILED
-    \\vec4 untile(highp vec2 uv, float slice, float pick) {
+    \\vec4 untile(highp vec2 uv, float slice, float pick, highp vec2 dx, highp vec2 dy) {
     \\    float low = floor(pick);
-    \\    highp vec2 dx = dFdx(uv);
-    \\    highp vec2 dy = dFdy(uv);
     \\    vec4 a = textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * low), slice), dx, dy);
     \\    vec4 b = textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * (low + 1.0)), slice), dx, dy);
     \\    return mix(a, b, smoothstep(0.2, 0.8, pick - low - 0.1 * dot(a.rgb - b.rgb, vec3(1.0))));
@@ -5513,24 +5562,33 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    turn *= turn;
     \\    float t = turn.x / max(turn.x + turn.y, 1e-5);
     \\    float close = 1.0 - smoothstep(12.0, 84.0, dist);
+    \\    // The top projection fully replaces the sides on shallow slopes.
+    \\    // Take gradients before the weight tests to preserve the original mips.
+    \\    float flank = smoothstep(0.42, 0.62, lay.y);
     \\    highp float down = -worldPos.y;
     \\    vec3 tone[2];
     \\    vec3 lean[2];
     \\    for (int i = 0; i < 2; i++) {
     \\        highp vec2 p = vec2(down, (i == 0 ? worldPos.z : worldPos.x + 7.3) + down * 0.17);
-    \\        vec3 run = i == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
     \\        highp vec2 q = p * vec2(0.0195, 0.0335) + vec2(0.37, 0.11);
-    \\        vec3 fine = texture(terrainLib, vec3(p * 0.119, 0.0)).rgb * terrainInvMean[0].rgb;
-    \\        vec3 wide = texture(terrainLib, vec3(q, 0.0)).rgb * terrainInvMean[0].rgb;
-    \\        vec3 fineTilt = texture(terrainLib, vec3(p * 0.119, 1.0)).rgb;
-    \\        vec3 wideTilt = texture(terrainLib, vec3(q, 1.0)).rgb;
-    \\        vec2 tilt = (wideTilt.rg * 2.0 - 1.0) * 0.85 + (fineTilt.rg * 2.0 - 1.0) * 0.70 * close;
-    \\        tone[i] = mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86);
-    \\        lean[i] = run * tilt.y + vec3(0.0, -tilt.x, 0.0);
+    \\        p *= 0.119;
+    \\        highp vec2 px = dFdx(p), py = dFdy(p);
+    \\        highp vec2 qx = dFdx(q), qy = dFdy(q);
+    \\        tone[i] = vec3(0.0);
+    \\        lean[i] = vec3(0.0);
+    \\        if (flank < 1.0) {
+    \\            vec3 run = i == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    \\            vec3 fine = textureGrad(terrainLib, vec3(p, 0.0), px, py).rgb * terrainInvMean[0].rgb;
+    \\            vec3 wide = textureGrad(terrainLib, vec3(q, 0.0), qx, qy).rgb * terrainInvMean[0].rgb;
+    \\            vec2 wideTilt = textureGrad(terrainLib, vec3(q, 1.0), qx, qy).rg;
+    \\            vec2 fineTilt = close > 0.0 ? textureGrad(terrainLib, vec3(p, 1.0), px, py).rg : vec2(0.5);
+    \\            vec2 tilt = (wideTilt * 2.0 - 1.0) * 0.85 + (fineTilt * 2.0 - 1.0) * 0.70 * close;
+    \\            tone[i] = mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.86);
+    \\            lean[i] = run * tilt.y + vec3(0.0, -tilt.x, 0.0);
+    \\        }
     \\    }
     \\    vec3 grain = mix(tone[1], tone[0], t);
     \\    vec3 tip = mix(lean[1], lean[0], t);
-    \\    float flank = smoothstep(0.42, 0.62, lay.y);
     \\    if (flank > 0.0) {
     \\        highp vec2 p = worldPos.xz + vec2(3.1, 5.7);
     \\        highp vec2 q = p * 0.0270 + vec2(0.17, 0.41);
@@ -6155,6 +6213,16 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    highp float dist = length(viewPos - worldPos);
     \\    highp vec2 fuv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    highp vec2 buv = vec2(fuv.x, 1.0 - fuv.y);
+    \\#if defined(BIG_GROUND) && !defined(GL_ES) && !defined(FAR_GROUND) && !defined(MAP_DRY)
+    \\    // A mixed shore tile can extend well below bigground.hidden_bed.
+    \\    // Battle oceans sit at y=0 and deepWater extinguishes transmission
+    \\    // by 5.4 m. Keep the original depth and baked tint for refraction,
+    \\    // but skip buried material layers. Divers still see the full bed.
+    \\    if (viewPos.y > 0.0 && worldPos.y < -6.0) {
+    \\        finalColor = vec4(textureLod(groundLit, buv, 0.0).rgb, 1.0);
+    \\        return;
+    \\    }
+    \\#endif
     \\#if defined(BIG_GROUND) && defined(FAR_GROUND)
     \\    vec4 lit = texture(groundLit, buv);
     \\    vec3 baked = lit.rgb;
@@ -6239,9 +6307,8 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#else
     \\    highp vec2 room = vec2(textureSize(groundCode, 0));
     \\#endif
-    \\    vec4 sway = evenDetail(puv * 0.051, 32.0);
-    \\    vec4 torn = mix(evenDetail(puv * 0.27, 32.0), evenDetail(puv * 0.27, 8.0), smoothstep(14.0, 50.0, dist));
     \\    float loosen = 1.0 - smoothstep(45.0, 86.0, dist);
+    \\    vec4 sway = loosen > 0.0 ? evenDetail(puv * 0.051, 32.0) : vec4(0.0);
     \\#if defined(CLEAN_ROAD) && defined(RUNTIME_GROUND)
     \\    float tarred = 0.0;
     \\    for (int k = 0; k < 4; k++) tarred = max(tarred, texelFetch(groundLit, clamp(ivec2(floor(buv * room - 0.5)) + ivec2(k & 1, k >> 1), ivec2(0), ivec2(room) - 1), 0).a);
@@ -6274,29 +6341,37 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        tints[k] = textureLod(groundCode, (vec2(at) + 0.5) / room, 0.0).rgb;
     \\#endif
     \\    }
-    \\    vec4 slab = step(abs(kinds - 14.0), vec4(0.5));
-    \\    float slabs = dot(slab, vec4(1.0));
-    \\    bool sawn = slabs > 0.5 && max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5;
-    \\    float ragged = sawn ? 0.14 : max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 13.5 ? 0.55 : 0.95;
-    \\#ifdef CLEAN_ROAD
-    \\    if (max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5) ragged = 0.16;
-    \\#endif
+    \\    // In a uniform cell every candidate wins the same four weights.
+    \\    // Only material boundaries need the noise samples and runner-up.
     \\    float best = -9.0;
     \\    float next = -9.0;
-    \\    vec4 mine = vec4(0.0);
+    \\    vec4 mine = share;
     \\    vec4 theirs = vec4(0.0);
-    \\    for (int k = 0; k < 4; k++) {
-    \\        vec4 same = share * step(abs(kinds - kinds[k]), vec4(0.5));
-    \\        float turn = kinds[k] * 1.7;
-    \\        float score = dot(same, vec4(1.0)) + dot(torn, vec4(cos(turn), sin(turn), cos(turn * 1.9), sin(turn * 1.9))) * ragged;
-    \\        if (score > best + 0.0001) {
-    \\            next = best;
-    \\            theirs = mine;
-    \\            best = score;
-    \\            mine = same;
-    \\        } else if (score < best - 0.0001 && score > next) {
-    \\            next = score;
-    \\            theirs = same;
+    \\    bool sawn = false;
+    \\    if (any(notEqual(kinds, kinds.xxxx))) {
+    \\        float fade = smoothstep(14.0, 50.0, dist);
+    \\        vec4 torn = mix(fade < 1.0 ? evenDetail(puv * 0.27, 32.0) : vec4(0.0),
+    \\                        fade > 0.0 ? evenDetail(puv * 0.27, 8.0) : vec4(0.0), fade);
+    \\        vec4 slab = step(abs(kinds - 14.0), vec4(0.5));
+    \\        float slabs = dot(slab, vec4(1.0));
+    \\        sawn = slabs > 0.5 && max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5;
+    \\        float ragged = sawn ? 0.14 : max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 13.5 ? 0.55 : 0.95;
+    \\#ifdef CLEAN_ROAD
+    \\        if (max(max(kinds.x, kinds.y), max(kinds.z, kinds.w)) > 14.5) ragged = 0.16;
+    \\#endif
+    \\        for (int k = 0; k < 4; k++) {
+    \\            vec4 same = share * step(abs(kinds - kinds[k]), vec4(0.5));
+    \\            float turn = kinds[k] * 1.7;
+    \\            float score = dot(same, vec4(1.0)) + dot(torn, vec4(cos(turn), sin(turn), cos(turn * 1.9), sin(turn * 1.9))) * ragged;
+    \\            if (score > best + 0.0001) {
+    \\                next = best;
+    \\                theirs = mine;
+    \\                best = score;
+    \\                mine = same;
+    \\            } else if (score < best - 0.0001 && score > next) {
+    \\                next = score;
+    \\                theirs = same;
+    \\            }
     \\        }
     \\    }
     \\    mine /= max(dot(mine, vec4(1.0)), 0.0001);
@@ -6438,6 +6513,11 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    else if (l < 0.5) l = terrainPick.w;
     \\#endif
     \\#ifdef BIG_GROUND
+    \\#ifdef CLEAN_ROAD
+    \\    // The wet sand is dark enough to be classified as a different
+    \\    // material. Keep its dry grain scale across the tidal band.
+    \\    if (worldPos.y < 1.55 && n.y > 0.94 && l < 13.5 && baked.r > 1.10 * baked.b) l = terrainPick.z;
+    \\#endif
     \\    w *= l < 13.5 && abs(l - terrainPick.z) < 0.5 ? 1.0 - smoothstep(6.0, 38.0, dist) : 1.0 - smoothstep(38.0, 89.0, dist);
     \\#endif
     \\#if defined(STRATA) && !defined(GL_ES) && !defined(WEAK_CARD)
@@ -6692,12 +6772,19 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    {
     \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\#ifdef UNTILED
+    \\#ifndef SWEPT
+    \\        highp vec2 dxGround = dFdx(tuv);
+    \\        highp vec2 dyGround = dFdy(tuv);
+    \\#endif
     \\        bool loose = l > 0.5 && side < 0.5;
+    \\#ifdef SWEPT
+    \\        loose = loose && rush < 1.0;
+    \\#endif
     \\        float shuffle = loose ? crumbs(puv * 0.23) * 6.0 : 0.0;
     \\#ifdef SWEPT
-    \\        if (loose) alb = mix(untile(tuv, l, shuffle).rgb, alb, rush);
+    \\        if (loose) alb = mix(untile(tuv, l, shuffle, dxGround, dyGround).rgb, alb, rush);
     \\#else
-    \\        if (loose) alb = untile(tuv, l, shuffle).rgb;
+    \\        if (loose) alb = untile(tuv, l, shuffle, dxGround, dyGround).rgb;
     \\#endif
     \\#endif
     \\#if defined(STRATA) && !defined(GL_ES) && !defined(WEAK_CARD)
@@ -6724,9 +6811,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
     \\#ifdef UNTILED
     \\#ifdef SWEPT
-    \\        if (loose) nt = mix(untile(tuv, l + 1.0, shuffle).rgb, nt, rush);
+    \\        if (loose) nt = mix(untile(tuv, l + 1.0, shuffle, dxGround, dyGround).rgb, nt, rush);
     \\#else
-    \\        if (loose) nt = untile(tuv, l + 1.0, shuffle).rgb;
+    \\        if (loose) nt = untile(tuv, l + 1.0, shuffle, dxGround, dyGround).rgb;
     \\#endif
     \\#endif
     \\        vec2 nm = (nt.rg * 2.0 - 1.0) * mix(terrainNormal.y, terrainNormal.x, rocky) * e;
@@ -6960,9 +7047,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
 const swept_sweep =
     \\#if defined(BIG_GROUND) && !defined(FAR_GROUND)
     \\#define SWEPT
-    \\vec4 swept(mediump sampler2DArray t, highp vec2 q, float slice, highp vec2 move) {
-    \\    highp vec2 dx = dFdx(q);
-    \\    highp vec2 dy = dFdy(q);
+    \\vec4 swept(mediump sampler2DArray t, highp vec2 q, float slice, highp vec2 move, highp vec2 dx, highp vec2 dy) {
     \\    float run = length(move);
     \\    if (run < 1e-4) return textureGrad(t, vec3(q, slice), dx, dy);
     \\    highp vec2 along = move / run;
@@ -6997,7 +7082,16 @@ const swept_albedo =
     \\#ifdef SWEPT
     \\        float rush = smoothstep(0.15, 0.6, length(roadMotion)) * (1.0 - side) * (1.0 - smoothstep(30.0, 60.0, dist));
     \\        highp vec2 move = roadMotion * 1.3 * (l < 0.5 ? terrainLook.x : terrainLook.y);
-    \\        vec3 alb = rush > 0.0 ? mix(texture(terrainLib, vec3(tuv, l)).rgb, swept(terrainLib, tuv, l, move).rgb, rush) : texture(terrainLib, vec3(tuv, l)).rgb;
+    \\        // Keep gradients outside the weight branches. At either endpoint
+    \\        // the swept or de-tiled pair can replace the regular sample entirely.
+    \\        highp vec2 dxGround = dFdx(tuv);
+    \\        highp vec2 dyGround = dFdy(tuv);
+    \\        bool regular = rush < 1.0;
+    \\#ifdef UNTILED
+    \\        regular = regular && (rush > 0.0 || l <= 0.5 || side >= 0.5);
+    \\#endif
+    \\        vec3 alb = regular ? textureGrad(terrainLib, vec3(tuv, l), dxGround, dyGround).rgb : vec3(0.0);
+    \\        if (rush > 0.0) alb = mix(alb, swept(terrainLib, tuv, l, move, dxGround, dyGround).rgb, rush);
     \\#else
     \\        vec3 alb = texture(terrainLib, vec3(tuv, l)).rgb;
     \\#endif
@@ -7014,7 +7108,8 @@ const swept_even =
 
 const swept_normal =
     \\#ifdef SWEPT
-    \\        vec3 nt = rush > 0.0 ? mix(texture(terrainLib, vec3(tuv, l + 1.0)).rgb, swept(terrainLib, tuv, l + 1.0, move).rgb, rush) : texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
+    \\        vec3 nt = regular ? textureGrad(terrainLib, vec3(tuv, l + 1.0), dxGround, dyGround).rgb : vec3(0.0);
+    \\        if (rush > 0.0) nt = mix(nt, swept(terrainLib, tuv, l + 1.0, move, dxGround, dyGround).rgb, rush);
     \\#else
     \\        vec3 nt = texture(terrainLib, vec3(tuv, l + 1.0)).rgb;
     \\#endif
@@ -7569,6 +7664,7 @@ const flora_blade_vs =
     \\uniform sampler2DShadow dynMap;
     \\uniform vec4 bladePick;
     \\uniform vec4 bladeKeep;
+    \\uniform highp vec4 grassContact;
     \\uniform vec4 bladeLook;
     \\uniform vec3 bladeTone;
     \\out vec3 hue;
@@ -7632,6 +7728,12 @@ const flora_blade_vs =
     \\    vec2 sweep = vec2(-facing.y, facing.x) * (vertexColor.b - 0.5);
     \\    vec2 bend = ((facing * lean + push) * arch + sweep * (0.82 * t * (t - arch))) * tall;
     \\    vec3 at = root + vec3(bend.x, tall * (t - curl * arch * t), bend.y);
+    \\    if (grassContact.w > 0.0) {
+    \\        highp vec3 delta = root - grassContact.xyz;
+    \\        float weight = (1.0 - smoothstep(0.008, 0.157, dot(delta, delta))) * grassContact.w * t * t;
+    \\        at.xz += delta.xz * (3.0 * tall * weight);
+    \\        at.y -= tall * (0.40 * weight);
+    \\    }
     \\    vec2 look = normalize(root.xz - viewPos.xz + vec2(1e-4));
     \\    vec2 flat2 = vec2(-look.y, look.x);
     \\    vec2 side = vec2(-facing.y, facing.x);
@@ -9534,6 +9636,8 @@ const ActorProgram = struct {
     tinted: c_int,
     ready: bool = false,
     burst: [2][3]f32 = @splat(@splat(0)),
+    mark_loc: c_int,
+    marked: bool = false,
     hide_loc: c_int,
     last_hide: f32 = 0,
 
@@ -9564,6 +9668,7 @@ const ActorProgram = struct {
             .hide_loc = rl.GetShaderLocation(sh, "personHide"),
             .side = rl.GetShaderLocation(sh, "actorSide"),
             .form = rl.GetShaderLocation(sh, "actorForm"),
+            .mark_loc = rl.GetShaderLocation(sh, "clothMark[0]"),
             .mask = rl.GetShaderLocation(sh, "partMask"),
             .tint = rl.GetShaderLocation(sh, "partTint"),
             .mean = rl.GetShaderLocation(sh, "partMean"),
@@ -11298,6 +11403,10 @@ pub const Renderer = struct {
     flora: bool = false,
     flora_card: ?[4]f32 = null,
     flora_blade: bool = false,
+    grass_contact: [4]f32 = @splat(0),
+    grass_program: c_uint = 0,
+    grass_location: c_int = -1,
+    grass_bound: bool = false,
     blade_pick: [4]f32 = @splat(0),
     blade_keep: [4]f32 = @splat(1),
     blade_look: [4]f32 = @splat(1),
@@ -11315,6 +11424,7 @@ pub const Renderer = struct {
 
     irr_last: [9][3]f32 = std.mem.zeroes([9][3]f32),
     actor_burst: [2][3]f32 = @splat(@splat(0)),
+    cloth_mark: [3][4]f32 = @splat(@splat(0)),
     person_hide: f32 = 0,
     person_loc: c_int = -2,
     car_look_bound: [car_program_count]?[5]f32 = @splat(null),
@@ -13703,6 +13813,30 @@ pub const Renderer = struct {
         r.inst_vals[9] = s.metallic;
     }
 
+    // The fan and blade paths share one local grass impulse. The fan shader
+    // also draws ordinary props, so clear the uniform before leaving the batch.
+    pub fn endGrassContact(r: *Renderer) void {
+        r.grass_contact = @splat(0);
+        if (!r.grass_bound) return;
+        rlgl.rlEnableShader(r.grass_program);
+        litUniform(r.grass_location, &r.grass_contact, rl.SHADER_UNIFORM_VEC4);
+        r.grass_bound = false;
+    }
+
+    fn bindGrassContact(r: *Renderer, sh: rl.Shader) void {
+        if (r.grass_program != sh.id) {
+            const impulse = r.grass_contact;
+            r.endGrassContact();
+            r.grass_contact = impulse;
+            r.grass_location = rl.GetShaderLocation(sh, "grassContact");
+            r.grass_program = sh.id;
+        }
+        if (r.grass_bound or r.grass_location < 0) return;
+        rlgl.rlEnableShader(sh.id);
+        litUniform(r.grass_location, &r.grass_contact, rl.SHADER_UNIFORM_VEC4);
+        r.grass_bound = true;
+    }
+
     pub fn setSway(r: *Renderer, amount: f32) void {
         const t: f32 = clock orelse @floatCast(rl.GetTime());
 
@@ -13983,6 +14117,7 @@ pub const Renderer = struct {
             const solid_shell = two_sided and material.params[one_sided_material_param] == 1;
             if (solid_shell) rlgl.rlEnableBackfaceCulling();
             material.shader = r.instShader(material, two_sided and !solid_shell, fading, single != null and count == 1);
+            if (r.grass_contact[3] > 0) r.bindGrassContact(material.shader);
             drawFromStream(model.meshes[i], material, vbo, start * 64, count, single);
             if (solid_shell) rlgl.rlDisableBackfaceCulling();
         }
@@ -14694,6 +14829,11 @@ pub const Renderer = struct {
 
         glUniformMatrix4fv(prog.bones, @intCast(count), 0, @ptrCast(&flat));
         litUniform(prog.look, &look, rl.SHADER_UNIFORM_VEC4);
+        const marked = r.cloth_mark[0][3] > 0;
+        if (marked or prog.marked) {
+            rlgl.rlSetUniform(prog.mark_loc, &r.cloth_mark, rl.SHADER_UNIFORM_VEC4, if (marked) 3 else 1);
+            prog.marked = marked;
+        }
         if (prog.last_hide != r.person_hide) {
             litUniform(prog.hide_loc, &r.person_hide, rl.SHADER_UNIFORM_FLOAT);
             prog.last_hide = r.person_hide;
@@ -16215,6 +16355,13 @@ const down_fs =
     \\    vec3 s4 = texture(src, uv + vec2(1.0, 1.0) * texel).rgb;
     \\    vec3 c;
     \\    if (prefilter > 0.5) {
+    \\        // A weighted mean cannot exceed its largest input. Below the soft
+    \\        // knee the result is zero, including the entire downsample footprint.
+    \\        vec3 peak = max(max(max(s0, s1), max(s2, s3)), s4);
+    \\        if (max(peak.r, max(peak.g, peak.b)) < pow(0.5 * threshold, 1.0 / 2.2)) {
+    \\            finalColor = vec4(0.0, 0.0, 0.0, 1.0);
+    \\            return;
+    \\        }
     \\        s0 = pow(clamp(s0, 0.0, 1.0), vec3(2.2));
     \\        s1 = pow(clamp(s1, 0.0, 1.0), vec3(2.2));
     \\        s2 = pow(clamp(s2, 0.0, 1.0), vec3(2.2));
@@ -16251,15 +16398,17 @@ const up_fs =
     \\uniform sampler2D src;
     \\uniform vec2 texel;
     \\void main() {
-    \\    vec3 c = texture(src, uv).rgb * 4.0;
-    \\    c += texture(src, uv + vec2(-texel.x, 0.0)).rgb * 2.0;
-    \\    c += texture(src, uv + vec2(texel.x, 0.0)).rgb * 2.0;
-    \\    c += texture(src, uv + vec2(0.0, -texel.y)).rgb * 2.0;
-    \\    c += texture(src, uv + vec2(0.0, texel.y)).rgb * 2.0;
-    \\    c += texture(src, uv - texel).rgb;
-    \\    c += texture(src, uv + texel).rgb;
-    \\    c += texture(src, uv + vec2(texel.x, -texel.y)).rgb;
-    \\    c += texture(src, uv + vec2(-texel.x, texel.y)).rgb;
+    \\    // The [1,2,1] tent spans four source texels at fractional phase f.
+    \\    // Pair (1-f,2-f) and (1+f,f) on each axis using bilinear interpolation.
+    \\    // This also covers the odd-sized levels of the pyramid.
+    \\    vec2 f = fract(uv / texel - 0.5);
+    \\    vec2 a = 3.0 - 2.0 * f, b = 1.0 + 2.0 * f;
+    \\    vec2 lo = uv + ((2.0 - f) / a - 1.0 - f) * texel;
+    \\    vec2 hi = uv + (1.0 + f / b - f) * texel;
+    \\    vec3 c = texture(src, lo).rgb * (a.x * a.y);
+    \\    c += texture(src, hi).rgb * (b.x * b.y);
+    \\    c += texture(src, vec2(lo.x, hi.y)).rgb * (a.x * b.y);
+    \\    c += texture(src, vec2(hi.x, lo.y)).rgb * (b.x * a.y);
     \\    finalColor = vec4(c / 16.0, 1.0);
     \\}
 ;
