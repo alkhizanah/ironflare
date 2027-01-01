@@ -777,6 +777,7 @@ fn shBasis(x: f32, y: f32, z: f32) [9]f32 {
 }
 
 const env_slot: c_int = 14;
+const sky_volume_slot: c_int = if (assets.mobile) env_slot else 30;
 const cloud_slot: c_int = 11;
 var cloud_tex: c_uint = 0;
 pub const layer_slot: c_int = 7;
@@ -1970,7 +1971,7 @@ const light_functions =
     \\#ifdef PACKED_VIEW
     \\uniform vec4 heldAir;
     \\#endif
-    \\#if defined(PACKED_VIEW) || (defined(HAND_SKIN) && defined(HELD_SUN))
+    \\#if defined(PACKED_VIEW) || (defined(HAND_SKIN) && defined(HELD_SUN)) || (defined(MODEST) && defined(LIT_SOLID) && defined(NEON_ROAD) && !defined(TERRAIN_BAKE) && !defined(GL_ES))
     \\#define SKY_VOLUME
     \\uniform mediump sampler3D specVolume;
     \\#endif
@@ -1993,7 +1994,7 @@ const light_functions =
     \\    // Level pavement reflects the overhead bake camera straight up.
     \\    // Longitude is arbitrary there, but atan(0, 0) can poison the bake.
     \\    float bearing = atan(d.z, d.x == 0.0 && d.z == 0.0 ? 1.0 : d.x);
-    \\#ifndef MOBILE_ENV
+    \\#if !defined(MOBILE_ENV) && !defined(SKY_VOLUME)
     \\    if (probeOn > 0.5) {
     \\        vec3 pr = toLinear(textureLod(probeMap, vec2(bearing * 0.159155 + 0.5, acos(clamp(d.y, -1.0, 1.0)) * 0.31831), 7.0 * pl).rgb) * pbrLook.w;
     \\        return mix(pr, vec3(dot(pr, vec3(0.2126, 0.7152, 0.0722))), envDesat);
@@ -10302,7 +10303,7 @@ fn locsFor(sh: rl.Shader) Locs {
 
         inline for (.{
             .{ "envMap", env_slot },
-            .{ "specVolume", env_slot },
+            .{ "specVolume", sky_volume_slot },
             .{ "displayLut", cloud_slot },
             .{ "gradedLut", cloud_slot },
             .{ "shadowMap", shadow_slot },
@@ -13006,10 +13007,12 @@ pub const Renderer = struct {
         r.sky_clock = time * sky_rate;
 
         const lighting = r.lightingParams();
-        if (assets.mobile and r.phase == .main and combatMap() and r.scenery.gun_programs[2] != null) {
+        const sky_table = if (assets.mobile) combatMap() and r.scenery.gun_programs[2] != null else strain.modest and shared.terrain.current == .neon_race;
+
+        if (sky_table and r.phase == .main) {
             if (skycache.spec_shader == null) skycache.spec_shader = shader(skycache.bake_vs, skycache.spec_fs);
             const p = r.environment;
-            skycache.bindReflection(env_slot, .{
+            skycache.bindReflection(sky_volume_slot, .{
                 .photo = if (photo.tex.id != 0) photo.tex.id else r.env.id,
                 .params = .{ lighting.yaw, lighting.pbr[1], lighting.pbr[3], env_desat },
                 .air = .{ p.top[0], p.top[1], p.top[2], if (p.id == .midday) 0 else 1 },

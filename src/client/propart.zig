@@ -2083,6 +2083,14 @@ pub const Props = struct {
         return if (shadow) @min(cast, if (group == .bush) shadow_bush else if (group == .tree) @min(shadow_tree, shadow_reach) else shadow_reach) else base * stretch;
     }
 
+    fn sight(slot: *const Slot, group: props.Group) f32 {
+        const usual = reach(group, false) * settings.view_dist;
+
+        if (assets.mobile or group != .rock or slot.size < 10) return usual;
+
+        return @max(usual, @min(slot.size * 26, 900));
+    }
+
     pub fn bakeBuried(p: *Props, out: []const u8) void {
         const gpa = std.heap.page_allocator;
         const w = 960;
@@ -2447,7 +2455,7 @@ pub const Props = struct {
         const info = props.info(@fromBackingInt(i));
 
         const eye = pass.eye;
-        const reach_limit = reach(info.group, false) * settings.view_dist;
+        const reach_limit = sight(slot, info.group);
         const limit = if (i >= undergrowth.first) @min(reach_limit, slot.size / (gfx.pixelAngle() * 19)) else reach_limit;
         const pixel_limit = gfx.pixelAngle() * min_pixels * coarse;
         const lod_from = farDistance(slot);
@@ -2558,7 +2566,7 @@ pub const Props = struct {
         const low = Vec3{ .x = bound.min.x - bend, .y = bound.min.y, .z = bound.min.z - bend };
         const high = Vec3{ .x = bound.max.x + bend, .y = bound.max.y, .z = bound.max.z + bend };
         const lod_from = farDistance(slot);
-        const reach_limit = reach(info.group, false) * settings.view_dist;
+        const reach_limit = sight(slot, info.group);
         const limit = if (i >= undergrowth.first) @min(reach_limit, slot.size / (gfx.pixelAngle() * 19)) else reach_limit;
         const out_index = picks.index[task.out..];
         const out_level = picks.level[task.out..];
