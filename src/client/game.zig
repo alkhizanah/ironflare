@@ -805,6 +805,7 @@ pub const Controls = struct {
     shoot_pressed: bool = false,
     next_target: bool = false,
     trick: bool = false,
+    special: bool = false,
     shock: bool = false,
     parry: bool = false,
     shots: [4]bool = @splat(false),

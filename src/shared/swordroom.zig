@@ -16,6 +16,7 @@ pub const duel_goal: u8 = 3;
 pub const brawl_goal: u8 = 10;
 pub const intro_s: f32 = 1.8;
 pub const over_s: f32 = 3.2;
+pub const finale_s: f32 = 7.2;
 pub const back_s: f32 = 2.6;
 pub const round_s: f32 = 99;
 pub const brawl_s: f32 = 300;
@@ -37,9 +38,12 @@ const warp: f32 = 1.8;
 pub const finisher_reach: f32 = 2.4;
 const finisher_gap: f32 = 1.35;
 pub const finisher_hits = [2]f32{ 0.66, 1.15 };
+const first_cut: f32 = 20;
+const last_cut: f32 = 34;
 const walk_speed: f32 = 3.3;
 const run_speed: f32 = 6.2;
-const accel: f32 = 34;
+const accel: f32 = 30;
+const brake: f32 = 23;
 const jump_speed: f32 = 7.4;
 const apart: f32 = 0.78;
 const slow_pace: f32 = 0.35;
@@ -77,7 +81,21 @@ pub const Arsenal = struct {
     pub const files = [_][]const u8{ "blade_short", "blade_long", "tempest", "talon", "sunfall", "breaker", "northstar" };
 
     pub fn resolve(kit: Kit, id: u8) u8 {
-        return if (id < kits.len and kits[id] == kit) id else @intFromBool(kit == .long);
+        const steel = id & 15;
+
+        return if (steel < kits.len and kits[steel] == kit) steel else @intFromBool(kit == .long);
+    }
+
+    pub const elements = [_][:0]const u8{ "Plasma", "Flame", "Water", "Void", "Venom", "Ice", "Flash", "Bloom", "Crimson", "Ink" };
+
+    pub fn element(id: u8) ?u8 {
+        const n = id >> 4;
+
+        return if (n == 0 or n > elements.len) null else n - 1;
+    }
+
+    pub fn dressed(steel: u8, choice: u8) u8 {
+        return (steel & 15) | (@as(u8, @min(choice, elements.len)) << 4);
     }
 
     // Grip to tip, in metres. The shared long-kit animation was authored
@@ -91,11 +109,65 @@ pub const Arsenal = struct {
         };
     }
 
-    pub fn bot(kit: Kit, slot: usize) u8 {
+    pub fn bot(kit: Kit, slot: usize, others: []const u8, roll: u32) u8 {
         const ids = if (kit == .shield) [_]u8{ 3, 4, 0, 3 } else [_]u8{ 2, 5, 6, 1 };
-        return ids[(slot / 2) % ids.len];
+        const steel = ids[(slot / 2 + (roll >> 10)) % ids.len];
+        var taken: u16 = 0;
+
+        for (others) |id| {
+            if (element(id)) |n| taken |= @as(u16, 1) << @intCast(n);
+        }
+
+        const free: u32 = @intCast(elements.len - @popCount(taken));
+
+        if (free == 0) return dressed(steel, @intCast(roll % elements.len + 1));
+
+        var skip = roll % free;
+
+        for (0..elements.len) |n| {
+            if (taken >> @intCast(n) & 1 == 1) continue;
+            if (skip == 0) return dressed(steel, @intCast(n + 1));
+
+            skip -= 1;
+        }
+
+        unreachable;
     }
 };
+
+test "sword: a chosen element travels with the weapon and never changes its reach" {
+    for (Arsenal.kits, 0..) |kit, i| {
+        const steel: u8 = @intCast(i);
+
+        try std.testing.expectEqual(@as(?u8, null), Arsenal.element(steel));
+
+        for (0..Arsenal.elements.len) |n| {
+            const id = Arsenal.dressed(steel, @intCast(n + 1));
+
+            try std.testing.expectEqual(steel, Arsenal.resolve(kit, id));
+            try std.testing.expectEqual(@as(?u8, @intCast(n)), Arsenal.element(id));
+            try std.testing.expectEqual(id, Arsenal.dressed(Arsenal.resolve(kit, id), id >> 4));
+        }
+    }
+}
+
+test "sword: every bot carries an element nobody else in the match has" {
+    for (0..Arsenal.elements.len) |own| {
+        const you = Arsenal.dressed(0, @intCast(own + 1));
+
+        for (0..200) |roll| {
+            var held = [_]u8{ you, 0, 0, 0 };
+
+            for (1..held.len) |i| {
+                held[i] = Arsenal.bot(if (i % 2 == 0) .shield else .long, i, held[0..i], @intCast(roll * i));
+
+                const mine = Arsenal.element(held[i]) orelse return error.TestUnexpectedResult;
+
+                for (held[0..i]) |other| try std.testing.expect(Arsenal.element(other).? != mine);
+            }
+        }
+    }
+}
 
 test "sword: invalid or incompatible weapon choices keep the kit's reach" {
     try std.testing.expectEqual(Arsenal.names.len, Arsenal.files.len);
@@ -133,10 +205,15 @@ pub const Act = enum(u8) {
     finished,
     fall,
     win,
+    dashcut,
+    risecut,
+    spincut,
+    slam,
+    aloft,
 
     pub fn cuts(a: Act) bool {
         return switch (a) {
-            .light1, .light2, .light3, .light4, .heavy, .thrust, .jumpcut, .counter => true,
+            .light1, .light2, .light3, .light4, .heavy, .thrust, .jumpcut, .counter, .dashcut, .risecut, .spincut, .slam => true,
             else => false,
         };
     }
@@ -147,7 +224,7 @@ pub const Act = enum(u8) {
 
     pub fn helpless(a: Act) bool {
         return switch (a) {
-            .hurt, .recoil, .stagger, .broken, .finished, .fall => true,
+            .hurt, .recoil, .stagger, .broken, .finished, .fall, .aloft => true,
             else => false,
         };
     }
@@ -157,12 +234,33 @@ pub const Act = enum(u8) {
     }
 
     fn strong(a: Act) bool {
-        return a == .heavy or a == .light4 or a == .jumpcut or a == .counter;
+        return a == .heavy or a == .light4 or a == .jumpcut or a == .counter or a == .spincut or a == .slam;
+    }
+
+    pub fn special(a: Act) bool {
+        return switch (a) {
+            .dashcut, .risecut, .spincut, .slam => true,
+            else => false,
+        };
+    }
+
+    pub fn leaps(a: Act) bool {
+        return a == .jumpcut or a == .slam;
+    }
+
+    pub fn toll(a: Act) f32 {
+        return switch (a) {
+            .dashcut => 16,
+            .risecut => 22,
+            .slam => 24,
+            .spincut => 26,
+            else => 0,
+        };
     }
 
     fn chained(a: Act) Act {
         return switch (a) {
-            .light1, .counter, .blocked => .light2,
+            .light1, .counter, .blocked, .spincut => .light2,
             .light2 => .light3,
             .light3 => .light4,
             else => .light1,
@@ -205,6 +303,11 @@ fn base(act: Act) Spec {
         .broken => .{ .end = 1.9 },
         .finisher, .finished => .{ .end = 1.7 },
         .fall, .win => .{ .end = 1.4 },
+        .dashcut => .{ .open = 0.2, .close = 0.34, .aim = 0.26, .chain = 0.54, .cancel = 0.58, .end = 0.86, .damage = 16, .guard = 20 },
+        .risecut => .{ .open = 0.16, .close = 0.28, .aim = 0.22, .chain = 0.38, .cancel = 0.52, .end = 0.82, .damage = 10, .guard = 16 },
+        .spincut => .{ .open = 0.22, .close = 0.56, .aim = 0.3, .chain = 0.74, .cancel = 0.78, .end = 1, .damage = 14, .guard = 20 },
+        .slam => .{ .open = 0.3, .close = 0.4, .aim = 0.3, .cancel = 0.72, .end = 0.96, .damage = 22, .guard = 36 },
+        .aloft => .{ .cancel = 0.62, .end = 1 },
     };
 }
 
@@ -239,6 +342,9 @@ pub const charge_min: f32 = 0.18;
 pub const charge_red: f32 = 0.7;
 pub const charge_max: f32 = 0.9;
 pub const land_at: f32 = 0.2;
+pub const slam_reach: f32 = 2.5;
+pub const aloft_at: f32 = 0.3;
+pub const juggles: u8 = 3;
 
 pub const Button = struct {
     pub const attack: u8 = 1;
@@ -248,6 +354,10 @@ pub const Button = struct {
     pub const bash: u8 = 16;
     pub const heavy: u8 = 32;
     pub const swap: u8 = 64;
+    pub const special: u8 = 128;
+
+    const spin: u8 = 3;
+    const rise: u8 = 5;
 };
 
 pub const Input = struct {
@@ -366,6 +476,19 @@ pub const Fighter = struct {
     fn pending(f: *const Fighter) u8 {
         if (f.want & aimed == 0) return f.want;
         return if (f.want & charged == 0) Button.attack else Button.heavy;
+    }
+
+    pub fn affords(f: *const Fighter, act: Act) bool {
+        return f.guard > act.toll() + 1;
+    }
+
+    fn spend(f: *Fighter, act: Act) bool {
+        if (!f.affords(act)) return false;
+
+        f.guard -= act.toll();
+        f.guard_wait = @max(f.guard_wait, 0.7);
+
+        return true;
     }
 
     pub fn alive(f: *const Fighter) bool {
@@ -502,6 +625,18 @@ pub const Match = struct {
         }
 
         m.emit(.{ .kind = .round, .at = m.arena.at, .strength = 0 });
+    }
+
+    pub fn felled(m: *const Match) bool {
+        if (m.mode != .duel or (m.phase != .over and m.phase != .done) or m.winner > 1) return false;
+
+        const loser = &m.fighters[1 - m.winner];
+
+        return loser.used and loser.hp <= 0;
+    }
+
+    pub fn rest(m: *const Match) f32 {
+        return if (m.felled()) finale_s else over_s;
     }
 
     pub fn left(m: *const Match) f32 {
@@ -671,6 +806,12 @@ pub const Match = struct {
             }
         }
 
+        if (fresh & Button.special != 0) {
+            const ahead = if (f.foe == none) in.way().dot(math.flatDir(f.yaw)) else in.way().dot(flatTo(f, &m.fighters[f.foe]));
+
+            f.queue(if (ahead > 0.4) Button.rise else Button.spin, in);
+        }
+
         if (m.phase != .fight or !f.alive()) {
             f.want = 0;
 
@@ -688,7 +829,7 @@ pub const Match = struct {
         if (f.act == .charge and (f.t >= charge_max or (f.t >= charge_min and in.held & (Button.attack | Button.heavy) == 0))) return m.start(i, .heavy);
 
         const s = spec(f.kit, f.act);
-        const free = (f.act != .jumpcut or f.lands > 0) and f.t >= s.cancel;
+        const free = (!f.act.leaps() or f.lands > 0) and f.t >= s.cancel;
 
         if (f.want_t > 0 and f.want != 0 and m.answer(i, in, free, f.t >= s.chain)) {
             f.want = 0;
@@ -728,6 +869,13 @@ pub const Match = struct {
                     return true;
                 }
 
+                if (f.act == .dodge and f.t >= 0.1 and @abs(f.dir) < 1.15 and f.spend(.dashcut)) {
+                    m.direct(i, in);
+                    m.start(i, .dashcut);
+
+                    return true;
+                }
+
                 if (!chain) return false;
                 m.direct(i, in);
 
@@ -745,8 +893,24 @@ pub const Match = struct {
 
                 return true;
             },
+            Button.rise, Button.spin => {
+                if (!f.body.grounded) return m.leap(i, in);
+                if (!chain and !free) return false;
+
+                const act: Act = if (f.pending() == Button.rise) .risecut else .spincut;
+
+                if (!f.spend(act)) return true;
+
+                m.direct(i, in);
+                f.red = false;
+                f.charge = 0;
+                m.start(i, act);
+
+                return true;
+            },
             Button.heavy => {
-                if (!(chain or (free and f.act != .charge)) or !f.body.grounded) return false;
+                if (!f.body.grounded) return m.leap(i, in);
+                if (!(chain or (free and f.act != .charge))) return false;
                 m.direct(i, in);
 
                 f.red = false;
@@ -790,6 +954,22 @@ pub const Match = struct {
         }
     }
 
+    fn leap(m: *Match, i: usize, in: Input) bool {
+        const f = &m.fighters[i];
+
+        if (f.act != .idle) return false;
+        if (!f.spend(.slam)) return true;
+
+        m.direct(i, in);
+        f.red = false;
+        f.charge = 0;
+        m.start(i, .slam);
+        f.body.vel.y = std.math.clamp(f.body.vel.y, 4, jump_speed);
+        f.flat = f.way.scale(if (f.foe == none) 4.5 else std.math.clamp((m.near(i) - 1.15) / 0.5, 0, 8.5));
+
+        return true;
+    }
+
     fn clock(m: *Match, i: usize) void {
         const f = &m.fighters[i];
         const k = f.pace();
@@ -825,14 +1005,19 @@ pub const Match = struct {
 
         if (f.act == .jumpcut and f.lands == 0) f.t = @min(f.t, land_at);
 
-        if (f.act.cuts() and f.was < s.open and f.t >= s.open) {
-            const b = f.blade(s.open);
+        if (f.act == .aloft and f.lands == 0) f.t = @min(f.t, aloft_at);
+        if (f.act == .slam and f.lands == 0) f.t = @min(f.t, if (f.body.vel.y > -2.5) s.open - 0.1 else s.open - 0.035);
+
+        const sounds = if (f.act == .slam) s.open - 0.09 else s.open;
+
+        if (f.act.cuts() and f.was < sounds and f.t >= sounds) {
+            const b = f.blade(sounds);
             const c = f.blade(s.aim);
 
             m.emit(.{ .kind = .swing, .by = @intCast(i), .to = f.foe, .at = b.tip, .dir = c.tip.sub(b.tip).normalize(), .strength = switch (f.act) {
-                .light4, .jumpcut => 0.6,
+                .light4, .jumpcut, .spincut, .slam => 0.6,
                 .heavy => 0.6 + 0.4 * f.charge,
-                .counter, .thrust => 0.5,
+                .counter, .thrust, .dashcut, .risecut => 0.5,
                 else => 0.35,
             }, .act = f.act, .red = f.red });
         }
@@ -883,10 +1068,13 @@ pub const Match = struct {
 
             f.flat = (Vec3{ .x = gap.x, .z = gap.z }).scale(1 / @max(tick, 0.22 - f.t));
             if (f.flat.length() > 12) f.flat = f.flat.normalize().scale(12);
-        } else if (f.act == .jumpcut) {
+        } else if (f.act == .aloft) {
+            f.flat = .{};
+        } else if (f.act.leaps()) {
+            if (f.act == .slam and f.lands == 0 and f.body.vel.y < 0) f.body.vel.y -= 24 * dt;
             if (f.lands > 0) f.flat = movement.approachFlat(f.flat, .{}, accel * dt);
         } else if (f.act == .idle or f.act == .block or f.act == .charge) {
-            f.flat = movement.approachFlat(f.flat, wish.scale(pace), (if (f.body.grounded) accel else 9) * dt);
+            f.flat = movement.approachFlat(f.flat, wish.scale(pace), (if (!f.body.grounded) @as(f32, 9) else if (wish.length() < 0.1) brake else accel) * dt);
         } else {
             const executed = f.act == .fall and f.prev == .finished;
             const clip: Act = if (executed) .finished else f.act;
@@ -916,7 +1104,10 @@ pub const Match = struct {
             if (hard > 0.15) m.emit(.{ .kind = .land, .by = @intCast(i), .at = f.body.pos, .dir = math.up, .strength = hard, .act = f.act });
         }
 
-        if (f.act == .jumpcut and f.lands == 0 and f.body.grounded and f.t >= 0.12) f.lands = 1;
+        if ((f.act.leaps() or f.act == .aloft) and f.lands == 0 and f.body.grounded and f.t >= @as(f32, if (f.act == .aloft) 0.06 else 0.12)) {
+            f.lands = 1;
+            if (f.act == .aloft) f.t = @max(f.t, aloft_at);
+        }
 
         m.face(i, if (f.bot) wish else math.flatDir(in.look()), dt);
     }
@@ -981,7 +1172,7 @@ pub const Match = struct {
         if (m.phase != .fight) return;
 
         for (&m.fighters, 0..) |*f, i| {
-            if (!f.alive() or !f.act.strikes() or f.freeze > 0 or (f.t == f.was and f.act != .jumpcut)) continue;
+            if (!f.alive() or !f.act.strikes() or f.freeze > 0 or (f.t == f.was and !f.act.leaps())) continue;
 
             const s = spec(f.kit, f.act);
 
@@ -993,6 +1184,7 @@ pub const Match = struct {
                 const bit = @as(u8, 1) << @intCast(j);
 
                 if (f.mark & bit != 0 or o.sheltered()) continue;
+                if (o.act == .aloft and (o.mark >= juggles or o.lands > 0) and o.t < 0.62) continue;
                 if (o.body.pos.sub(f.body.pos).flatLength() > 3.6) continue;
 
                 const hit = touch(f, o, s) orelse continue;
@@ -1010,7 +1202,7 @@ pub const Match = struct {
                 n += 1;
             }
 
-            if (!f.walled and f.act.cuts() and f.act != .jumpcut and f.t >= s.aim) {
+            if (!f.walled and f.act.cuts() and !f.act.leaps() and f.t >= s.aim) {
                 f.walled = true;
 
                 const b = f.blade(f.t);
@@ -1044,7 +1236,7 @@ pub const Match = struct {
         const b = &m.fighters[c.to];
 
         if (!a.act.cuts() or !b.act.cuts() or a.red or b.red) return false;
-        if (a.act == .counter or b.act == .counter or a.act == .jumpcut or b.act == .jumpcut) return false;
+        if (a.act == .counter or b.act == .counter or a.act.leaps() or b.act.leaps()) return false;
 
         const s = spec(b.kit, b.act);
 
@@ -1144,12 +1336,13 @@ pub const Match = struct {
             return;
         }
 
-        const damage = s.damage * extra * @as(f32, if (v.act == .broken) 1.3 else 1);
+        const tossed = v.act == .aloft and v.lands == 0;
+        const damage = s.damage * extra * @as(f32, if (v.act == .broken) 1.3 else if (tossed) 0.75 else 1);
 
         v.hp -= damage;
         v.guard = @max(1, v.guard - s.guard * 0.3);
         v.guard_wait = 1;
-        a.freeze = if (act == .heavy or act == .jumpcut) 0.1 else if (act.strong() or act == .thrust) 0.07 else 0.05;
+        a.freeze = if (act == .heavy or act.leaps()) 0.1 else if (act.strong() or act == .thrust) 0.07 else 0.05;
         v.freeze = a.freeze;
         m.emit(.{ .kind = .hit, .by = c.by, .to = c.to, .at = c.at, .dir = c.dir, .strength = math.clamp01(damage / 40), .act = act, .red = a.red });
 
@@ -1157,6 +1350,22 @@ pub const Match = struct {
         if (v.act == .broken or (v.act == .heavy and v.red and !act.strong())) return;
 
         v.red = false;
+
+        if (act == .risecut or tossed) {
+            const popped = if (tossed) v.mark + 1 else 0;
+
+            m.start(c.to, .aloft);
+            v.mark = popped;
+            v.body.vel.y = if (popped == 0) 5.7 else 3.7 - 0.4 * @as(f32, @floatFromInt(@min(popped, juggles)));
+            v.body.grounded = false;
+            v.body.coyote = 0;
+            v.push = to.scale(if (act.strong()) 3.2 else 1.1);
+            v.way = to.scale(-1);
+            v.dir = wrap(std.math.atan2(-to.x, -to.z) - v.yaw);
+
+            return;
+        }
+
         m.start(c.to, if (act.strong()) .stagger else .hurt);
         v.way = to.scale(-1);
         v.dir = wrap(std.math.atan2(-to.x, -to.z) - v.yaw);
@@ -1197,6 +1406,12 @@ pub const Match = struct {
         const f = &m.fighters[i];
         const v = &m.fighters[f.foe];
 
+        if (m.mode == .duel and v.hp <= (first_cut + last_cut) * f.kit.power()) {
+            m.start(i, .counter);
+
+            return m.fell(f.foe, @intCast(i), flatTo(f, v));
+        }
+
         m.start(i, .finisher);
         m.start(f.foe, .finished);
         v.foe = @intCast(i);
@@ -1215,7 +1430,7 @@ pub const Match = struct {
             const last = f.lands == 1;
             const b = f.blade(f.t);
             const was = f.blade(@max(0, f.t - 0.03));
-            const damage: f32 = if (last) 34 else 20;
+            const damage: f32 = if (last) last_cut else first_cut;
 
             f.lands += 1;
             v.hp = @max(@as(f32, if (last) 0 else 1), v.hp - damage * f.kit.power());
@@ -1238,7 +1453,7 @@ pub const Match = struct {
                 m.phase_t = 0;
             },
             .fight => if (m.mode == .duel) m.duelling() else m.brawling(),
-            .over => if (m.phase_t >= over_s) m.opening(),
+            .over => if (m.phase_t >= m.rest()) m.opening(),
         }
     }
 
@@ -1346,6 +1561,14 @@ fn touch(f: *const Fighter, o: *const Fighter, s: Spec) ?Touch {
         if (o.body.pos.sub(f.body.pos).flatLength() > 1.5 or math.flatDir(f.yaw).dot(flatTo(f, o)) < 0.5) return null;
 
         return .{ .at = f.eye().lerp(o.eye(), 0.6), .dir = flatTo(f, o) };
+    }
+
+    if (f.act == .slam) {
+        const gap = o.body.pos.sub(f.body.pos);
+
+        if (f.lands == 0 or gap.flatLength() > slam_reach or @abs(gap.y) > 1.1) return null;
+
+        return .{ .at = o.body.pos.add(.{ .y = 0.75 }).sub(flatTo(f, o).scale(body_radius * 0.6)), .dir = flatTo(f, o).add(.{ .y = 0.6 }).normalize() };
     }
 
     var before = f.blade(@max(0, from - 0.016));
@@ -1654,6 +1877,101 @@ test "sword: movement crosses the original duel edge with camera-relative strafi
     l.run(40);
     try std.testing.expect(f.body.pos.z < -3.5);
     try std.testing.expectEqual(none, f.foe);
+}
+
+test "sword: a forward dodge flows into a dash cut and a back dodge does not" {
+    var l = Lab.duel(4.6);
+
+    l.in[0] = .of(0, 1, 0, Button.dodge);
+    l.run(2);
+    l.in[0] = .of(0, 1, 0, 0);
+    l.run(4);
+    l.tap(0, Button.attack, 2);
+    l.run(4);
+    try std.testing.expectEqual(Act.dashcut, l.m.fighters[0].act);
+    try std.testing.expect(l.m.fighters[0].guard < max_guard - 10);
+    l.run(40);
+    try std.testing.expectEqual(1, l.count(.hit));
+
+    l = Lab.duel(2.4);
+    l.in[0] = .of(0, -1, 0, Button.dodge);
+    l.run(2);
+    l.in[0] = .of(0, 0, 0, 0);
+    l.run(4);
+    l.tap(0, Button.attack, 2);
+    l.run(12);
+    try std.testing.expectEqual(Act.light1, l.m.fighters[0].act);
+}
+
+test "sword: the rising cut launches and the juggle is short" {
+    var l = Lab.duel(1.8);
+
+    l.in[0] = .of(0, 1, 0, Button.special);
+    l.run(1);
+    l.in[0] = .of(0, 0, 0, 0);
+    try std.testing.expectEqual(Act.risecut, l.m.fighters[0].act);
+
+    var high: f32 = 0;
+    var seen = false;
+    const ground = l.m.fighters[1].body.pos.y;
+
+    for (0..240) |i| {
+        if (i % 6 == 0) l.in[0].held ^= Button.attack;
+        l.run(1);
+        const v = &l.m.fighters[1];
+        high = @max(high, v.body.pos.y - ground);
+        if (v.act == .aloft) seen = true;
+        if (seen and v.act != .aloft) break;
+    }
+
+    try std.testing.expect(seen and high > 0.6 and high < 1.6);
+    try std.testing.expect(l.count(.hit) >= 2 and l.count(.hit) <= 1 + juggles);
+    try std.testing.expect(l.m.fighters[1].act != .aloft);
+}
+
+test "sword: the spinning cut reaches a fighter on every side once" {
+    for (0..8) |i| {
+        const a = @as(f32, @floatFromInt(i)) * std.math.pi / 4;
+        var l = Lab.duel(6);
+
+        l.m.fighters[1].body.pos = l.m.fighters[0].body.pos.add(math.flatDir(a).scale(1.35));
+        l.in[0] = .of(0, 0, 0, Button.special);
+        l.run(1);
+        l.in[0].held = 0;
+        try std.testing.expectEqual(Act.spincut, l.m.fighters[0].act);
+        l.run(60);
+        try std.testing.expectEqual(1, l.count(.hit));
+    }
+}
+
+test "sword: a leaping slam strikes around the landing and is open when it misses" {
+    var l = Lab.duel(3.4);
+
+    l.tap(0, Button.jump, 1);
+    l.run(8);
+    l.tap(0, Button.special, 1);
+    try std.testing.expectEqual(Act.slam, l.m.fighters[0].act);
+    l.run(60);
+    try std.testing.expectEqual(1, l.count(.hit));
+    try std.testing.expect(l.count(.land) >= 1);
+
+    l = Lab.duel(12);
+    l.tap(0, Button.jump, 1);
+    l.run(8);
+    l.tap(0, Button.special, 1);
+    while (l.m.fighters[0].lands == 0) l.run(1);
+    l.run(18);
+    l.tap(0, Button.block, 1);
+    try std.testing.expectEqual(Act.slam, l.m.fighters[0].act);
+    try std.testing.expectEqual(0, l.count(.hit));
+}
+
+test "sword: specials need stamina" {
+    var l = Lab.duel(2);
+
+    l.m.fighters[0].guard = 5;
+    l.tap(0, Button.special, 1);
+    try std.testing.expectEqual(Act.idle, l.m.fighters[0].act);
 }
 
 test "sword: a thrust cannot hit past the new long sword or saber tip" {

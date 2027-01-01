@@ -54,7 +54,7 @@ pub const Game = struct {
         const keys = in.sword orelse return;
 
         g.kits[slot] = keys.kit;
-        g.weapons[slot] = rules.Arsenal.resolve(keys.kit, keys.weapon);
+        g.weapons[slot] = rules.Arsenal.dressed(rules.Arsenal.resolve(keys.kit, keys.weapon), keys.weapon >> 4);
         g.lines[slot].hear(keys);
     }
 
@@ -73,7 +73,11 @@ pub const Game = struct {
             if (here and (!f.used or f.bot != e.bot)) {
                 if (e.bot) {
                     g.kits[i] = if (g.random.random().boolean()) .shield else .long;
-                    g.weapons[i] = rules.Arsenal.bot(g.kits[i], i);
+                    g.weapons[i] = 0;
+                    for (ents[0..n], 0..) |other, o| {
+                        if (!other.used) g.weapons[o] = 0;
+                    }
+                    g.weapons[i] = rules.Arsenal.bot(g.kits[i], i, g.weapons[0..n], g.random.random().int(u32));
                     g.brains[i] = .init(.normal, g.random.random().int(u64));
                     m.late[i] = 0;
                 }
@@ -125,7 +129,7 @@ pub const Game = struct {
             e.deaths = f.deaths;
         }
 
-        return live and m.phase == .done and m.phase_t > done_s;
+        return live and m.phase == .done and m.phase_t > (if (m.felled()) rules.finale_s + 1.2 else done_s);
     }
 
     pub fn update(g: *const Game) swordnet.Update {

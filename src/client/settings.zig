@@ -103,6 +103,7 @@ pub var home_mode: u8 = 0;
 pub const unset_map = 255;
 pub var home_maps: [5]u8 = @splat(unset_map);
 pub var sword_kit: u8 = 0;
+pub var sword_elements: [7]u8 = .{ 6, 0, 5, 4, 1, 3, 2 };
 pub var sword_brawl = false;
 pub const portrait_count = 25;
 
@@ -299,7 +300,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [87 + character_count]Field {
+fn fields() [94 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -387,6 +388,13 @@ fn fields() [87 + character_count]Field {
         .{ .name = "home_map_sword", .ptr = .{ .u = &home_maps[4] } },
         .{ .name = "sword_first", .ptr = .{ .b = &sword_first } },
         .{ .name = "sword_kit", .ptr = .{ .u = &sword_kit } },
+        .{ .name = "sword_element_0", .ptr = .{ .u = &sword_elements[0] } },
+        .{ .name = "sword_element_1", .ptr = .{ .u = &sword_elements[1] } },
+        .{ .name = "sword_element_2", .ptr = .{ .u = &sword_elements[2] } },
+        .{ .name = "sword_element_3", .ptr = .{ .u = &sword_elements[3] } },
+        .{ .name = "sword_element_4", .ptr = .{ .u = &sword_elements[4] } },
+        .{ .name = "sword_element_5", .ptr = .{ .u = &sword_elements[5] } },
+        .{ .name = "sword_element_6", .ptr = .{ .u = &sword_elements[6] } },
         .{ .name = "sword_brawl", .ptr = .{ .b = &sword_brawl } },
         .{ .name = "colors_mint_cyclist", .ptr = .{ .w = &colors[0] } },
         .{ .name = "colors_desert_outlaw", .ptr = .{ .w = &colors[1] } },

@@ -39,6 +39,11 @@ pub const Id = enum(u8) {
     air,
     hurt_side,
     hurt_up,
+    dashcut,
+    risecut,
+    spincut,
+    slam,
+    aloft,
 };
 
 pub const bone_names = [_][]const u8{

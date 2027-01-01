@@ -12,6 +12,7 @@ const frame = @import("frame.zig");
 const matchboard = @import("matchboard.zig");
 
 const math = shared.math;
+const finale = @import("finale.zig");
 const rules = shared.swordroom;
 const Game = game_mod.Game;
 
@@ -23,6 +24,14 @@ const keys = [_]theme.Hint{
 const pad_keys = [_]theme.Hint{
     .{ .key = "RB", .label = "Cut" }, .{ .key = "RT", .label = "Heavy" }, .{ .key = "LB", .label = "Block" }, .{ .key = "B", .label = "Dodge" },
     .{ .key = "A", .label = "Jump" }, .{ .key = "LT", .label = "Bash" },
+};
+
+const moves = [_]theme.Hint{
+    .{ .key = "Shift, LMB", .label = "Dash cut" }, .{ .key = "W + E", .label = "Launch" }, .{ .key = "E", .label = "Spin cut" }, .{ .key = "Space, E", .label = "Slam" },
+};
+
+const pad_moves = [_]theme.Hint{
+    .{ .key = "B, RB", .label = "Dash cut" }, .{ .key = "LS + Y", .label = "Launch" }, .{ .key = "Y", .label = "Spin cut" }, .{ .key = "A, Y", .label = "Slam" },
 };
 
 var trail: [swordmode.slots]f32 = @splat(100);
@@ -223,7 +232,9 @@ fn banner(g: *const Game, v: theme.View) void {
             const won = m.winner == swordmode.you;
             const text = if (m.winner == rules.none) "Draw" else if (m.phase == .done) (if (won) "Victory" else if (m.mode == .duel) "Defeat" else std.fmt.bufPrintSentinel(&buf, "{s} wins", .{nameOf(g, m.winner)}, 0) catch "") else if (won) "Round won" else "Round lost";
 
-            if (m.phase_t > 0.9) call(v, text, v.h * 0.203, 54, if (won) kit.yellow else kit.cream, math.clamp01((m.phase_t - 0.9) * 4));
+            const from: f32 = if (m.felled()) finale.ends + 0.25 else 0.9;
+
+            if (m.phase_t > from) call(v, text, v.h * 0.203, 54, if (won) kit.yellow else kit.cream, math.clamp01((m.phase_t - from) * 4));
         },
         .waiting => call(v, "Waiting for a fighter", y, 40, kit.cream, 1),
     }
@@ -266,9 +277,25 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, pad: bool) void {
 
     if (swordmode.over()) return;
 
-    const dim: f32 = if (m.mode != .duel) 0 else if (m.phase == .intro) math.clamp01(1.15 - m.phase_t * 3.2) else if (m.phase == .over) math.clamp01(1 - (rules.over_s - m.phase_t) * 4) else 0;
+    const dim: f32 = if (m.mode != .duel) 0 else if (m.phase == .intro) math.clamp01(1.15 - m.phase_t * 3.2) else if (m.phase == .over) math.clamp01(1 - (m.rest() - m.phase_t) * 4) else 0;
 
     if (dim > 0) rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), theme.fade(kit.navy, dim));
+
+    if (finale.running()) {
+        const bar = v.h * 0.085 * finale.frame();
+
+        rl.DrawRectangleV(.{ .x = 0, .y = 0 }, .{ .x = @floatFromInt(rl.GetScreenWidth()), .y = bar }, rl.BLACK);
+        rl.DrawRectangleV(.{ .x = 0, .y = v.h - bar }, .{ .x = @floatFromInt(rl.GetScreenWidth()), .y = bar + 1 }, rl.BLACK);
+
+        if (!swordmode.hosted and !touch.shown and finale.skippable()) {
+            const hint = [_]theme.Hint{.{ .key = if (pad) "A" else "Space", .label = "Hold to skip" }};
+
+            theme.hints(&hint, v.right - theme.hintsWidth(&hint, 0), v.h - bar / 2, 0, 0.45 + math.clamp01(swordmode.leaving / 0.45) * 0.55);
+        }
+
+        return;
+    }
+
     if (m.mode == .duel) duel(g, v) else brawl(g, v, cam);
 
     prompts(v, pad, cam);
@@ -280,11 +307,34 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, pad: bool) void {
     };
 
     if (!touch.shown and learn > 0) {
-        const list: []const theme.Hint = if (pad) &pad_keys else &keys;
-        const wide = theme.hintsWidth(list, 0);
+        column(v, if (pad) &pad_moves else &moves, false, learn);
+        column(v, if (pad) &pad_keys else &keys, true, learn);
+    }
+}
 
-        theme.round(.{ .x = v.cx() - wide / 2 - v.sp(14), .y = v.bottom - v.sp(38), .width = wide + v.sp(28), .height = v.sp(48) }, v.sp(12), theme.fade(kit.navy, 0.5 * learn));
-        theme.hints(list, v.cx() - wide / 2, v.bottom - v.sp(14), 0, learn);
+fn column(v: theme.View, list: []const theme.Hint, right: bool, a: f32) void {
+    const pad = v.sp(14);
+    const step = v.sp(40);
+    var key: f32 = 0;
+    var label: f32 = 0;
+
+    for (list) |h| {
+        const lead = theme.hintsWidth(&.{.{ .key = h.key, .label = "" }}, 0);
+
+        key = @max(key, lead);
+        label = @max(label, theme.hintsWidth(&.{h}, 0) - lead);
+    }
+
+    const wide = key + label + pad * 2;
+    const tall = step * @as(f32, @floatFromInt(list.len)) + pad;
+    const x = if (right) v.right - wide else v.left;
+
+    theme.round(.{ .x = x, .y = v.bottom - tall, .width = wide, .height = tall }, v.sp(12), theme.fade(kit.navy, 0.5 * a));
+
+    for (list, 0..) |h, i| {
+        const lead = theme.hintsWidth(&.{.{ .key = h.key, .label = "" }}, 0);
+
+        theme.hints(&.{h}, x + pad + key - lead, v.bottom - tall + pad / 2 + step * (@as(f32, @floatFromInt(i)) + 0.5), 0, a);
     }
 }
 

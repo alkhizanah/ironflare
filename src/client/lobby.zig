@@ -2060,6 +2060,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var jets_first = false;
     var tennis_first = false;
     var battle_first = false;
+    var sword_first = false;
     var name_return: Screen = .online;
 
     menu.touch_enabled = theme.view().touch;
@@ -2079,6 +2080,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         jets_first = std.mem.eql(u8, want, "jets");
         tennis_first = std.mem.eql(u8, want, "tennis");
         battle_first = std.mem.eql(u8, want, "battle");
+        sword_first = std.mem.eql(u8, want, "sword");
         entry.load();
 
         if (std.mem.startsWith(u8, want, "settings")) {
@@ -2166,11 +2168,12 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         var pick_jet = jets_first;
         var pick_tennis = tennis_first;
         var pick_battle = battle_first;
-        var pick_sword = false;
+        var pick_sword = sword_first;
 
         maps_first = false;
         tennis_first = false;
         battle_first = false;
+        sword_first = false;
 
         if (rl.IsCursorHidden()) rl.EnableCursor();
 

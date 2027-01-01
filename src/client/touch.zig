@@ -608,7 +608,7 @@ fn plan(place: Place) Plan {
         .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use, .jet_ascend, .jet_descend } }, .left = .{ .stick = true, .list = &.{.spin} }, .aims = true },
         .drone => .{ .right = .{ .stick = true }, .aims = true },
         .court => .{ .right = .{ .core = .smash, .list = &.{ .drive, .clear, .drop, .jump, .dash } }, .aims = true },
-        .sword => .{ .right = .{ .core = .fire, .list = &.{ .block, .dash, .jump, .kick, .target } }, .aims = true },
+        .sword => .{ .right = .{ .core = .fire, .list = &.{ .block, .dash, .jump, .kick, .spin, .target } }, .aims = true },
         .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
         .racecar => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .fire, .aim, .jump, .spin } }, .race = true },
         .racebike => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .right, .kick, .jump, .spin } }, .left = .{ .stick = true, .list = &.{ .fire, .block, .grab, .target } }, .race = true },
@@ -830,6 +830,7 @@ const sword_spots = [_]FootSpot{
     .{ .b = .target, .x = court_x - court_column, .y = court_y + court_row, .d = court_btn },
     .{ .b = .jump, .x = court_x - court_ring, .y = court_y, .d = court_btn },
     .{ .b = .dash, .x = court_x + court_column, .y = court_y - court_row, .d = court_btn },
+    .{ .b = .spin, .x = court_x - court_column, .y = court_y - court_row, .d = court_btn },
 };
 
 fn courtPlan(t: *Table, place: Place, scale: f32, side: [2]f32, below: f32) void {
@@ -1035,7 +1036,7 @@ fn offered(b: Button) bool {
     if (armsOffers(b)) |yes| return yes;
 
     if (state.sword) return switch (b) {
-        .fire, .block, .dash, .jump, .kick, .pause => true,
+        .fire, .block, .dash, .jump, .kick, .spin, .pause => true,
         .target => state.rivals,
         else => false,
     };
@@ -1527,7 +1528,11 @@ pub const Touch = struct {
                     .camera => out.controls.camera = true,
                     .flip => out.controls.reset = true,
                     .kick => out.controls.kick = true,
-                    .spin => out.controls.trick = true,
+                    .spin => if (state.sword) {
+                        out.controls.special = true;
+                    } else {
+                        out.controls.trick = true;
+                    },
                     .grab => if (state.gun) {
                         out.controls.shoot_pressed = true;
                     } else {
@@ -2147,6 +2152,7 @@ fn labelFor(b: Button) ?[:0]const u8 {
         .block => "BLOCK",
         .dash => "DODGE",
         .kick => "BASH",
+        .spin => "SKILL",
         .jump => "JUMP",
         .target => "NEXT",
         else => null,

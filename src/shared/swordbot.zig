@@ -19,13 +19,14 @@ const Skill = struct {
     chain: f32,
     feint: f32,
     punish: f32,
+    special: f32,
 };
 
 fn skill(l: Level) Skill {
     return switch (l) {
-        .easy => .{ .react = 0.36, .guards = 0.46, .perfect = 0.03, .dodges = 0.35, .wary = 0.2, .rest = .{ 0.9, 2 }, .chain = 0.45, .feint = 0.03, .punish = 0.45 },
-        .normal => .{ .react = 0.25, .guards = 0.72, .perfect = 0.12, .dodges = 0.65, .wary = 0.32, .rest = .{ 0.5, 1.3 }, .chain = 0.68, .feint = 0.12, .punish = 0.8 },
-        .hard => .{ .react = 0.17, .guards = 0.68, .perfect = 0.26, .dodges = 0.88, .wary = 0.36, .rest = .{ 0.25, 0.8 }, .chain = 0.84, .feint = 0.24, .punish = 1 },
+        .easy => .{ .react = 0.36, .guards = 0.46, .perfect = 0.03, .dodges = 0.35, .wary = 0.2, .rest = .{ 0.9, 2 }, .chain = 0.45, .feint = 0.03, .punish = 0.45, .special = 0 },
+        .normal => .{ .react = 0.25, .guards = 0.72, .perfect = 0.12, .dodges = 0.65, .wary = 0.32, .rest = .{ 0.5, 1.3 }, .chain = 0.68, .feint = 0.12, .punish = 0.8, .special = 0.2 },
+        .hard => .{ .react = 0.17, .guards = 0.68, .perfect = 0.26, .dodges = 0.88, .wary = 0.36, .rest = .{ 0.25, 0.8 }, .chain = 0.84, .feint = 0.24, .punish = 1, .special = 0.32 },
     };
 }
 
@@ -59,6 +60,8 @@ pub const Brain = struct {
     dodge: [2]f32 = .{ 0, -1 },
     dodge_t: f32 = 0,
     foe_blocks: f32 = 0,
+    lunge: bool = false,
+    slams: bool = false,
 
     pub fn init(level: Level, seed: u64) Brain {
         return .{ .level = level, .random = .init(seed) };
@@ -107,7 +110,7 @@ pub const Brain = struct {
             .circle => {
                 b.step_t = b.between(.{ 1.1, 3 });
                 b.range = reach + b.between(.{ 0.35, 1.2 });
-                b.pace = b.between(.{ 0.48, 0.72 });
+                b.pace = b.between(.{ 0.56, 0.82 });
             },
             .hold => {
                 b.step_t = b.between(.{ 0.2, 0.45 });
@@ -175,6 +178,8 @@ pub const Brain = struct {
         b.foe_blocks += ((if (o.act.guards()) @as(f32, 1) else 0) - b.foe_blocks) * 0.02;
         b.watch(o, far, s);
 
+        const crowd = nearby(m, slot);
+
         var ahead: f32 = std.math.clamp((far - b.range) * 1.6, -0.75, 1);
         var side = b.side * b.pace;
         var held: u8 = 0;
@@ -198,7 +203,31 @@ pub const Brain = struct {
             }
         }
 
-        if (f.act == .idle and b.cuts == 0 and b.rest <= 0 and b.block_t <= 0 and !o.sheltered()) b.commit(o, far, reach, s);
+        if (f.act == .idle and b.cuts == 0 and b.rest <= 0 and b.block_t <= 0 and !o.sheltered()) {
+            if (crowd >= 2 and f.affords(.spincut) and b.roll() < s.special * 1.6) {
+                b.hit(Button.special);
+                b.rest = b.pause(s);
+
+                return .of(0, 0, yaw, Button.special);
+            }
+
+            b.commit(f, o, far, reach, s);
+        }
+
+        if (b.lunge and f.act == .dodge and f.t > 0.11) {
+            b.lunge = false;
+            b.hit(Button.attack);
+        }
+
+        if (b.slams and !f.body.grounded and f.body.vel.y < 4) {
+            b.slams = false;
+            b.hit(Button.special);
+        }
+
+        if (f.act.helpless()) {
+            b.lunge = false;
+            b.slams = false;
+        }
 
         if (b.cuts > 0) {
             ahead = if (far > reach - 0.3) 1 else 0;
@@ -246,6 +275,7 @@ pub const Brain = struct {
         }
 
         if (b.tap_t > 0) held |= b.tap;
+        if (b.tap_t > 0 and b.tap == Button.special and f.body.grounded and b.dodge_t <= 0) ahead = @max(ahead, 0.8);
 
         if (b.dodge_t > 0) {
             side = b.dodge[0];
@@ -278,7 +308,7 @@ pub const Brain = struct {
 
         b.answer = switch (o.act) {
             .charge => .none,
-            .heavy => if (luck < s.dodges) .dodge else .none,
+            .heavy, .slam => if (luck < s.dodges) .dodge else .none,
             .bash => if (luck < s.dodges * 0.7) .dodge else .none,
             else => if (luck < s.perfect) .perfect else if (luck < s.perfect + s.guards * 0.72) .block else if (luck < s.perfect + s.guards) .dodge else if (luck > 0.95) .trade else .none,
         };
@@ -336,7 +366,44 @@ pub const Brain = struct {
         }
     }
 
-    fn commit(b: *Brain, o: *const rules.Fighter, far: f32, reach: f32, s: Skill) void {
+    fn nearby(m: *const rules.Match, slot: usize) usize {
+        var n: usize = 0;
+
+        for (&m.fighters, 0..) |*o, i| {
+            if (i != slot and o.alive() and o.body.pos.sub(m.fighters[slot].body.pos).flatLength() < 2.2) n += 1;
+        }
+
+        return n;
+    }
+
+    fn trick(b: *Brain, f: *const rules.Fighter, far: f32, reach: f32) bool {
+        if (far > 3 and far < 6.2 and f.affords(.dashcut)) {
+            b.hit(Button.dodge);
+            b.dodge = .{ 0, 1 };
+            b.dodge_t = 0.2;
+            b.lunge = true;
+
+            return true;
+        }
+
+        if (far > 2.4 and far < 4.6 and f.affords(.slam)) {
+            b.hit(Button.jump);
+            b.slams = true;
+
+            return true;
+        }
+
+        if (far < reach + 0.3 and f.affords(.risecut)) {
+            b.hit(Button.special);
+            b.cuts = 0;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    fn commit(b: *Brain, f: *const rules.Fighter, o: *const rules.Fighter, far: f32, reach: f32, s: Skill) void {
         const pick = b.roll();
 
         b.rest = b.pause(s);
@@ -345,6 +412,12 @@ pub const Brain = struct {
             if (b.block_wait <= 0) b.block_t = b.between(.{ 0.35, 0.9 });
 
             b.block_wait = 1.2;
+
+            return;
+        }
+
+        if (b.roll() < s.special and b.trick(f, far, reach)) {
+            b.rest += 0.8;
 
             return;
         }

@@ -8,7 +8,10 @@ const driving = @import("driving.zig");
 const swordanim = @import("swordanim.zig");
 const swordfx = @import("swordfx.zig");
 const swordcloth = @import("swordcloth.zig");
+const blades = @import("bladesweep.zig");
 const swordaudio = @import("swordaudio.zig");
+const finale = @import("finale.zig");
+
 var trace_contacts = false;
 
 const math = shared.math;
@@ -62,10 +65,16 @@ pub var brawl = false;
 pub var level: swordbot.Level = .normal;
 pub var kit: rules.Kit = .shield;
 var selected: u8 = 0;
+var foe_element: ?u8 = null;
 
 pub fn steelOf(slot: u8) u8 {
     const f = match.fighters[slot];
     return rules.Arsenal.resolve(f.kit, f.weapon);
+}
+pub fn toneOf(slot: u8) blades.Tone {
+    if (rules.Arsenal.element(match.fighters[slot].weapon)) |n| return @fromBackingInt(@as(@typeInfo(blades.Tone).@"enum".tag_type, @intCast(n)));
+
+    return blades.toneFor(steelOf(slot));
 }
 pub var auto = false;
 pub var you: u8 = 0;
@@ -84,6 +93,7 @@ var inputs: [slots]rules.Input = @splat(.{});
 var yaws: [slots]f32 = @splat(0);
 var held: u8 = 0;
 var latched: u8 = 0;
+pub var leaving: f32 = 0;
 var pressed_cut: ?rules.Input = null;
 var axes: [2]f32 = .{ 0, 0 };
 var read_to: u16 = 0;
@@ -100,6 +110,7 @@ const Cam = struct {
     cut: f32 = 0,
     side: f32 = 1,
     lean: f32 = 1,
+    wide: f32 = 0,
     hold: f32 = 0,
     room: f32 = 1,
     orbit: [2]f32 = .{ 0, 0 },
@@ -194,6 +205,8 @@ fn steelEvent(kind: rules.Kind) bool {
 fn play(g: *Game, recorded: rules.Event) void {
     var e = recorded;
 
+    if (e.kind == .fall and match.mode == .duel and match.felled()) return;
+
     if (e.kind == .block or e.kind == .perfect) e.at = swordfx.guardPoint(e.by, e.at);
 
     heard(e);
@@ -231,6 +244,7 @@ fn ready(g: *Game) void {
     swordfx.reset();
     swordcloth.reset();
     swordaudio.reset();
+    finale.reset();
     clear(g);
 }
 
@@ -256,6 +270,7 @@ pub fn choose() void {
     if (!staged) {
         selected = if (settings.sword_kit < rules.Arsenal.kits.len) settings.sword_kit else 0;
         kit = rules.Arsenal.kits[selected];
+        selected = rules.Arsenal.dressed(selected, settings.sword_elements[selected] + 1);
 
         if (!hosted) {
             brawl = settings.sword_brawl;
@@ -273,7 +288,7 @@ pub fn choose() void {
 }
 
 pub fn over() bool {
-    return on and begun and match.phase == .done and match.phase_t > 2.2;
+    return on and begun and match.phase == .done and match.phase_t > (if (match.felled()) rules.finale_s - 0.9 else 2.2);
 }
 
 pub fn restart() void {
@@ -310,13 +325,20 @@ fn begin(g: *Game) void {
     read_to = 0;
 
     const n = rules.Match.capacity(match.mode);
+    var carried: [slots]u8 = @splat(0);
 
     for (0..n) |i| {
         const own = i == you;
         const k: rules.Kit = if (own) kit else if (n == 2) (if (g.rand() < 0.5) .shield else .long) else if (i % 2 == 0) .shield else .long;
 
-        match.seat(i, k, if (own) selected else rules.Arsenal.bot(k, i), !own);
-        brains[i] = .init(level, @trunc(g.rand() * 1e9 + @as(f32, @floatFromInt(i)) * 7919));
+        const seed: u64 = @trunc(g.rand() * 1e9 + @as(f32, @floatFromInt(i)) * 7919);
+
+        carried[i] = if (own) selected else rules.Arsenal.bot(k, i, carried[0..i], @truncate(seed >> 7));
+        if (!own) if (foe_element) |tone| {
+            carried[i] = rules.Arsenal.dressed(carried[i], tone + 1);
+        };
+        match.seat(i, k, carried[i], !own);
+        brains[i] = .init(level, seed);
     }
 
     match.begin();
@@ -350,7 +372,7 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
             .{ rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1, Button.block },
             .{ rl.GAMEPAD_BUTTON_LEFT_TRIGGER_2, Button.bash },
             .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT, Button.attack },
-            .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_UP, Button.heavy },
+            .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_UP, Button.special },
             .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT, Button.dodge },
             .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN, Button.jump },
             .{ rl.GAMEPAD_BUTTON_RIGHT_THUMB, Button.swap },
@@ -367,15 +389,17 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
         if (c.turret or c.block) now |= Button.bash;
         if (c.trick) now |= Button.heavy;
         if (c.next_target) now |= Button.swap;
+        if (c.special) now |= Button.special;
 
         if (captured) {
             if (rl.IsKeyDown(rl.KEY_Q) or rl.IsKeyDown(rl.KEY_F)) now |= Button.bash;
             if (rl.IsKeyDown(rl.KEY_R) or rl.IsMouseButtonDown(rl.MOUSE_BUTTON_MIDDLE)) now |= Button.heavy;
-            if (rl.IsKeyDown(rl.KEY_TAB) or rl.IsKeyDown(rl.KEY_E)) now |= Button.swap;
+            if (rl.IsKeyDown(rl.KEY_TAB)) now |= Button.swap;
+            if (rl.IsKeyDown(rl.KEY_E)) now |= Button.special;
         }
     }
 
-    const swing = now & ~held & (Button.attack | Button.heavy) != 0;
+    const swing = now & ~held & (Button.attack | Button.heavy | Button.special) != 0;
     held = now;
     latched |= now;
 
@@ -392,8 +416,11 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
         }
     }
 
+    leaving = if (!hosted and now & Button.jump != 0 and finale.skippable()) leaving + dt else 0;
+
+    if (leaving > 0.45 and finale.skip()) match.phase_t = finale.ends;
+
     if (swing) pressed_cut = .of(axes[0], axes[1], cam.way, now);
-    _ = dt;
 }
 
 fn locked() bool {
@@ -430,12 +457,14 @@ pub fn simulate(g: *Game, dt: f32) void {
             continue;
         }
 
+        if (weak) |slot| match.fighters[slot].hp = @min(match.fighters[slot].hp, 1);
+
         for (&match.fighters, 0..) |f, i| {
             yaws[i] = f.yaw;
 
             if (!f.used) continue;
 
-            inputs[i] = if (i != you or auto) brains[i].think(&match, i) else steer();
+            inputs[i] = if (i != you and still) .{} else if (i != you or auto) brains[i].think(&match, i) else steer();
         }
 
         match.step(&inputs, world.pieces);
@@ -541,6 +570,8 @@ fn mirror(g: *Game) void {
 pub fn fallen(slot: u8) f32 {
     const f = &match.fighters[slot];
 
+    if (finale.now != null) return -1;
+
     return if (f.used and f.hp <= 0) f.dead_t else -1;
 }
 
@@ -556,7 +587,7 @@ pub fn view(slot: u8) ?View {
     const ahead = math.flatDir(f.yaw);
     const yaw = turned(slot, k);
 
-    return .{
+    return finale.pose(.{
         .slot = slot,
         .kit = f.kit,
         .act = f.act,
@@ -584,14 +615,68 @@ pub fn view(slot: u8) ?View {
         .alive = f.hp > 0,
         .drive = f.drive,
         .serial = f.serial,
-    };
+    });
+}
+
+fn stage(g: *Game, dt: f32) void {
+    finale.advance(&match, dt, cam.at, cam.look);
+
+    const s = finale.now orelse return;
+
+    swordaudio.finale(&s);
+
+    for (0..2) |i| {
+        const slot: u8 = @intCast(i);
+        const v = view(slot) orelse continue;
+
+        if (slot == you) {
+            g.player.pos = v.pos;
+            g.prev_pos = v.pos;
+            g.yaw = v.yaw;
+
+            continue;
+        }
+
+        const b = &g.bots.items[bodyOf(slot)];
+
+        b.body.pos = v.pos;
+        b.prev = v.pos;
+        b.yaw = v.yaw;
+    }
+}
+
+fn act(g: *Game, e: rules.Event) void {
+    swordanim.event(e);
+    swordfx.event(g, e);
+    swordcloth.event(e);
+    swordaudio.event(e);
+}
+
+fn blows(g: *Game) void {
+    const s = if (finale.now) |*n| n else return;
+
+    const hero = view(s.hero) orelse return;
+    const foe = view(s.foe) orelse return;
+
+    for (finale.blows()) |b| {
+        if (b.kind != .swing and s.crossed(b.t)) act(g, finale.strike(b, hero.pos, foe.pos));
+    }
+
+    for ([_]bool{ true, false }) |side| {
+        if (finale.beat(side)) |e| act(g, e);
+    }
 }
 
 pub fn update(g: *Game, dt: f32) void {
-    swordanim.update(g, dt);
+    stage(g, dt);
+    blows(g);
+
+    const flow = dt * finale.pace();
+
+    swordanim.update(g, flow);
     swordaudio.update();
-    swordcloth.advance(dt);
-    swordfx.update(g, dt);
+    swordcloth.advance(flow);
+    swordfx.update(g, flow);
 
     note.life = @max(0, note.life - dt);
     hits_left = @max(0, hits_left - dt);
@@ -644,11 +729,11 @@ fn stand(me: Vec3, him: ?Vec3, lean: f32) Stand {
     const close = 1 - soft((gap - 1.2) / 3.6);
     const angle = (0.46 + 0.83 * close) * lean + cam.orbit[0];
     const back = math.flatDir(cam.way + std.math.pi + angle);
-    const far = 2.55 + 0.27 * @min(gap, 7) + 0.12 * close;
+    const far = 2.55 + 0.27 * @min(gap, 7) + 0.12 * close + 0.75 * cam.wide;
     const lift = 0.06 - cam.orbit[1] * 1.6 + 0.08 * @min(gap, 6) + 0.2 * close;
     const offset = back.scale(far).add(.{ .y = lift });
 
-    return .{ .way = offset.normalize(), .far = offset.length(), .look = me.lerp(foe, 0.5).add(.{ .y = 1.06 }), .pivot = pivot };
+    return .{ .way = offset.normalize(), .far = offset.length(), .look = me.lerp(foe, 0.5).add(.{ .y = 1.06 - 0.34 * cam.wide }), .pivot = pivot };
 }
 
 fn endShot(start: Stand, k: f32, t: f32) Stand {
@@ -729,6 +814,10 @@ fn film(g: *const Game, dt: f32) void {
 
     cam.lean += (cam.side - cam.lean) * ease(4.5, dt);
 
+    const wide: f32 = if (f.act == .slam) 1 else if (f.act.special()) 0.5 else 0;
+
+    cam.wide += (wide - cam.wide) * ease(if (wide > cam.wide) 6 else 2.2, dt);
+
     const s = endShot(stand(me, him, cam.lean), k, show);
     const open = openTo(s.pivot, s.way, s.far) / s.far;
 
@@ -760,11 +849,35 @@ pub fn firstPerson() bool {
 
 const tall: f32 = 44;
 
+var side_view: ?[2]f32 = null;
+var still = false;
+var weak: ?u8 = null;
+
 pub fn camera(g: *const Game) ?game_mod.View {
     if (!on or !cam.ready) return null;
 
     const eye = g.player.pos.add(.{ .y = movement.eye_height });
+
+    if (side_view) |spec| if (view(you)) |me| {
+        const at = me.pos.add(.{ .y = 0.95 });
+        const forward = math.lookDir(spec[0], -0.12);
+        const right = forward.cross(math.up).normalize();
+        return .{ .eye = eye, .forward = forward, .right = right, .up = right.cross(forward), .muzzle = eye, .poise = eye, .steady = forward, .shoulder = at.sub(forward.scale(spec[1])).sub(eye), .shoulder_distance = spec[1], .shoulder_frame = 1 };
+    };
+
     const kick = swordfx.kick(g);
+    if (finale.lens()) |l| {
+        const open = openTo(l.look, l.at.sub(l.look).normalize(), l.at.distance(l.look));
+        const at = l.look.add(l.at.sub(l.look).normalize().scale(open));
+        const ahead = l.look.sub(at).normalize();
+        const forward = math.lookDir(std.math.atan2(ahead.x, ahead.z) + kick.yaw * 0.6, std.math.asin(std.math.clamp(ahead.y, -1, 1)) + kick.pitch * 0.6);
+        const flat = forward.cross(math.up).normalize();
+        const right = flat.add(flat.cross(forward).scale(kick.roll)).normalize();
+        const shoulder = at.sub(eye);
+
+        return .{ .eye = eye, .forward = forward, .right = right, .up = right.cross(forward), .muzzle = eye, .poise = eye, .steady = forward, .shoulder = shoulder, .shoulder_distance = @max(1.5, shoulder.length()), .shoulder_frame = 1, .shoulder_width = thirdcam.widthFor(l.tall, @as(f32, @floatFromInt(rl.GetScreenWidth())) / @as(f32, @floatFromInt(@max(1, rl.GetScreenHeight())))) };
+    }
+
     if (firstPerson()) {
         const me = view(you) orelse return null;
         const at = me.pos.add(.{ .y = movement.eye_height });
@@ -807,11 +920,20 @@ pub fn env() void {
     brawl = std.mem.eql(u8, std.mem.sliceTo(raw, 0), "brawl");
     auto = std.c.getenv("DF_SWORDAUTO") != null;
     if (std.c.getenv("DF_SWORD_FIRST") != null) settings.sword_first = true;
+    still = std.c.getenv("DF_SWORDSTILL") != null;
+    if (std.c.getenv("DF_SWORDWEAK")) |l| weak = @min(std.fmt.parseInt(u8, std.mem.sliceTo(l, 0), 10) catch 1, 1);
+    if (std.c.getenv("DF_SWORDSIDE")) |l| {
+        var part = std.mem.tokenizeScalar(u8, std.mem.sliceTo(l, 0), ':');
+        side_view = .{ std.fmt.parseFloat(f32, part.next() orelse "0") catch 0, std.fmt.parseFloat(f32, part.next() orelse "4") catch 4 };
+    }
 
     if (std.c.getenv("DF_SWORDLEVEL")) |l| level = std.meta.stringToEnum(swordbot.Level, std.mem.sliceTo(l, 0)) orelse level;
     if (std.c.getenv("DF_SWORDKIT")) |l| kit = std.meta.stringToEnum(rules.Kit, std.mem.sliceTo(l, 0)) orelse kit;
     const id = if (std.c.getenv("DF_STEEL")) |l| std.fmt.parseInt(u8, std.mem.sliceTo(l, 0), 10) catch 0 else settings.sword_kit;
     selected = rules.Arsenal.resolve(kit, id);
+    const element = if (std.c.getenv("DF_ELEMENT")) |l| std.fmt.parseInt(u8, std.mem.sliceTo(l, 0), 10) catch 0 else settings.sword_elements[selected];
+    selected = rules.Arsenal.dressed(selected, element + 1);
+    if (std.c.getenv("DF_FOE_ELEMENT")) |l| foe_element = std.fmt.parseInt(u8, std.mem.sliceTo(l, 0), 10) catch null;
 }
 
 test "sword controls keep short taps and move with the camera across view changes" {

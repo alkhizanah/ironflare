@@ -17,15 +17,22 @@ PLAY = ("2.08:2.16:L,2.42:2.5:L,2.75:2.83:L,3.10:3.18:L,3.95:4.53:X,"
 AIR = ("1.98:2.42:S,2.03:2.12:_,2.20:2.28:L,2.95:3.15:SH,3.27:3.34:L,"
        "3.65:3.72:L,4.04:4.12:L,4.49:4.56:L,5.42:5.55:SH,5.82:5.91:L,"
        "6.26:6.35:L,6.73:6.84:L,7.20:7.31:L,8.45:8.55:_,8.65:8.73:L")
+MOVES = ("1.90:2.20:W,2.20:2.30:WH,2.30:2.34:W,2.35:2.40:WL,"
+         "3.60:3.80:W,3.80:3.86:WE,4.17:4.23:L,4.50:4.55:L,"
+         "6.00:6.40:W,6.50:6.55:E,"
+         "8.10:8.15:_,8.30:8.35:E")
+SEEDS = {"play": "32", "air": "13", "shield": "34", "auto": "13"}
 CASES = {
-    "play": (PLAY, "normal", "2.32,3.04,3.09,3.17,4.69,4.78,4.90,5.8,6.31,7.35,8.78,9.3",
+    "play": (PLAY, "normal", "2.32,2.40,2.95,3.17,4.69,4.78,5.36,5.78,6.27,7.35,8.78,9.3",
              [" clash ", " perfect ", " hit ", " heavy ", " counter "]),
-    "air": (AIR, "easy", "2.32,3.49,3.87,4.03,4.34,4.47,4.85,5.55,6.1,7.55,9.3",
+    "air": (AIR, "easy", "2.32,3.50,4.12,4.47,4.83,5.55,6.08,6.50,7.02,7.63,9.3",
             [" jumpcut ", " dodge ", " light1 ", " light2 ", " light3 ", " light4 "]),
-    "shield": (None, "hard", "4.62,4.97,5.04,6.23,6.3,6.4,6.52,7.94,9.3",
+    "shield": (None, "hard", "2.17,3.48,4.23,4.85,5.30,5.83,6.27,8.40,9.3",
                [" block 0->1 ", " perfect ", " jumpcut "]),
-    "auto": (None, "hard", "2.45,3.02,3.46,4.30,4.41,4.93,5.45,6.24,7.17,7.84,9.3",
-             [" block ", " perfect ", " finisher "]),
+    "auto": (None, "hard", "2.40,3.02,3.55,4.00,4.53,4.97,5.53,6.24,6.48,7.12,7.84,9.3",
+             [" block ", " perfect ", " broken ", " round 0->255 "]),
+    "moves": (MOVES, "easy", "2.58,2.66,2.75,4.00,4.12,4.45,4.80,6.75,6.90,7.05,8.45,8.70,8.80,9.3",
+              [" hit 0->1 dashcut ", " hit 0->1 risecut ", " land 1->255 aloft ", " hit 0->1 spincut ", " hit 0->1 slam "]),
 }
 
 
@@ -42,11 +49,13 @@ def capture(args, name):
     env.update(DF_SWORD="duel", DF_SWORDKIT="shield" if name == "shield" else "long", DF_SWORDTRACE="1",
                DF_MAP="forest", DF_TOD="midday", DF_SWORDLEVEL=level, DF_MUTE="1",
                DF_TEST="1", DF_GOD="1", DF_HIDDEN="1", DF_WIN="1920x1080",
-               DF_STEP="0.0166667", DF_TEST_SEED="11" if presses else "7",
+               DF_STEP="0.0166667", DF_TEST_SEED=SEEDS.get(name, "11"),
                DF_SNAPS="frame", DF_SNAPAT=times, EGL_PLATFORM="surfaceless",
                XDG_CONFIG_HOME=str(config.parent), XDG_DATA_HOME=str(dest / "data"),
                XDG_STATE_HOME=str(dest / "state"))
     env.update({"DF_PRESS": presses} if presses else {"DF_SWORDAUTO": "1"})
+    if name == "moves":
+        env["DF_SWORDSTILL"] = "1"
     if args.off:
         env["DF_SWORD_NOFX"] = "1"
     trace = dest / "run.log"

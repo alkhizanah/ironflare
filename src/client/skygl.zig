@@ -243,6 +243,10 @@ pub fn set1i(loc: c_int, v: c_int) void {
     call("glUniform1i", .{ loc, v }, fn (c_int, c_int) callconv(.c) void);
 }
 
+pub fn set3(loc: c_int, v: []const [3]f32) void {
+    call("glUniform3fv", .{ loc, @as(c_int, @intCast(v.len)), v.ptr }, fn (c_int, c_int, [*]const [3]f32) callconv(.c) void);
+}
+
 pub fn set4(loc: c_int, v: []const [4]f32) void {
     call("glUniform4fv", .{ loc, @as(c_int, @intCast(v.len)), v.ptr }, fn (c_int, c_int, [*]const [4]f32) callconv(.c) void);
 }

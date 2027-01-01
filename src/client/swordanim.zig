@@ -18,7 +18,8 @@ pub const Blade = struct { hilt: Vec3, tip: Vec3, edge: Vec3 = .{ .y = 1 }, shie
 
 const scale: f32 = 0.95;
 const none = std.math.maxInt(usize);
-const stance_feet = [2]Vec3{ .{ .x = 0.102, .z = 0.18 }, .{ .x = -0.108, .z = -0.19 } };
+const stance_feet = [2]Vec3{ .{ .x = 0.125, .z = 0.225 }, .{ .x = -0.14, .z = -0.25 } };
+const drag: f32 = 0.4;
 const stance_toes = [2]f32{ 0.078, -0.49 };
 const sole: f32 = 0.17;
 const win_wait: f32 = 0.4;
@@ -26,6 +27,9 @@ const torso: f32 = 0.16;
 const arm_room: f32 = 0.34;
 const shield_gap: f32 = 0.09;
 const shield_thick: f32 = 0.07;
+
+const follow = [clips.count]f32{ 1.2, 1.1, 0.98, 0.88, 0.76, 0.7, 0.86, 0.78, 0.7, 0.64, 1.2, 1.2, 1.15, 1.1, 0.86, 0.78, 0.7, 0.64, 1.2, 1.2, 1.15, 1.1 };
+const crouch: f32 = 0.1;
 
 const Body = struct {
     sk: ride.Skeleton = .{},
@@ -42,6 +46,7 @@ const Body = struct {
     clavicles: [2]usize = @splat(0),
     head: usize = 0,
     leg: f32 = 0.82,
+    share: [settle.most]f32 = @splat(0.64),
 };
 
 const Foot = struct {
@@ -119,6 +124,17 @@ const Slot = struct {
     hang: f32 = 0,
     bed: Vec3 = .{ .y = 1 },
     blade: Blade = .{ .hilt = .{}, .tip = .{} },
+    veer: f32 = 0,
+    veer_k: f32 = 16,
+    ready: f32 = 0,
+    raise: f32 = 0,
+    gait: Vec3 = .{},
+    roll: f32 = 0,
+    turn: f32 = 0,
+    chest: f32 = 0,
+    fall: f32 = 0,
+    fall_v: f32 = 0,
+    low: f32 = 0,
 };
 
 const Floor = struct { y: f32, normal: Vec3 };
@@ -218,6 +234,8 @@ pub fn learn(sk: ride.Skeleton, bones: []const rl.BoneInfo, bind: []const rl.Tra
         if (std.mem.eql(u8, name, "DEF-shoulder.L")) body.clavicles[0] = i;
         if (std.mem.eql(u8, name, "DEF-shoulder.R")) body.clavicles[1] = i;
     }
+
+    for (body.bones, follow) |bone, part| body.share[bone] = part;
 
     const curls = [5][3]f32{ .{ 78, 77, 60 }, .{ 78, 77, 60 }, .{ 78, 77, 60 }, .{ 82, 77, 60 }, .{ 11, 25, 60 } };
 
@@ -345,19 +363,26 @@ pub fn event(e: rules.Event) void {
         },
         .hit, .bash, .finisher, .broken => {
             if (e.kind == .hit or e.kind == .finisher) meet(e);
-            if (e.to < slots.len) slots[e.to].struck = switch (e.act) {
-                .light2, .counter, .bash => .hurt_side,
-                .light3, .thrust => .hurt_up,
-                else => .hurt,
-            };
             const away = if (e.by < slots.len and e.to < slots.len) slots[e.to].pos.sub(slots[e.by].pos).normalize() else e.dir;
             const blow = e.dir.scale(0.78).add(away.scale(0.54)).normalize();
 
-            push(e.to, blow, 2.7 + 3.5 * e.strength);
+            if (e.to < slots.len) slots[e.to].struck = reaction(e.to, blow, e.dir.y);
+            push(e.to, blow, 3.6 + 4.4 * e.strength);
         },
-        .land => push(e.by, .{ .y = -1 }, 1.2 + 1.6 * e.strength),
+        .land => if (e.by < slots.len) {
+            slots[e.by].fall_v += 1.7 + 1.9 * clamp01(e.strength);
+        },
         else => {},
     }
+}
+
+fn reaction(slot: u8, blow: Vec3, rise: f32) clips.Id {
+    const b = Basis.yawed(slots[slot].yaw);
+    const across = blow.dot(b.x);
+
+    if (rise > 0.45 or (@abs(across) < 0.3 and blow.dot(b.z) < 0)) return .hurt_up;
+
+    return if (across > 0) .hurt_side else .hurt;
 }
 
 fn touch(slot: u8, at: Vec3, defends: bool, hold: f32) void {
@@ -465,7 +490,7 @@ fn weightOf(slot: u8) f32 {
 }
 
 fn swingTime(v: swordmode.View) f32 {
-    if (!v.act.cuts() or v.act == .jumpcut) return v.t;
+    if (!v.act.cuts() or v.act.leaps()) return v.t;
     const spec = rules.spec(v.kit, v.act);
     const before = v.t < spec.open;
     if (!before and v.t <= spec.close) return v.t;
@@ -479,22 +504,25 @@ fn swingTime(v: swordmode.View) f32 {
 }
 
 fn loadCut(pose: *clips.Pose, v: swordmode.View) void {
-    if (!v.act.cuts() or v.act == .jumpcut) return;
+    if (!v.act.cuts() or v.act.leaps() or v.act == .spincut) return;
     const spec = rules.spec(v.kit, v.act);
     const mass = weightOf(v.slot);
     const prep = smooth(v.t / (spec.open * 0.55)) * (1 - smooth((v.t - spec.open * 0.55) / (spec.open * 0.45)));
     const after = smooth((v.t - spec.close) / 0.089) * (1 - smooth((v.t - spec.close - 0.089) / 0.17));
+    const late = smooth(v.t / (spec.open * 0.7)) * (1 - smooth((v.t - spec.open * 0.7) / (spec.open * 0.3)));
     const weight = prep - 0.6 * after;
+    const chest = late - 0.85 * after;
     const side: f32 = switch (v.act) {
-        .light2, .counter => -1,
-        .thrust, .heavy => 0,
+        .light2, .counter, .dashcut => -1,
+        .thrust, .heavy, .risecut => 0,
         else => 1,
     };
-    const wind = weight * side * (0.048 + 0.075 * mass);
-    pose.hip.y -= (0.018 + 0.028 * mass) * (prep + 0.52 * after);
+    const wind = weight * side * (0.09 + 0.09 * mass);
+    const coil = chest * side * (0.085 + 0.09 * mass);
+    pose.hip.y -= (0.03 + 0.032 * mass) * (prep + 0.52 * after);
     pose.turns[0] = settle.mul(spin(.{ .y = 1 }, -wind), pose.turns[0]);
-    pose.turns[2] = settle.mul(spin(.{ .y = 1 }, wind * 0.62), pose.turns[2]);
-    pose.turns[3] = settle.mul(spin(.{ .x = 1 }, -weight * (0.024 + 0.037 * mass)), pose.turns[3]);
+    pose.turns[2] = settle.mul(spin(.{ .y = 1 }, wind * 0.4 - coil), pose.turns[2]);
+    pose.turns[3] = settle.mul(spin(.{ .x = 1 }, -chest * (0.045 + 0.045 * mass)), pose.turns[3]);
 }
 
 fn choose(v: swordmode.View) ?Choice {
@@ -522,6 +550,11 @@ fn choose(v: swordmode.View) ?Choice {
         .finisher => .{ .id = .finisher, .t = t },
         .finished => .{ .id = .finished, .t = t },
         .fall => if (v.prev == .finished) .{ .id = .finished, .t = v.prev_t + t } else .{ .id = .fall, .t = t },
+        .dashcut => .{ .id = .dashcut, .t = t },
+        .risecut => .{ .id = .risecut, .t = t },
+        .spincut => .{ .id = .spincut, .t = t },
+        .slam => .{ .id = .slam, .t = t },
+        .aloft => .{ .id = .aloft, .t = t },
         .win => .{ .id = styled(v, .win_a), .t = if (t > 1) 1 + @mod(t - 1, 2) else t },
     };
 }
@@ -546,13 +579,13 @@ fn easing(act: rules.Act, from: rules.Act) f32 {
     // outgoing pose and velocity but clear the old follow-through earlier.
     if (act.cuts() and from.cuts()) return 0.036;
     return switch (act) {
-        .idle => if (from == .block) 0.055 else 0.095,
-        .block => 0.03,
-        .blocked, .hurt, .recoil, .stagger, .broken, .finished, .fall => 0.028,
+        .idle => if (from == .block) 0.075 else 0.12,
+        .block => 0.034,
+        .blocked, .hurt, .recoil, .stagger, .broken, .finished, .fall, .aloft => 0.028,
         .counter => 0.03,
         .dodge => 0.03,
         .win => 0.12,
-        .jumpcut => 0.045,
+        .jumpcut, .slam => 0.045,
         else => 0.038,
     };
 }
@@ -633,20 +666,38 @@ fn step(s: *Slot, seen: swordmode.View, dt: f32) void {
     const course = if (speed > 0.4) wrapped(std.math.atan2(flat.x, flat.z) - v.yaw) else 0;
 
     s.face = toward(s.face, if (running) course else 0, if (running) 12 else 20, flow);
+
+    const shown = s.yaw;
+
+    s.veer *= @exp(-s.veer_k * flow);
     s.yaw = v.yaw + s.face;
+
+    if (turned and !fresh) {
+        s.veer = std.math.clamp(wrapped(shown - s.yaw), -1.9, 1.9);
+        s.veer_k = if (v.act.cuts()) @max(20, 5.5 / rules.spec(v.kit, v.act).open) else 13;
+    }
+
+    s.yaw += s.veer;
 
     var pose: clips.Pose = undefined;
 
-    s.hang = if (v.act == .jumpcut and !v.grounded and v.t > 0.195) s.hang + flow + (if (pace == 0 and !v.frozen) dt else 0) else if (v.act == .jumpcut) s.hang else 0;
+    s.hang = if (v.act.leaps() and !v.grounded and v.t > 0.195 and v.t < 0.21) s.hang + flow + (if (pace == 0 and !v.frozen) dt else 0) else if (v.act.leaps() and !v.grounded) s.hang else 0;
 
     if (choose(v)) |c| {
-        if (v.act == .dodge) dodged(v, &pose) else clips.sample(c.id, kit, if (s.hang > 0) @max(c.t, 0.2 + 0.035 * (1 - @exp(-5 * s.hang))) else c.t, c.loop, &pose);
+        if (v.act == .dodge) dodged(v, &pose) else clips.sample(c.id, kit, if (s.hang > 0 and v.act == .jumpcut) @max(c.t, 0.2 + 0.035 * (1 - @exp(-5 * s.hang))) else c.t, c.loop, &pose);
 
-        if (s.hang > 0 and !v.grounded) {
+        if (s.hang > 0 and v.act == .jumpcut and !v.grounded) {
             var other: clips.Pose = undefined;
 
             clips.sample(.stance, kit, 0, true, &other);
             for ([_]usize{ 10, 11, 12, 13, 18, 19, 20, 21 }) |i| pose.turns[i] = clips.between(pose.turns[i], other.turns[i], 0.55 * smooth(s.hang / 0.3));
+        }
+
+        if (v.act == .spincut and v.t > 0.62) {
+            var other: clips.Pose = undefined;
+
+            clips.sample(.stance, kit, s.clock, true, &other);
+            clips.mix(&pose, &other, 0.9 * smooth((v.t - 0.62) / 0.34));
         }
     } else {
         var other: clips.Pose = undefined;
@@ -683,7 +734,7 @@ fn step(s: *Slot, seen: swordmode.View, dt: f32) void {
     }
 
     if (turned and !fresh) {
-        s.moves.capture(&local, body.total, easing(v.act, was));
+        s.moves.capture(&local, body.total, easing(v.act, was), &body.share, if (v.act.cuts()) 6.2 / rules.spec(v.kit, v.act).open else 0);
 
         if (v.act == .recoil) {
             for (s.moves.joints[0..body.total]) |*j| {
@@ -705,6 +756,7 @@ fn step(s: *Slot, seen: swordmode.View, dt: f32) void {
     legs(s, v, &pose, flow);
     if (v.act == .fall or v.act == .finished) restOn(s, v.grounded, flow);
     watch(s, v, flow);
+    if (v.act == .spincut) whirl(s, v.t);
     whip(s, v, flow);
     contact(s, dt, v.frozen, rules.Arsenal.reach(swordmode.steelOf(v.slot)));
     if (v.kit == .long) second(s, pose.second);
@@ -731,9 +783,9 @@ fn outside(s: *const Slot, local: Vec3) Vec3 {
 
 fn sway(s: *Slot, v: swordmode.View, force: Vec3, dt: f32, flow: f32) void {
     const b = Basis.yawed(s.yaw);
-    const goal: Vec3 = if (v.act == .idle or v.act == .block) .{ .x = std.math.clamp(force.dot(b.x) * 0.006, -0.16, 0.16), .z = std.math.clamp(force.dot(b.z) * 0.006, -0.16, 0.16) } else .{};
-    const k: f32 = 210;
-    const c: f32 = 21;
+    const goal: Vec3 = if (v.act == .idle or v.act == .block) .{ .x = std.math.clamp(force.dot(b.x) * 0.0125 + s.vel.dot(b.x) * 0.024, -0.3, 0.3), .z = std.math.clamp(force.dot(b.z) * 0.0125 + s.vel.dot(b.z) * 0.024, -0.3, 0.3) } else .{};
+    const k: f32 = 150;
+    const c: f32 = 17;
     const time = @min(if (v.frozen) dt * 0.35 else @max(flow, dt * 0.35), 0.03);
 
     s.lean_v = s.lean_v.add(goal.sub(s.lean).scale(k * time)).sub(s.lean_v.scale(@min(1, c * time)));
@@ -814,12 +866,14 @@ fn alive(s: *Slot, v: swordmode.View, speed: f32, flow: f32) void {
         ride.turn(&body.sk, joints, body.sk.spine2, back);
     }
 
+    weigh(s, v, waits, flow);
+
     if (s.calm < 0.01) return;
 
     const t = s.clock + seat * 1.7;
     const w = s.calm;
-    const side = 0.024 * @sin(t * 1.25) + 0.010 * @sin(t * 2.7 + 0.7);
-    const fore = 0.018 * @sin(t * 0.9 + 1.9);
+    const side = 0.03 * @sin(t * 1.25) + 0.010 * @sin(t * 2.7 + 0.7);
+    const fore = 0.022 * @sin(t * 0.9 + 1.9);
     const shift: Vec3 = .{ .x = (side + s.shuffled.x * 0.7) * w, .y = (-0.011 + 0.011 * @cos(t * 2.5)) * w, .z = (fore + s.shuffled.z * 0.7) * w };
     const joints = s.joints[0..body.total];
     const sk = &body.sk;
@@ -829,9 +883,96 @@ fn alive(s: *Slot, v: swordmode.View, speed: f32, flow: f32) void {
     const breath = @sin(t * 2.2);
 
     ride.turn(sk, joints, sk.spine1, settle.mul(spin(.{ .y = 1 }, 0.05 * w * @sin(t * 0.8)), spin(.{ .z = 1 }, side * 1.1 * w)));
-    ride.turn(sk, joints, sk.spine2, spin(.{ .x = 1 }, (0.012 - 0.024 * breath) * w));
+    ride.turn(sk, joints, sk.spine2, spin(.{ .x = 1 }, (0.012 - 0.036 * breath) * w));
 
-    for (body.clavicles, [2]f32{ 1, -1 }) |bone, way| ride.turn(sk, joints, bone, spin(.{ .z = 1 }, way * 0.035 * breath * w));
+    for (body.clavicles, [2]f32{ 1, -1 }) |bone, way| ride.turn(sk, joints, bone, spin(.{ .z = 1 }, way * 0.05 * breath * w));
+
+    const drift = spin(.{ .x = 0.82, .y = 0.57 }, (0.045 * @sin(t * 2.2 - 0.9) + 0.03 * @sin(t * 0.83 + 2.1)) * w);
+
+    ride.turn(sk, joints, sk.arms[1].root, drift);
+    if (v.kit == .shield) ride.turn(sk, joints, sk.arms[0].root, spin(.{ .x = 1 }, (0.035 * @sin(t * 2.2 - 1.3)) * w));
+}
+
+fn weigh(s: *Slot, v: swordmode.View, waits: bool, flow: f32) void {
+    const joints = s.joints[0..body.total];
+    const sk = &body.sk;
+    const b = Basis.yawed(s.yaw);
+    const treads = waits and s.run < 0.5 and s.foot_w > 0.5;
+    const pace = clamp01(@sqrt(s.vel.x * s.vel.x + s.vel.z * s.vel.z) / 2.6);
+
+    s.ready = toward(s.ready, if (waits) 1 - s.run else 0, if (waits) 9 else 24, flow);
+
+    var shift: Vec3 = .{};
+    var roll: f32 = 0;
+    var turn: f32 = 0;
+
+    if (treads) {
+        for (&s.feet, 0..) |*f, i| {
+            if (f.t >= 1) continue;
+
+            const up = @sin(std.math.pi * f.t);
+            const way: f32 = if (i == 0) -1 else 1;
+
+            shift.y += up;
+            shift.x += way * up;
+            roll += way * up;
+        }
+
+        const split = s.feet[0].at.sub(s.feet[1].at);
+
+        turn = std.math.clamp((split.dot(b.z) - 0.45) * 0.55, -0.34, 0.34) * pace;
+    }
+
+    if (v.act == .aloft and !v.grounded) {
+        const beat = s.clock * 8.5 + seatOf(s);
+
+        ride.turn(sk, joints, sk.hips, settle.mul(spin(.{ .y = 1 }, 0.3 * @sin(v.t * 5)), spin(.{ .x = 1 }, std.math.clamp(s.vel.y * 0.075, -0.55, 0.5))));
+        ride.turn(sk, joints, sk.spine2, spin(.{ .x = 1 }, 0.1 * @sin(beat)));
+
+        for (sk.arms, sk.legs, 0..) |arm, leg, i| {
+            const off: f32 = @floatFromInt(i);
+
+            ride.turn(sk, joints, arm.root, spin(.{ .x = 1 }, 0.32 * @sin(beat + off * 2.2)));
+            ride.turn(sk, joints, leg.root, spin(.{ .x = 1 }, 0.24 * @sin(beat * 0.8 + off * 2.6)));
+        }
+    }
+
+    s.gait = s.gait.lerp(shift, 1 - @exp(-19 * flow));
+    s.roll = toward(s.roll, roll, 17, flow);
+    s.turn = toward(s.turn, turn, 15, flow);
+    s.chest = toward(s.chest, s.turn, 9, flow);
+
+    const steps: usize = @intFromFloat(std.math.clamp(@ceil(flow * 120), 1, 8));
+    const h = @min(flow, 0.066) / @as(f32, @floatFromInt(steps));
+
+    for (0..steps) |_| {
+        s.fall_v += (-150 * s.fall - 17 * s.fall_v) * h;
+        s.fall += s.fall_v * h;
+    }
+
+    const dip = std.math.clamp(s.fall, -0.02, 0.2);
+    const gives: f32 = if (v.act.cuts() and !v.act.leaps()) 0.35 else 1;
+
+    s.low = s.ready * (crouch + 0.03 * pace - 0.036 * s.gait.y * pace) + dip * gives;
+
+    const by: Vec3 = .{ .x = s.gait.x * 0.034 * pace * s.ready, .y = -s.low };
+
+    for (joints) |*j| j.translation = xyz(vec(j.translation).add(by));
+
+    const bend = s.ready * 0.15 + dip * gives * 2.2;
+
+    ride.turn(sk, joints, sk.hips, settle.mul(spin(.{ .y = 1 }, -s.turn * s.ready), spin(.{ .z = 1 }, s.roll * 0.055 * pace * s.ready)));
+    ride.turn(sk, joints, sk.spine1, settle.mul(spin(.{ .y = 1 }, s.chest * 0.85 * s.ready), spin(.{ .x = 1 }, bend * 0.6)));
+    ride.turn(sk, joints, sk.spine2, settle.mul(spin(.{ .y = 1 }, s.chest * 0.75 * s.ready), settle.mul(spin(.{ .z = 1 }, -s.roll * 0.05 * pace * s.ready), spin(.{ .x = 1 }, bend * 0.5))));
+    ride.turn(sk, joints, sk.neck, spin(.{ .x = 1 }, -bend * 0.8));
+
+    s.raise = toward(s.raise, if (v.act == .idle and v.grounded and v.alive) 1 - s.run else 0, if (v.act == .idle) 9 else 26, flow);
+
+    if (s.raise < 0.01) return;
+
+    ride.turn(sk, joints, sk.arms[1].root, settle.mul(spin(.{ .y = 1 }, -0.12 * s.raise), spin(.{ .x = 1 }, -0.42 * s.raise)));
+    ride.turn(sk, joints, sk.arms[1].end, spin(.{ .x = 1 }, 0.2 * s.raise));
+    if (v.kit == .shield) ride.turn(sk, joints, sk.arms[0].root, settle.mul(spin(.{ .y = 1 }, 0.1 * s.raise), spin(.{ .x = 1 }, -0.36 * s.raise)));
 }
 
 fn footwork(s: *Slot, v: swordmode.View, flow: f32, speed: f32, on: bool, switched: bool) void {
@@ -863,7 +1004,7 @@ fn footwork(s: *Slot, v: swordmode.View, flow: f32, speed: f32, on: bool, switch
 
     const pace = clamp01(speed / 3.3);
     const near = clamp01(speed / 1.6);
-    const span = 0.22 - 0.07 * near;
+    const span = 0.24 - 0.045 * near;
     const travel: Vec3 = .{ .x = s.vel.x, .z = s.vel.z };
     var late: [2]f32 = undefined;
 
@@ -891,9 +1032,18 @@ fn footwork(s: *Slot, v: swordmode.View, flow: f32, speed: f32, on: bool, switch
             continue;
         }
 
+        const lag: Vec3 = .{ .x = f.at.x - rest.x, .z = f.at.z - rest.z };
+
+        if (lag.length() > drag) {
+            const held_at = rest.add(lag.scale(drag / lag.length()));
+
+            f.at.x = held_at.x;
+            f.at.z = held_at.z;
+        }
+
         const gap = f.at.sub(rest);
         const off = @sqrt(gap.x * gap.x + gap.z * gap.z);
-        const reach = 0.06 + speed * span * 0.45;
+        const reach = 0.06 + speed * span * 0.44;
         const swung = @abs(wrapped(f.yaw - facing));
         const settled = speed < 0.15 and f.rest > 0.16 and off > 0.035;
         const behind = speed < 0.3 or gap.x * travel.x + gap.z * travel.z < 0;
@@ -916,7 +1066,7 @@ fn footwork(s: *Slot, v: swordmode.View, flow: f32, speed: f32, on: bool, switch
     f.to_yaw = f.yaw;
     f.t = 0;
     f.span = span;
-    f.lift = std.math.clamp(0.025 + late[first] * 0.02 + pace * 0.045, 0.03, 0.10);
+    f.lift = std.math.clamp(0.03 + late[first] * 0.02 + pace * 0.07, 0.035, 0.13);
 }
 
 fn stands(s: *Slot, f: *Foot, at: Vec3, grounded: bool, flow: f32) void {
@@ -979,7 +1129,7 @@ fn legs(s: *Slot, v: swordmode.View, pose: *const clips.Pose, flow: f32) void {
 
     for (sk.legs, &s.feet, 0..) |leg, *f, i| {
         const bind = body.bind[leg.end];
-        const clip = vec(joints[leg.end].translation);
+        const clip = vec(joints[leg.end].translation).add(.{ .y = s.low });
         const shown = outside(s, clip);
         const planted = pose.planted[i] and s.foot_w < 0.5 and !lying;
 
@@ -1082,7 +1232,7 @@ fn watch(s: *Slot, v: swordmode.View, flow: f32) void {
     const heed: f32 = switch (v.act) {
         .idle, .block, .blocked, .charge, .dodge => 1,
         .recoil, .hurt, .bash => 0.6,
-        .stagger, .broken, .finished, .fall => 0,
+        .stagger, .broken, .finished, .fall, .aloft, .spincut => 0,
         else => if (v.act.cuts()) 0.7 else 0,
     };
     var goal: [2]f32 = .{ 0, 0 };
@@ -1294,6 +1444,19 @@ fn glance(s: *Slot, dt: f32, frozen: bool) void {
 
     aimBlade(s, stop.way.lerp(stop.turned, k).normalize(), w);
     moveHand(s, 1, stop.grip.lerp(stop.back, k).sub(palmOf(s.joints[0..body.total], 1).grip).scale(w));
+}
+
+fn whirl(s: *Slot, t: f32) void {
+    const w = smooth((t - 0.1) / 0.16) * (1 - smooth((t - 0.5) / 0.22));
+
+    if (w < 0.01) return;
+
+    const joints = s.joints[0..body.total];
+    const sk = &body.sk;
+
+    ride.turn(sk, joints, sk.spine1, spin(.{ .z = 1 }, -0.13 * w));
+    ride.turn(sk, joints, sk.spine2, spin(.{ .z = 1 }, -0.19 * w));
+    ride.turn(sk, joints, sk.neck, spin(.{ .z = 1 }, 0.16 * w));
 }
 
 fn whip(s: *Slot, v: swordmode.View, flow: f32) void {

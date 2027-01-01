@@ -58,6 +58,7 @@ const sword_sizes = [_]Choice{
 };
 
 const sword_kits = shared.swordroom.Arsenal.names;
+const sword_elements = shared.swordroom.Arsenal.elements;
 
 pub const Kind = enum { fight, tennis, battle, sword };
 
@@ -413,7 +414,7 @@ fn shoot() void {
 
     shot_frames += 1;
 
-    if (shot_frames != 200) return;
+    if (shot_frames < 200 or rl.GetTime() < 6) return;
 
     rlgl.rlDrawRenderBatchActive();
     theme.screenshot(shot);
@@ -590,6 +591,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
         var turn: i32 = 0;
         var level: i32 = 0;
         var guns = false;
+        var forge = false;
 
         cool = @max(0, cool - dt);
 
@@ -602,6 +604,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
         if (rl.IsKeyPressed(rl.KEY_R)) level = -1;
         if (rl.IsKeyPressed(rl.KEY_F)) level = 1;
         if (rl.IsKeyPressed(rl.KEY_G)) guns = true;
+        if (rl.IsKeyPressed(rl.KEY_T)) forge = true;
         if (rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_SPACE)) choose = true;
         if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) back = true;
 
@@ -619,6 +622,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_2)) level = 1;
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) choose = true;
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) guns = true;
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) forge = true;
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) back = true;
 
             if ((@abs(ax) > 0.6 or @abs(ay) > 0.6) and cool == 0) cool = 0.22;
@@ -691,7 +695,7 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
 
         const across: usize = if (rows.len > 4) 2 else 1;
         const lines = (rows.len + across - 1) / across;
-        const row_h = std.math.clamp(@floor((l.list.height - 296 * s) / @as(f32, @floatFromInt(lines))), 50 * s, 66 * s);
+        const row_h = std.math.clamp(@floor((l.list.height - (if (kind == .sword) @as(f32, 392) else 296) * s) / @as(f32, @floatFromInt(lines))), 50 * s, 66 * s);
         const row_gap = 6 * s;
         const row_w = @floor((l.list.width - row_gap * @as(f32, @floatFromInt(across - 1))) / @as(f32, @floatFromInt(across)));
 
@@ -770,12 +774,39 @@ pub fn run(want_kind: Kind, difficulty: *usize, team: *usize, picture: Picture, 
                 if (delta != 0) settings.cycleRacket(delta);
             } else {
                 settings.sword_kit = @intCast(@mod(@as(i32, settings.sword_kit) + delta, @as(i32, sword_kits.len)));
+
+                const element = &settings.sword_elements[settings.sword_kit];
+                const forge_y = gun_y + gun_h + 46 * s;
+
+                if (element.* >= sword_elements.len) element.* = 0;
+
+                section(l.list.x, forge_y, s, "ELEMENT", gun_in.a);
+                if (v.keyed()) _ = frame.keyChip(l.list.x + 88 * s, forge_y - 20 * s, s, if (theme.pad_live) "Y" else "T", kit.navy, gun_in.a);
+
+                var turned: i32 = @intFromBool(forge);
+
+                for ([_][:0]const u8{ "<", sword_elements[element.*], ">" }, 0..) |name, i| {
+                    const x = switch (i) {
+                        0 => gun_r.x,
+                        1 => gun_r.x + arrow + tab_gap,
+                        else => gun_r.x + gun_r.width - arrow,
+                    };
+                    const box = rl.Rectangle{ .x = x, .y = gun_r.y + forge_y - gun_y, .width = if (i == 1) width else arrow, .height = gun_h };
+                    const feel = theme.touched(theme.tag("match-element", i), kit.hit(box), kit.hovering(box));
+
+                    if (feel.click) turned = if (i == 0) -1 else 1;
+
+                    frame.tab(box, s, name, .{ .on = i == 1, .hover = feel.lit > 0.15 }, gun_in.a);
+                }
+
+                element.* = @intCast(@mod(@as(i32, element.*) + turned, @as(i32, sword_elements.len)));
             }
         }
 
-        const play_h = std.math.clamp(l.list.y + l.list.height - gun_y - gun_h - 20 * s, 54 * s, 74 * s);
+        const last_y = if (bladed) gun_y + gun_h + 46 * s else gun_y;
+        const play_h = std.math.clamp(l.list.y + l.list.height - last_y - gun_h - 20 * s, 54 * s, 74 * s);
         const grid_end = l.grid.y + l.card_h * @as(f32, @floatFromInt(l.rows)) + l.gap * @as(f32, @floatFromInt(l.rows - 1));
-        const play: rl.Rectangle = .{ .x = l.list.x, .y = @max(gun_y + gun_h + 20 * s, grid_end - play_h), .width = l.list.width, .height = play_h };
+        const play: rl.Rectangle = .{ .x = l.list.x, .y = @max(last_y + gun_h + 20 * s, grid_end - play_h), .width = l.list.width, .height = play_h };
         const play_in = theme.reveal(4);
         const play_r = play_in.move(play);
         const play_feel = theme.touched(theme.tag("match-play", 0), kit.hit(play_r), kit.hovering(play_r));

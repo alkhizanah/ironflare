@@ -3,6 +3,7 @@ const shared = @import("shared");
 const audio = @import("audio.zig");
 const anim = @import("swordanim.zig");
 const mode = @import("swordmode.zig");
+const ending = @import("finale.zig");
 const room = shared.swordroom;
 const Vec3 = shared.math.Vec3;
 
@@ -53,8 +54,8 @@ const Whoosh = struct {
 
 fn wind(act: room.Act, charge: f32) Whoosh {
     return switch (act) {
-        .heavy, .light4, .finisher => .{ .clip = .sword_heavy_swing, .peak = 0.143, .gain = 0.71 + 0.12 * charge, .pitch = 1 - 0.05 * charge },
-        .thrust, .counter, .jumpcut => .{ .clip = .sword_air, .peak = 0.086, .gain = 0.86, .pitch = if (act == .jumpcut) 0.9 else 1.04 },
+        .heavy, .light4, .finisher, .spincut, .slam => .{ .clip = .sword_heavy_swing, .peak = 0.143, .gain = 0.71 + 0.12 * charge, .pitch = 1 - 0.05 * charge },
+        .thrust, .counter, .jumpcut, .dashcut, .risecut => .{ .clip = .sword_air, .peak = 0.086, .gain = 0.86, .pitch = if (act == .jumpcut) 0.9 else if (act == .risecut) 1.1 else 1.04 },
         else => .{ .clip = .sword_swing, .peak = 0.11, .gain = 0.72, .pitch = if (act == .light2) 1.07 else 1 },
     };
 }
@@ -105,6 +106,15 @@ pub fn update() void {
     }
 }
 
+pub fn finale(s: *const ending.State) void {
+    for (s.script.blows, 0..) |b, i| {
+        const w = wind(b.act, 0);
+
+        if (s.crossed(b.t - w.peak)) audio.cue(w.clip, s.origin, w.gain, w.pitch);
+        if (i + 1 == s.script.blows.len and s.crossed(b.t)) audio.cue(.low_thump, s.origin, 0.55, 0.8);
+    }
+}
+
 pub fn event(e: room.Event) void {
     if (e.kind == .round and e.strength == 0) reset();
     if (e.by >= tracks.len) return;
@@ -116,7 +126,10 @@ pub fn event(e: room.Event) void {
         .step, .slip => {
             if (track.first(e.serial, .dodge, mode.match.frame)) audio.cue(.sword_dodge, e.at, 0.91, 1);
         },
-        .land => track.touch(e.at, true, 0.8 + 0.6 * k),
+        .land => {
+            track.touch(e.at, true, 0.8 + 0.6 * k);
+            if (e.act == .slam) audio.cue(.sword_plant, e.at, 1, 0.7);
+        },
         .clash, .perfect => audio.cue(.sword_parry, e.at, 0.81 + 0.23 * k, if (e.kind == .perfect) 1.06 else 0.96),
         .block => {
             const shield = mode.match.fighters[e.by].kit == .shield;

@@ -1483,15 +1483,18 @@ const badminton_pad = [_]Key{
 };
 
 pub const sword_keys = [_]Key{
-    .{ .k = "LMB", .a = "Cut, hold for heavy" }, .{ .k = "RMB", .a = "Block" },  .{ .k = "Shift", .a = "Dodge" },
-    .{ .k = "Q", .a = "Bash" },                  .{ .k = "Space", .a = "Jump" }, .{ .k = "Tab", .a = "Next opponent" },
-    .{ .k = "WASD", .a = "Move" },               .{ .k = "Esc", .a = "Pause" },
+    .{ .k = "LMB", .a = "Cut, hold for heavy" }, .{ .k = "RMB", .a = "Block" },    .{ .k = "Shift", .a = "Dodge" },
+    .{ .k = "Q", .a = "Bash" },                  .{ .k = "Space", .a = "Jump" },   .{ .k = "Tab", .a = "Next opponent" },
+    .{ .k = "E", .a = "Spin cut" },              .{ .k = "W + E", .a = "Launch" }, .{ .k = "Space, E", .a = "Slam" },
+    .{ .k = "Shift, LMB", .a = "Dash cut" },     .{ .k = "WASD", .a = "Move" },    .{ .k = "Esc", .a = "Pause" },
 };
 
 pub const sword_pad = [_]Key{
-    .{ .k = "RB", .a = "Cut" },           .{ .k = "RT", .a = "Heavy" }, .{ .k = "LB", .a = "Block" },
-    .{ .k = "B", .a = "Dodge" },          .{ .k = "LT", .a = "Bash" },  .{ .k = "A", .a = "Jump" },
-    .{ .k = "R3", .a = "Next opponent" }, .{ .k = "LS", .a = "Move" },  .{ .k = "Start", .a = "Pause" },
+    .{ .k = "RB", .a = "Cut" },         .{ .k = "RT", .a = "Heavy" },         .{ .k = "LB", .a = "Block" },
+    .{ .k = "B", .a = "Dodge" },        .{ .k = "LT", .a = "Bash" },          .{ .k = "A", .a = "Jump" },
+    .{ .k = "Y", .a = "Spin cut" },     .{ .k = "LS + Y", .a = "Launch" },    .{ .k = "A, Y", .a = "Slam" },
+    .{ .k = "B, RB", .a = "Dash cut" }, .{ .k = "R3", .a = "Next opponent" }, .{ .k = "LS", .a = "Move" },
+    .{ .k = "Start", .a = "Pause" },
 };
 
 const wheel_keys = [_]Key{
@@ -1755,10 +1758,10 @@ const court_taps = [_]Tap{
 };
 
 const sword_taps = [_]Tap{
-    tapStick("Move"),                             tapButton(.fire, .knife, "Cut, hold for heavy"),
-    tapButton(.block, .block, "Block"),           tapButton(.dash, .dash, "Dodge"),
-    tapButton(.kick, .hit_left, "Bash"),          tapButton(.jump, .jump, "Jump"),
-    tapButton(.target, .target, "Next opponent"),
+    tapStick("Move"),                                    tapButton(.fire, .knife, "Cut, hold for heavy"),
+    tapButton(.block, .block, "Block"),                  tapButton(.dash, .dash, "Dodge"),
+    tapButton(.kick, .hit_left, "Bash"),                 tapButton(.jump, .jump, "Jump"),
+    tapButton(.spin, .swap, "Spin cut, launch or slam"), tapButton(.target, .target, "Next opponent"),
 };
 
 const sortie_taps = [_]Tap{

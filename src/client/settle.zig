@@ -28,6 +28,8 @@ const Track = struct {
 pub const State = struct {
     joints: [most]Track = @splat(.{}),
     hip: Track = .{},
+    speed: [most]f32 = @splat(1),
+    slowest: f32 = 1,
     shown: [2]Local = undefined,
     known: u8 = 0,
     gap: f32 = 1.0 / 60.0,
@@ -40,7 +42,7 @@ pub const State = struct {
         s.on = false;
     }
 
-    pub fn capture(s: *State, goal: *const Local, count: usize, half: f32) void {
+    pub fn capture(s: *State, goal: *const Local, count: usize, half: f32, share: *const [most]f32, least: f32) void {
         if (s.known == 0) return;
 
         const last = &s.shown[0];
@@ -50,6 +52,12 @@ pub const State = struct {
         s.k = 1.678 / half;
         s.time = 0;
         s.on = true;
+        s.slowest = s.k;
+
+        for (s.speed[0..count], share[0..count]) |*k, part| {
+            k.* = @max(s.k * part, @min(least, s.k * 1.5));
+            s.slowest = @min(s.slowest, k.*);
+        }
 
         for (s.joints[0..count], goal.turns[0..count], last.turns[0..count], before.turns[0..count]) |*t, to, now, old| {
             t.off = vectorOf(mul(now, conj(to)));
@@ -66,7 +74,7 @@ pub const State = struct {
         if (s.on) {
             s.time += dt;
 
-            for (pose.turns[0..count], s.joints[0..count]) |*q, t| q.* = mul(quatOf(t.at(s.k, s.time)), q.*);
+            for (pose.turns[0..count], s.joints[0..count], s.speed[0..count]) |*q, t, k| q.* = mul(quatOf(t.at(k, s.time)), q.*);
 
             const hip = s.hip.at(s.k, s.time);
 
@@ -74,7 +82,7 @@ pub const State = struct {
             pose.hip.y += hip[1];
             pose.hip.z += hip[2];
 
-            if (s.time * s.k > 9) s.on = false;
+            if (s.time * s.slowest > 9) s.on = false;
         }
 
         if (dt <= 0) return;
@@ -186,7 +194,7 @@ test "a captured pose starts where it was and settles on the goal" {
 
     goal.turns = @splat(quatOf(.{ 0, 0, 0 }));
     goal.hip = .{ .x = 0, .y = 0.8, .z = 0 };
-    s.capture(&goal, 4, 0.06);
+    s.capture(&goal, 4, 0.06, &@splat(1), 0);
 
     var now = goal;
 

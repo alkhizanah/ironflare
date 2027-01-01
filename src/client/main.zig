@@ -1381,6 +1381,7 @@ fn pressKeys(controls: *game_mod.Controls, dt: f32) void {
             'G' => controls.turret = true,
             'N' => controls.grenade = true,
             'X' => controls.trick = true,
+            'E' => controls.special = true,
             'V' => controls.third = press_clock - dt < from,
             'Z' => if (press_clock - dt < from) @import("battlescope.zig").toggle(),
             else => {},

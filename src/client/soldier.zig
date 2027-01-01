@@ -2143,6 +2143,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         defer if (crossing > 0) r.hidePerson(0);
 
         r.spotlight(swordmode.active());
+        if (swordmode.active()) r.warmWounds();
 
         const has_jetpack = !g.racing and !@import("battle.zig").active() and !tennis.active() and !swordmode.active() and b.dead < 0 and (b.human or b.body.jetpack) and kit.harness != null;
         const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, rig.looks.len - 1)].card else null;
@@ -2163,10 +2164,10 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             bones = outfit.boneMatrices;
             if (swordmode.active() and r.phase == .main) r.actor_burst = @import("swordfx.zig").lit(pos) orelse @splat(@splat(0));
             if (swords[n]) |slot| {
-                if (r.phase == .main) r.cloth_mark = @import("swordcloth.zig").project(slot);
+                if (r.phase == .main) r.wounds = @import("swordcloth.zig").shown(slot);
             }
             r.drawModel(outfit, world);
-            r.cloth_mark = @splat(@splat(0));
+            r.wounds = null;
             r.actor_burst = @splat(@splat(0));
 
             if (dressed) undress(r);

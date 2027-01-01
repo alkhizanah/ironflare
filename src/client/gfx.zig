@@ -5354,9 +5354,15 @@ const person_cut =
 
 const actor_define = "#version 330\n#define ACTOR\n#define VERTEX_SKY\n#define NO_WINDOW_LIGHT";
 const actor_vs = actor_define ++ lit_vs["#version 330".len..];
-const actor_fs = actor_define ++ lit_fs_head["#version 330".len..] ++ actor_fs_decl ++ person_decl ++ lit_fs_fog ++ actor_fs_surface ++ lit_fs_tint ++ person_cut ++ actor_fs_light;
+const actor_fs = actor_define ++ lit_fs_head["#version 330".len..] ++ actor_fs_decl ++ person_decl ++ lit_fs_fog ++ wound_glsl ++ actor_fs_surface ++ lit_fs_tint ++ person_cut ++ actor_fs_light;
 const actor_relief_fs = "#version 330\n#define ACTOR_RELIEF" ++ actor_fs["#version 330".len..];
 const actor_grain_fs = "#version 330\n#define ACTOR_GRAIN" ++ actor_relief_fs["#version 330".len..];
+const wound_glsl = "\n#ifdef WOUND\n" ++ @embedFile("sworddata/wound.fs") ++ "\n#endif\n";
+const wound_define = "#version 330\n#define WOUND";
+const wounded_fs = wound_define ++ actor_fs["#version 330".len..];
+const wounded_relief_fs = wound_define ++ actor_relief_fs["#version 330".len..];
+const wounded_grain_fs = wound_define ++ actor_grain_fs["#version 330".len..];
+pub const Wounds = [12][4]f32;
 const actor_grain_span: f32 = 760;
 const actor_fs_decl =
     \\uniform vec3 actorKey;
@@ -5364,7 +5370,6 @@ const actor_fs_decl =
     \\uniform vec4 actorLook;
     \\uniform vec4 actorSide;
     \\uniform vec4 actorForm;
-    \\uniform highp vec4 clothMark[3];
     \\
 ;
 const actor_fs_surface =
@@ -5409,6 +5414,11 @@ const actor_fs_surface =
     \\
 ;
 const actor_fs_light =
+    \\#ifdef WOUND
+    \\    vec3 ember = vec3(0.0);
+    \\    float gone = 0.0;
+    \\    for (int k = 0; k < 4; k++) woundOn(k, base, rough, n, ember, gone);
+    \\#endif
     \\    float ndl0 = dot(n, sunDir);
     \\    float ndl = max(ndl0, 0.0);
     \\    float vis = sunShadow(n, ndl, dist);
@@ -5480,17 +5490,9 @@ const actor_fs_light =
     \\        return;
     \\    }
     \\#endif
-    \\    if (clothMark[0].w > 0.0) {
-    \\        highp vec3 q = worldPos - clothMark[0].xyz;
-    \\        vec3 axis = clothMark[1].xyz, outward = clothMark[2].xyz;
-    \\        float taper = max(0.0, 1.0-abs(dot(q,axis))/clothMark[1].w);
-    \\        float d = abs(dot(q,cross(outward,axis)));
-    \\        float depth = abs(dot(q,outward));
-    \\        float a = (1.0-smoothstep(0.0,0.004+0.014*taper,d))*smoothstep(0.0,0.24,taper);
-    \\        a *= (1.0-smoothstep(0.045,0.103,depth))*smoothstep(-0.1,0.4,dot(n,outward));
-    \\        a *= smoothstep(0.0,0.233,clothMark[0].w);
-    \\        lin = mix(lin,mix(vec3(0.27,0.010,0.024),vec3(0.78,0.10,0.11),a*a),0.68*a);
-    \\    }
+    \\#ifdef WOUND
+    \\    lin = lin * (1.0 - gone) + ember;
+    \\#endif
     \\    finalColor = vec4(airFog(finish(lin, 0.85), dist), 1.0);
     \\}
 ;
@@ -8770,7 +8772,7 @@ fn softShadows() bool {
 const Scenery = struct {
     mode: SceneryMode,
     hands: ?HandProgram,
-    actors: [3]?ActorProgram,
+    actors: [6]?ActorProgram,
     gun_programs: [3]?GunProgram,
     car_programs: [car_program_count]?CarShader = @splat(null),
     leaf_programs: [leaf_program_count]InstProgram,
@@ -8864,7 +8866,7 @@ const Scenery = struct {
         return .{
             .mode = mode,
             .hands = if (assets.mobile) HandProgram.init(mode) else null,
-            .actors = .{ ActorProgram.init(actor_fs, mode), ActorProgram.init(actor_relief_fs, mode), ActorProgram.init(actor_grain_fs, mode) },
+            .actors = .{ ActorProgram.init(actor_fs, mode), ActorProgram.init(actor_relief_fs, mode), ActorProgram.init(actor_grain_fs, mode), null, null, null },
             .gun_programs = if (assets.mobile) .{
                 GunProgram.init(vm_cutout, mode),
                 GunProgram.init(vm_open, mode),
@@ -10177,7 +10179,6 @@ const ActorProgram = struct {
     ready: bool = false,
     burst: [2][3]f32 = @splat(@splat(0)),
     mark_loc: c_int,
-    marked: bool = false,
     hide_loc: c_int,
     last_hide: f32 = 0,
 
@@ -10208,7 +10209,7 @@ const ActorProgram = struct {
             .hide_loc = rl.GetShaderLocation(sh, "personHide"),
             .side = rl.GetShaderLocation(sh, "actorSide"),
             .form = rl.GetShaderLocation(sh, "actorForm"),
-            .mark_loc = rl.GetShaderLocation(sh, "clothMark[0]"),
+            .mark_loc = rl.GetShaderLocation(sh, "wound[0]"),
             .mask = rl.GetShaderLocation(sh, "partMask"),
             .tint = rl.GetShaderLocation(sh, "partTint"),
             .mean = rl.GetShaderLocation(sh, "partMean"),
@@ -11975,7 +11976,7 @@ pub const Renderer = struct {
 
     irr_last: [9][3]f32 = std.mem.zeroes([9][3]f32),
     actor_burst: [2][3]f32 = @splat(@splat(0)),
-    cloth_mark: [3][4]f32 = @splat(@splat(0)),
+    wounds: ?*const Wounds = null,
     person_hide: f32 = 0,
     person_loc: c_int = -2,
     car_look_bound: [car_program_count]?[5]f32 = @splat(null),
@@ -15455,6 +15456,14 @@ pub const Renderer = struct {
         return true;
     }
 
+    pub fn warmWounds(r: *Renderer) void {
+        const sources = .{ wounded_fs, wounded_relief_fs, wounded_grain_fs };
+
+        inline for (sources, 0..) |source, i| {
+            if (r.scenery.actors[i] != null and r.scenery.actors[i + 3] == null) r.scenery.actors[i + 3] = ActorProgram.init(source, r.scenery.mode);
+        }
+    }
+
     fn relightActors(r: *Renderer, gain: f32) void {
         r.fill_gain = gain;
 
@@ -15539,7 +15548,8 @@ pub const Renderer = struct {
         const span = r.actorSpan(transform);
         const strength = if (relief) std.math.clamp((span - 110) / 90, 0, 1) else 0;
         const level: usize = if (strength <= 0) 0 else if (span > actor_grain_span) 2 else 1;
-        const prog = if (r.scenery.actors[level]) |*p| p else return false;
+        const hurt = r.wounds != null and r.scenery.actors[level + 3] != null;
+        const prog = if (r.scenery.actors[if (hurt) level + 3 else level]) |*p| p else return false;
 
         rlgl.rlEnableShader(prog.shader.id);
 
@@ -15563,11 +15573,7 @@ pub const Renderer = struct {
 
         glUniformMatrix4fv(prog.bones, @intCast(count), 0, @ptrCast(&flat));
         litUniform(prog.look, &look, rl.SHADER_UNIFORM_VEC4);
-        const marked = r.cloth_mark[0][3] > 0;
-        if (marked or prog.marked) {
-            rlgl.rlSetUniform(prog.mark_loc, &r.cloth_mark, rl.SHADER_UNIFORM_VEC4, if (marked) 3 else 1);
-            prog.marked = marked;
-        }
+        if (hurt) rlgl.rlSetUniform(prog.mark_loc, r.wounds.?, rl.SHADER_UNIFORM_VEC4, 12);
         if (prog.last_hide != r.person_hide) {
             litUniform(prog.hide_loc, &r.person_hide, rl.SHADER_UNIFORM_FLOAT);
             prog.last_hide = r.person_hide;
@@ -15754,8 +15760,8 @@ pub const Renderer = struct {
         for (0..3) |c| {
             const extra = r.actor_burst[1][c];
 
-            irr[0][c] += extra * 0.24;
-            for (irr[1..4], r.actor_burst[0]) |*row, axis| row[c] += extra * 0.5 * axis;
+            irr[0][c] += extra * 0.36;
+            for (irr[1..4], r.actor_burst[0]) |*row, axis| row[c] += extra * 0.34 * axis;
         }
 
         const down = irrDown(irr);
