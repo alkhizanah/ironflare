@@ -2863,6 +2863,11 @@ pub const Props = struct {
         glColorMask(0, 0, 0, 0);
         rlgl.rlDisableBackfaceCulling();
 
+        const lean = !assets.mobile and @import("strain.zig").modest;
+
+        if (lean) @import("glproc.zig").plainSampling(true);
+        defer if (lean) @import("glproc.zig").plainSampling(false);
+
         for (list) |b| {
             if (!p.cutoutBatch(b)) continue;
 

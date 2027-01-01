@@ -1972,12 +1972,14 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     const deployed = art.marine != null and @max(v.marine.hull, v.marine.front, v.marine.rear) > 0;
     const choice = (if (deployed) ha.marine_lods[wanted] else null) orelse ha.lodAt(wanted) orelse return;
     const level = choice.body;
-    const tiny = (shadow and level == 2) or (if (forcedLod()) |f| f == 3 else px < car_far_px);
+    const lean = chased and strain.modest and !shadow;
+    const tiny = (shadow and level == 2) or (if (forcedLod()) |f| f == 3 else px < if (lean) 14 else car_far_px);
     const leveled = switch (level) {
         0 => ha.body,
         1 => ha.mid orelse ha.body,
         else => (if (!deployed and (tiny or (assets.mobile and !shadow)) and (!assets.mobile or ha.mobile_distant)) ha.distant else null) orelse ha.far orelse ha.mid orelse ha.body,
     };
+    const wheels = if (lean and level > 0 and choice.wheels == .full and ha.wheel_far != null and px < 260) .far else choice.wheels;
     const body = if (assets.mobile and !shadow and small_rival and ha.mobile_distant and level < 2 and px < wholePx()) ha.distant orelse leveled else leveled;
     const whole = ha.distant != null and body.meshes == ha.distant.?.meshes;
 
@@ -2053,7 +2055,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
         const steering = (pose_steer orelse v.steer) * (1 - shared.terrain.smooth(0, 0.12, v.marine.front));
         for ([_]Vec3{ h.front, h.rear }, 0..) |base, axle| {
             const fold = if (axle == 0) v.marine.front else v.marine.rear;
-            const radius = if (choice.wheels == .tyre) base.y else @max(base.y, h.tread[axle]);
+            const radius = if (wheels == .tyre) base.y else @max(base.y, h.tread[axle]);
 
             for ([_]f32{ 1, -1 }, 0..) |side, k| {
                 const upright = if (stance) |s| s.frame[axle * 2 + k] else axle_basis;
@@ -2073,7 +2075,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
                     if (close) mechanism.hub(shell, tilt, spot, base, side, half, fold, if (stance) |s| s.centre[axle * 2 + k] else null);
                 }
 
-                if (choice.wheels == .tyre) {
+                if (wheels == .tyre) {
                     tyreAt(r, spot, fixed, base.y);
                     continue;
                 }
@@ -2096,9 +2098,9 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
             }
         }
 
-        if (choice.wheels != .tyre) {
-            const fw = if (choice.wheels == .full and !choice.compact_front) w else ha.wheel_far.?;
-            const back = if (choice.wheels == .full) ha.rear orelse w else ha.rear_far orelse fw;
+        if (wheels != .tyre) {
+            const fw = if (wheels == .full and !choice.compact_front) w else ha.wheel_far.?;
+            const back = if (wheels == .full) ha.rear orelse w else ha.rear_far orelse fw;
             const rear_maps = if (ha.multi) &ha.shine else if (ha.rear == null) &ha.wheel_shine else &ha.rear_shine;
             const front_maps = if (ha.multi) &ha.shine else &ha.wheel_shine;
 

@@ -2335,6 +2335,9 @@ const lit_fs_frontier_sediment =
     \\    h = (h ^ (h >> 13u)) * 1274126177u;
     \\    return float((h ^ (h >> 16u)) & 1023u) / 1023.0;
     \\}
+    \\#ifdef MODEST
+    \\uniform sampler2D leafGaps;
+    \\#endif
     \\float drift(highp vec2 p) {
     \\    highp vec2 c = floor(p);
     \\    vec2 f = p - c;
@@ -4510,6 +4513,14 @@ const lit_fs_light =
     \\#elif defined(VIEWMODEL_GUN) || defined(HAND_SKIN)
     \\    float heldSun = staticVary(dist);
     \\    float vis = ndl <= 0.0 ? 1.0 : (heldSun <= 0.0 ? 0.0 : min(dynVary(dist), heldSun));
+    \\#elif defined(MODEST) && defined(RACE_RUBBLE) && !defined(FXSW)
+    \\    float fixedSun = 1.0;
+    \\    float movingSun = 1.0;
+    \\    if ((sway > 0.0 ? ndl0 + 0.15 : ndl) > 0.0) {
+    \\        fixedSun = staticVary(dist);
+    \\        if (fixedSun > 0.0 || roadShade > 0.0) movingSun = dynVary(dist);
+    \\    }
+    \\    float vis = min(movingSun, fixedSun);
     \\#else
     \\    float vis = sunShadow(n, sway > 0.0 ? max(ndl0 + 0.15, 0.0) : ndl, dist);
     \\#endif
@@ -4527,14 +4538,21 @@ const lit_fs_light =
     \\            vec2 along = normalize(sunDir.xz + vec2(0.0001));
     \\            highp vec2 q = vec2(dot(p, along) * 0.34, dot(p, vec2(-along.y, along.x)) * 0.62);
     \\#ifdef MODEST
-    \\            float leaves = drift(q) * 0.5 + drift(q * 2.9 + 9.0) * 0.5;
+    \\            float open = textureGrad(leafGaps, q / 64.0, dFdx(q) / 64.0, dFdy(q) / 64.0).r;
     \\#else
     \\            float leaves = drift(q) * 0.42 + drift(q * 2.3 + 9.0) * 0.34 + drift(q * 5.3 + 3.0) * 0.24;
     \\#endif
     \\            float roofed = step(-335.0, p.x) * step(p.x, -172.0) * step(290.0, p.y) * step(p.y, 362.0);
-    \\            gaps = (0.17 + 0.62 * smoothstep(0.46, 0.68, leaves)) * (1.0 - roofed);
+    \\#ifndef MODEST
+    \\            float open = smoothstep(0.46, 0.68, leaves);
+    \\#endif
+    \\            gaps = (0.17 + 0.62 * open) * (1.0 - roofed);
     \\        }
+    \\#if defined(MODEST) && !defined(FXSW)
+    \\        vis = min(mix(gaps, 1.0, fixedSun), mix(0.06, 1.0, movingSun));
+    \\#else
     \\        vis = min(mix(gaps, 1.0, staticVary(dist)), mix(0.06, 1.0, dynVary(dist)));
+    \\#endif
     \\    }
     \\#endif
     \\#ifdef FXSW
@@ -16828,6 +16846,7 @@ fn loadProgram(v: [:0]const u8, f: [:0]const u8) rl.Shader {
     const sh = rl.LoadShaderFromMemory(v, f);
 
     @import("noiselib.zig").attach(sh);
+    @import("leafgaps.zig").attach(sh);
 
     return sh;
 }

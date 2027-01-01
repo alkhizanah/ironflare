@@ -33,6 +33,22 @@ pub fn surfaceAnisotropy(target: c_uint) void {
     if (max_anisotropy.? > 1) proc("glTexParameteri", fn (c_uint, c_uint, c_int) callconv(.c) void)(target, 0x84fe, max_anisotropy.?);
 }
 
+var plain_sampler: c_uint = 0;
+
+pub fn plainSampling(on: bool) void {
+    if (builtin.abi.isAndroid()) return;
+
+    if (on and plain_sampler == 0) {
+        proc("glGenSamplers", fn (c_int, *c_uint) callconv(.c) void)(1, &plain_sampler);
+
+        for ([_][2]c_int{ .{ 0x2801, 0x2703 }, .{ 0x2800, 0x2601 }, .{ 0x2802, 0x2901 }, .{ 0x2803, 0x2901 } }) |pair| {
+            proc("glSamplerParameteri", fn (c_uint, c_uint, c_int) callconv(.c) void)(plain_sampler, @intCast(pair[0]), pair[1]);
+        }
+    }
+
+    proc("glBindSampler", fn (c_uint, c_uint) callconv(.c) void)(0, if (on) plain_sampler else 0);
+}
+
 pub const MipQuery = enum { extension, core, estimate };
 var mip_query: ?MipQuery = null;
 
