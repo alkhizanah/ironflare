@@ -706,6 +706,8 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 
     for (&g.vehicles, 0..) |*v, i| {
         if (!v.alive()) {
+            if (v.wreck > vehicle.wreck_time) continue;
+
             const before = v.wreck;
 
             v.wreck -= dt;
