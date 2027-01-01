@@ -249,6 +249,7 @@ def main():
     parser.add_argument("--map", choices=MAPS)
     parser.add_argument("--key", action="store_true")
     parser.add_argument("--check", action="store_true", help="fail instead of baking missing or stale files")
+    parser.add_argument("--keep", action="store_true", help="use the lighting at hand, even if it is old, and never bake")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--zig", default="zig")
     args = parser.parse_args()
@@ -269,8 +270,13 @@ def main():
     missing = [name for name, key in expected.items() if not valid(name, key)]
     if missing:
         print("Lighting cache miss:", ", ".join(missing), flush=True)
-        if args.check or os.environ.get("IRONFLARE_LIGHTING_READONLY") == "1":
+        if args.keep:
+            print("Using old baked light. Refresh it with: zig build lighting", flush=True)
+            maps = [name for name in maps if (CACHE / name / "manifest.json").is_file()]
+            missing = []
+        elif args.check or os.environ.get("IRONFLARE_LIGHTING_READONLY") == "1":
             sys.exit("Run python3 tools/lighting.py on a Linux bake host or restore lighting-cache/")
+    if missing:
         if not sys.platform.startswith("linux"):
             sys.exit("Generate lighting-cache/ on Linux first. See README.md.")
         if not shutil.which("zstd"):

@@ -42,9 +42,11 @@ On Debian or Ubuntu:
 
 ```sh
 sudo apt install zstd libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libxcursor-dev libxext-dev
-zig build -Drelease -p zig-out
+zig build -p zig-out
 ./zig-out/bin/ironflare
 ```
+
+Install `clang`, `lld` and `llvm` too: the build then spreads the optimiser over every CPU thread, which takes about 30 seconds instead of several minutes. The game runs at the same speed either way. Without them, or with `-Dquick=false`, the standard Zig compiler does the work.
 
 ### Windows
 
@@ -86,11 +88,13 @@ Local builds compress assets lightly to save time. Release builds (`-Drelease-nu
 
 On Linux, the game uses `libturbojpeg.so.0` when available to load weapon textures, menu backgrounds and map previews faster. It falls back to raylib automatically. After the first launch, Ironflare reuses about 3 MiB of generated materials in `$XDG_CACHE_HOME/ironflare/matlib.bin` (normally `~/.cache/ironflare/matlib.bin`). You can safely delete this file.
 
-The first client build runs a hidden Linux desktop client to bake map lighting, reflection probes and ground textures, three maps at a time (`LIGHTING_JOBS` changes that). It uses your X display or, on a headless machine, Xvfb with xauth and Mesa llvmpipe. Software rendering can take much longer. Android also generates ETC2 textures. Use `-Dpython=<path>` to select the interpreter.
+Local builds never bake lighting. They use the baked light at hand and name the maps whose light is older than the map. Refresh those with `zig build lighting`.
 
-Generated lighting lives in the ignored `lighting-cache/` directory. Builds check the inputs and output hashes per map. Changing a map or one of its props rebuilds only the maps that use it. Changing ground textures or the lighting baker rebuilds all of them. Other code changes never trigger a bake. If you change how maps are lit at midday in `gfx.zig`, `render.zig`, `skies.zig` or the shaders, raise `VERSION` in `tools/lighting.py`. Run `python3 tools/lighting.py --map japan` to prepare one map, or `python3 tools/lighting.py --check` to verify all maps without rendering. Use `-Dassets=false` for executable-only desktop builds with an existing install.
+`zig build lighting` runs a hidden Linux desktop client to bake map lighting, reflection probes and ground textures, three maps at a time (`LIGHTING_JOBS` changes that). It uses your X display or, on a headless machine, Xvfb with xauth and Mesa llvmpipe. Software rendering can take much longer. Android also generates ETC2 textures. Use `-Dpython=<path>` to select the interpreter.
 
-Release CI bakes each missing map once on Linux and shares the results across client targets. For a local build on another OS, copy `lighting-cache/` from a Linux build of the same sources first. Linux x86-64 also uses the pinned Pillow wheel to encode full-resolution textures and ships its AVIF decoder with the game. Both Linux and Android use the small package settings by default. Use `-Dcompact=false` for the original desktop image formats and `-Dsmall=false` for quicker local compression. The Linux download must stay under 400 MB and the signed APK under 250 MB, using decimal units. Install `libdeflate-gzip` for release APKs.
+Generated lighting lives in the `lighting-cache/` directory, with input and output hashes per map. Changing a map or one of its props outdates only the maps that use it. Changing ground textures or the lighting baker outdates all of them. Other code changes never do. If you change how maps are lit at midday in `gfx.zig`, `render.zig`, `skies.zig` or the shaders, raise `VERSION` in `tools/lighting.py`. Run `python3 tools/lighting.py --map japan` to prepare one map, or `python3 tools/lighting.py --check` to verify all maps without rendering. Use `-Dassets=false` for executable-only desktop builds with an existing install.
+
+Release CI bakes each missing map once on Linux and shares the results across client targets. For a local build on another OS, copy `lighting-cache/` from a Linux build of the same sources first. Linux x86-64 also uses the pinned Pillow wheel to encode full-resolution textures and ships its AVIF decoder with the game. Releases of both Linux and Android use the small package settings. Use `-Dcompact=false` for the original desktop image formats. The Linux download must stay under 400 MB and the signed APK under 250 MB, using decimal units. Install `libdeflate-gzip` for release APKs.
 
 ## Credits
 

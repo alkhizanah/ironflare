@@ -253,8 +253,9 @@ fn readFloat(bytes: []const u8, offset: usize) f32 {
     return @bitCast(std.mem.readInt(u32, bytes[offset..][0..4], .little));
 }
 
-fn Course(comptime bytes: []const u8) type {
+fn Course(comptime path: []const u8) type {
     return struct {
+        const bytes = @embedFile(path);
         const count = std.mem.readInt(u32, bytes[4..8], .little);
         const width = readFloat(bytes, 12);
         const zones_at = 16 + count * 8 + 11 * 12;
@@ -297,8 +298,8 @@ fn nearestSample(samples: []const api.RouteSample, point: [2]f32) usize {
 }
 
 fn Circuit(comptime tag: []const u8, comptime source: api.Def, comptime venue: Venue) type {
-    const land = Field(@embedFile("circuits/" ++ tag ++ "_field.bin"));
-    const road = Course(@embedFile("circuits/" ++ tag ++ "_course.bin"));
+    const land = Field("circuits/" ++ tag ++ "_field.bin");
+    const road = Course("circuits/" ++ tag ++ "_course.bin");
     const water: f32 = if (venue.coast) -1.5 else venue.lake orelse -12;
     const k = readFloat(@embedFile("circuits/" ++ tag ++ "_field.bin"), 8) / 240;
     const scenery_origin = nearestSample(road.samples[0..], .{ venue.scenery_start[0] * k, venue.scenery_start[1] * k });

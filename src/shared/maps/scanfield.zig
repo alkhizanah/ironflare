@@ -2,8 +2,9 @@ const std = @import("std");
 const api = @import("api.zig");
 const math = @import("../math.zig");
 
-pub fn Field(comptime bytes: []const u8) type {
+pub fn Field(comptime path: []const u8) type {
     return struct {
+        const bytes = @embedFile(path);
         const count: usize = std.mem.readInt(u32, bytes[4..8], .little);
         const half: f32 = @bitCast(std.mem.readInt(u32, bytes[8..12], .little));
         const step: f32 = @bitCast(std.mem.readInt(u32, bytes[12..16], .little));

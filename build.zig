@@ -22,11 +22,19 @@ pub fn build(b: *std.Build) void {
 
     const linux = target.result.os.tag == .linux and target.result.cpu.arch == .x86_64;
     const release_number = b.option(u32, "release-number", "Stable release build number") orelse 0;
+    const quick = b.option(bool, "quick", "Fast local Linux build: parallel optimiser, and only changed asset folders are installed (false: the release pipeline)") orelse
+        (release_number == 0 and linux and target.query.isNative());
+
+    const relight = b.addSystemCommand(&.{ "python3", "tools/lighting.py", "--zig", b.graph.zig_exe });
+
+    relight.setCwd(b.path("."));
+    relight.has_side_effects = true;
+    b.step("lighting", "Bake the lighting of every map that changed (slow, it runs the game)").dependOn(&relight.step);
 
     if (b.option(enum { desktop, android }, "audit-assets", "Prepare loose assets for tools/assetcheck.sh")) |platform| {
         const python = assetPython(b);
         const report = b.addSystemCommand(&.{ python, "-c", "import os, sys; print('audit-assets=' + os.path.abspath(sys.argv[1]))" });
-        report.addDirectoryArg(packAssets(b, if (platform == .desktop and linux and packCompact(b)) "linux" else @tagName(platform), "loose", python));
+        report.addDirectoryArg(packAssets(b, if (platform == .desktop and linux and packCompact(b)) "linux" else @tagName(platform), "loose", python, true));
         report.has_side_effects = true;
         b.getInstallStep().dependOn(&report.step);
         return;
@@ -150,20 +158,25 @@ pub fn build(b: *std.Build) void {
         else => {},
     }
 
-    b.installArtifact(exe);
+    const fast: ?std.Build.LazyPath = if (quick and optimize == .fast and canSplit(b)) quickClient(b, client, raylib_dep, headless) else null;
+    const game = if (fast) |path| &b.addInstallBinFile(path, exe.name).step else &b.addInstallArtifact(exe, .{}).step;
+
+    b.getInstallStep().dependOn(game);
 
     // A clean checkout needs a runnable native client before it has any lighting.
     // Keep this install separate from the target, including Android and cross builds.
     const host = b.step("bake-host", "Install the native lighting baker without generated lighting");
-    host.dependOn(&b.addInstallArtifact(exe, .{
+    host.dependOn(if (fast) |path| &b.addInstallFile(path, b.fmt("bake-host/bin/{s}", .{exe.name})).step else &b.addInstallArtifact(exe, .{
         .dest_dir = .{ .override = .{ .custom = "bake-host/bin" } },
     }).step);
-    installAssets(b, host, packAssets(b, "desktop", "loose", null), "bake-host/share/ironflare");
+    installAssets(b, host, packAssets(b, "desktop", "loose", null, true), "bake-host/share/ironflare");
 
     const with_assets = b.option(bool, "assets", "Pack and install game assets (false: only the executable, run it with the assets already in share/ironflare)") orelse true;
     const mode = packMode(b, linux or release_number != 0);
     const python = assetPython(b);
-    if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, if (linux and !std.mem.eql(u8, mode, "loose") and packCompact(b)) "linux" else "desktop", mode, python), "share/ironflare");
+    const compact = packCompact(b);
+
+    if (with_assets and quick) quickAssets(b) else if (with_assets) installAssets(b, b.getInstallStep(), packAssets(b, if (linux and !std.mem.eql(u8, mode, "loose") and compact) "linux" else "desktop", mode, python, release_number != 0), "share/ironflare");
 
     const match_mod = b.createModule(.{
         .root_source_file = b.path("src/client/botsim.zig"),
@@ -194,10 +207,95 @@ pub fn build(b: *std.Build) void {
     battle_sim.has_side_effects = true;
     b.step("battlesim", "Play whole Battle matches with no window (DF_BATTLESIM=<matches per map>)").dependOn(&battle_sim.step);
 
-    const run = b.addRunArtifact(exe);
+    const run = std.Build.Step.Run.create(b, "run the game");
+
+    run.addFileArg(b.graph.path(.install_prefix, b.fmt("bin/{s}", .{exe.name})));
+    run.has_side_effects = true;
 
     run.step.dependOn(b.getInstallStep());
     b.step("run", "Run the game").dependOn(&run.step);
+}
+
+fn canSplit(b: *std.Build) bool {
+    for ([_][]const u8{ "llvm-split", "clang", "ld.lld" }) |name| {
+        if (b.findProgram(.{ .names = &.{name} }) == null) return false;
+    }
+
+    const said = switch (b.runFallible(&.{ "opt", "--version" }, .{ .stderr_behavior = .ignore })) {
+        .success => |out| out,
+        else => return false,
+    };
+    const tag = "LLVM version ";
+    const at = (std.mem.indexOf(u8, said, tag) orelse return false) + tag.len;
+    const dot = std.mem.indexOfScalarPos(u8, said, at, '.') orelse return false;
+
+    return (std.fmt.parseInt(u32, said[at..dot], 10) catch return false) >= 22;
+}
+
+fn quickClient(b: *std.Build, client: *std.Build.Module, raylib_dep: *std.Build.Dependency, headless: bool) std.Build.LazyPath {
+    const native = b.createModule(.{
+        .target = client.resolved_target,
+        .optimize = client.optimize,
+        .link_libc = true,
+    });
+
+    addZstd(b, native);
+
+    if (headless) native.addCSourceFile(.{ .file = b.path("src/client/offscreen.c") });
+
+    const build_it = b.addSystemCommand(&.{"python3"});
+
+    build_it.setCwd(b.path("."));
+    build_it.addFileArg(b.path("tools/quickbuild.py"));
+    build_it.addArg("--output");
+
+    const game = build_it.addOutputFileArg("game");
+
+    build_it.addArg("--depfile");
+    _ = build_it.addDepFileOutputArg("game.d");
+    build_it.addArgs(&.{ "--sources", "src/client", "--sources", "src/shared" });
+
+    for ([_]*std.Build.Step.Compile{ b.addLibrary(.{ .name = "native", .root_module = native }), raylib_dep.artifact("raylib") }) |lib| {
+        build_it.addPrefixedFileArg("--link=", lib.getEmittedBin());
+    }
+
+    for ([_][]const u8{ "GL", "X11", "Xrandr", "Xinerama", "Xi", "Xcursor" }) |name| build_it.addArg(b.fmt("--link=-l{s}", .{name}));
+
+    if (headless) build_it.addArg("--link=-lglfw");
+
+    build_it.addArgs(&.{ "--", b.graph.zig_exe, "build-exe", "-fstrip", "-Ofast" });
+
+    const names = [_][]const u8{ "shared", "raylib", "rlgl", "raymath", "build_info" };
+
+    for (names) |name| build_it.addArgs(&.{ "--dep", name });
+
+    build_it.addPrefixedFileArg("-Mroot=", client.root_source_file.?);
+
+    for (names) |name| {
+        if (!std.mem.eql(u8, name, "build_info")) build_it.addArg("-Ofast");
+
+        build_it.addPrefixedFileArg(b.fmt("-M{s}=", .{name}), client.import_table.get(name).?.root_source_file.?);
+    }
+
+    build_it.addArgs(&.{ "-lc", "--name", "ironflare" });
+
+    return game;
+}
+
+fn quickAssets(b: *std.Build) void {
+    const sync = b.addSystemCommand(&.{"python3"});
+
+    sync.addFileArg(b.path("tools/quickassets.py"));
+    sync.addArg("--tool");
+    sync.addArtifactArg(assetTool(b).producer.?);
+    sync.addArg("--output");
+    sync.addDirectoryArg(b.graph.path(.install_prefix, "share/ironflare"));
+    sync.has_side_effects = true;
+
+    for (game_assets ++ [_][]const u8{ "flora", "peaks" }) |name| sync.addArgs(&.{ "--folder", name });
+    for ([_][]const u8{ "rock_sandstone_a.jpg", "rock_sandstone_n.jpg", ".etc" }) |name| sync.addArgs(&.{ "--skip", name });
+
+    b.getInstallStep().dependOn(&sync.step);
 }
 
 fn serverExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
@@ -487,7 +585,7 @@ fn installAssets(b: *std.Build, step: *std.Build.Step, source: std.Build.LazyPat
     step.dependOn(&install.step);
 }
 
-fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]const u8) std.Build.LazyPath {
+fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]const u8, strict: bool) std.Build.LazyPath {
     const staged = b.addWriteFiles();
 
     for (game_assets) |name| {
@@ -520,6 +618,8 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
     if (python) |interpreter| {
         const bake = b.addSystemCommand(&.{interpreter});
         bake.addFileArg(b.path("tools/lighting.py"));
+        if (!strict) bake.addArg("--keep");
+
         bake.addArgs(&.{ "--zig", b.graph.zig_exe, "--output" });
         bake.has_side_effects = true;
         _ = staged.addCopyDirectory(bake.addOutputDirectoryArg("lighting"), ".", .{});
@@ -688,7 +788,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode, release_numbe
     pack.addArg(sdk);
     pack.addFileArg(manifest);
     pack.addArtifactArg(lib);
-    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true), assetPython(b)));
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, release_number != 0), assetPython(b), release_number != 0));
     pack.addDirectoryArg(b.path("src/client/android/res"));
     pack.addFileArg(b.path("src/client/android/UpdateProvider.java"));
 

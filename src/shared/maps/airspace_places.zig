@@ -131,13 +131,18 @@ const harbour_strips = blk: {
     break :blk s;
 };
 
+const widest: f32 = 60;
+
 fn settleIn(l: *List, first: usize, b: Block) bool {
     const r = @sqrt(b.hx * b.hx + b.hz * b.hz);
 
-    for (harbour_strips) |t| {
-        const dx = b.x - t.x;
-        const dz = b.z - t.z;
+    for (&harbour_strips) |*t| {
         const far = t.hz + r + 5;
+        const dx = b.x - t.x;
+
+        if (@abs(dx) > far) continue;
+
+        const dz = b.z - t.z;
 
         if (dx * dx + dz * dz > far * far) continue;
         const same = @abs(b.turn[0] * t.turn[0] + b.turn[1] * t.turn[1]);
@@ -147,9 +152,17 @@ fn settleIn(l: *List, first: usize, b: Block) bool {
         if (@abs(dz * t.turn[0] - dx * t.turn[1]) < t.hz + b.hx * cross + b.hz * same) return false;
     }
 
-    for (l.blocks[first..l.n]) |o| {
+    const near = 0.86 * (r + widest) + 2;
+
+    for (l.blocks[first..l.n]) |*o| {
         const dx = b.x - o.x;
+
+        if (@abs(dx) > near) continue;
+
         const dz = b.z - o.z;
+
+        if (@abs(dz) > near) continue;
+
         const gap = 0.86 * (r + @sqrt(o.hx * o.hx + o.hz * o.hz)) + 2;
 
         if (dx * dx + dz * dz < gap * gap) return false;

@@ -3,7 +3,7 @@ const scanfield = @import("scanfield.zig");
 const math = @import("../math.zig");
 const track = @import("roadkit_route.zig");
 
-pub const field = scanfield.Field(@embedFile("roadkit_field.bin"));
+pub const field = scanfield.Field("roadkit_field.bin");
 pub const route = track.route;
 
 pub fn dress(b: *api.Builder, comptime kit: type, items: anytype) void {

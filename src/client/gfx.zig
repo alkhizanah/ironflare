@@ -16852,15 +16852,37 @@ fn replaceAll(comptime src: []const u8, comptime from: []const u8, comptime to: 
     comptime {
         @setEvalBranchQuota(4_000_000);
 
-        var out: []const u8 = "";
-        var rest = src;
+        const at = findText(src, 0, from) orelse return src;
+        const rest = at + from.len;
 
-        while (std.mem.indexOf(u8, rest, from)) |i| {
-            out = out ++ rest[0..i] ++ to;
-            rest = rest[i + from.len ..];
+        if (findText(src, rest, from) == null) return src[0..at] ++ to ++ src[rest..];
+
+        return src[0..at] ++ to ++ replaceAll(src[rest..], from, to);
+    }
+}
+
+fn findText(comptime text: []const u8, comptime start: usize, comptime needle: []const u8) ?usize {
+    comptime {
+        const last = needle.len - 1;
+        var skip: [256]usize = @splat(needle.len);
+
+        for (needle[0..last], 0..) |byte, i| skip[byte] = last - i;
+
+        const jump = skip;
+        var from = start;
+
+        while (from + last < text.len) {
+            const block = text[from..][0..@min(text.len - from, 1024 + needle.len)].*;
+            var at: usize = 0;
+
+            while (at + last < block.len) : (at += jump[block[at + last]]) {
+                if (block[at + last] == needle[last] and std.mem.eql(u8, block[at..][0..needle.len], needle)) return from + at;
+            }
+
+            from += at;
         }
 
-        return out ++ rest;
+        return null;
     }
 }
 
