@@ -37,6 +37,7 @@ const snap_distance: f32 = step_height;
 const coyote_time: f32 = 0.1;
 const jump_buffer: f32 = 0.1;
 const crouch_speed: f32 = 3;
+pub const backward_speed: f32 = 0.88;
 pub const slide_start: f32 = 6.6;
 const slide_stop: f32 = 3.8;
 const slide_boost: f32 = 3;
@@ -67,6 +68,7 @@ pub const kill_y: f32 = -20;
 pub const parkour = @import("parkour.zig");
 pub const Input = struct {
     traversal: bool = false,
+    stick: bool = false,
     walk: bool = false,
     taps: ?*const parkour.Taps = null,
     forward: f32 = 0,
@@ -83,6 +85,10 @@ pub const Input = struct {
     yaw: f32 = 0,
     pitch: f32 = 0,
 };
+
+pub fn backing(input: Input) f32 {
+    return if (input.agile and input.forward < -0.1) backward_speed else 1;
+}
 
 pub const Player = struct {
     parkour: @import("parkour.zig").State = .{},
@@ -490,7 +496,7 @@ fn advance(p: *Player, input: Input, pieces: []const map.Piece, avoid_water: boo
         jumping = p.vel.y > 0;
     } else {
         const speed = if (p.jetpack) jetpack_speed else if (p.low and p.grounded) @min(crouch_speed, input.walk_pace) else if (!input.aiming and input.sprint and input.forward > 0.3) sprint_speed else input.walk_pace;
-        const target = wish.scale(speed);
+        const target = wish.scale(speed * if (p.grounded) backing(input) else 1);
         const accel = if (p.grounded) ground_accel else air_accel;
         jumping = !p.jetpack and (input.jump or p.buffer > 0) and (p.grounded or p.coyote > 0) and p.vel.y <= 0.001;
 
@@ -537,10 +543,7 @@ fn advance(p: *Player, input: Input, pieces: []const map.Piece, avoid_water: boo
     const incoming = p.vel;
     moveHorizontal(p, pieces, true, p.vel.x * dt, avoid_water);
     moveHorizontal(p, pieces, false, p.vel.z * dt, avoid_water);
-    if (v4 and (p.vel.x != incoming.x or p.vel.z != incoming.z)) {
-        p.parkour.takeoff = 0;
-        p.parkour.target = .{};
-    }
+    if (v4) p.parkour.contact = p.vel.sub(incoming).normalize();
     if (p.jetpack or p.walls > 0 or (@max(@abs(p.pos.x), @abs(p.pos.z)) >= terrain.half - radius - skin and terrain.sea() != null)) keepInside(p);
 
     const floor = groundUnder(pieces, p.pos, p.pos.y + step_height);
@@ -608,7 +611,7 @@ fn advance(p: *Player, input: Input, pieces: []const map.Piece, avoid_water: boo
     settle(p, start, was_grounded);
 
     if (p.grounded) {
-        if (v4 and p.parkour.attached()) p.parkour.mode = .ground;
+        if (v4) p.parkour.land();
         p.boost = false;
         if (!p.jetpack) padLaunch(p);
     }
@@ -1302,7 +1305,7 @@ test "parkour: grab, hang, mantle, buffer a jump or queue a superglide" {
 
 test "parkour: no grab under an overhang or when the landing is blocked" {
     for ([_]f32{ -1, 1.1 }) |front| {
-        const roof = map.Piece{ .shape = .{ .box = .{ .min = .{ .x = -2, .y = 43.6, .z = front }, .max = .{ .x = 2, .y = 46, .z = 3 } } } };
+        const roof = map.Piece{ .shape = .{ .box = .{ .min = .{ .x = -2, .y = 43.6, .z = front }, .max = .{ .x = 2, .y = 52, .z = 3 } } } };
         const course = [_]map.Piece{ test_floor, ledge_piece, roof };
         var p = parkLaunch(&course);
         for (0..105) |_| {
@@ -1314,27 +1317,90 @@ test "parkour: no grab under an overhang or when the landing is blocked" {
     }
 }
 
-test "parkour: wall climb budget, slip, bounce and no repeated catch of the same wall" {
+test "parkour: a climb speeds up, falls when released and each face is climbed once per airtime" {
     const course = [_]map.Piece{ test_floor, high_wall };
     var p = parkLaunch(&course);
-    for (0..21) |_| step(&p, park_run, &course);
+
+    for (0..30) |_| step(&p, park_run, &course);
+
     try std.testing.expectEqual(parkour.Mode.climb, p.parkour.mode);
-    for (0..8) |_| step(&p, park_stop, &course);
-    try std.testing.expectEqual(parkour.Mode.slip, p.parkour.mode);
-    try std.testing.expect(p.vel.y == 0);
-    for (0..50) |_| step(&p, park_run, &course);
-    try std.testing.expect(p.parkour.mode == .slip and p.vel.y < 0 and p.vel.y >= -1.46);
-    var drop = p;
-    step(&drop, with(park_run, true, false), &course);
-    try std.testing.expect(!drop.gripping and drop.vel.y < 0);
+    try std.testing.expect(p.vel.y > 3.5 and p.vel.y <= 3.8);
+
+    for (0..9) |_| step(&p, park_stop, &course);
+
+    try std.testing.expectEqual(parkour.Mode.climb, p.parkour.mode);
+    try std.testing.expectApproxEqAbs(@as(f32, 3.8 - 1.5), p.vel.y, 0.05);
+
+    var fall = p;
+
+    step(&fall, with(park_run, true, false), &course);
+    try std.testing.expect(!fall.gripping and fall.vel.y > 2);
+
+    var effort = p;
+    var left: usize = 0;
+
+    while (effort.gripping and left < 90) : (left += 1) step(&effort, park_run, &course);
+
+    try std.testing.expect(left < 60 and !effort.wall_jumped);
+    try std.testing.expectApproxEqAbs(@as(f32, -1.65), effort.vel.z, 0.01);
+    try std.testing.expect(effort.vel.y > 4.5);
+
     step(&p, with(park_run, false, true), &course);
-    try std.testing.expect(p.wall_jumped and p.vel.z < -6 and p.vel.y == 5);
-    for (0..20) |_| step(&p, park_run, &course);
+    try std.testing.expect(p.wall_jumped and p.vel.z < -6);
+
+    for (0..18) |_| step(&p, park_run, &course);
+
     try std.testing.expect(p.vel.z < -6);
+
     p.pos.z = 0.64;
     p.vel = .{};
+    p.parkour.rest = 0;
     step(&p, park_run, &course);
     try std.testing.expect(!p.gripping);
+}
+
+test "parkour: a wall jump is highest just under where the wall was caught" {
+    const course = [_]map.Piece{ test_floor, high_wall };
+
+    for ([_]f32{ -0.8, -0.5, 0, 0.5, 0.8 }, [_]f32{ 2.5, 7, 6, 5, 3 }) |rise, up| {
+        var p = parkLaunch(&course);
+
+        for (0..16) |_| step(&p, park_run, &course);
+
+        try std.testing.expectEqual(parkour.Mode.climb, p.parkour.mode);
+        p.parkour.attach_y = p.pos.y - rise * 0.9999;
+        step(&p, with(park_run, false, true), &course);
+        try std.testing.expectApproxEqAbs(up, p.vel.y, 0.01);
+    }
+}
+
+test "parkour: backing up is slower on foot and never in the air" {
+    const course = [_]map.Piece{test_floor};
+
+    for ([_]bool{ false, true }) |traversal| {
+        for ([_]bool{ false, true }) |walking| {
+            for ([_]f32{ -1, 0, 1 }) |side| {
+                var pace: [2]f32 = undefined;
+
+                for (&pace, [_]f32{ 1, -1 }) |*out, forward| {
+                    var p = onFloor(0);
+
+                    p.pos.x = 0;
+
+                    for (0..60) |_| step(&p, .{ .agile = true, .traversal = traversal, .walk = walking, .forward = forward, .right = side }, &course);
+
+                    out.* = p.vel.flatLength();
+
+                    const before = p.vel.flatLength();
+
+                    step(&p, .{ .agile = true, .traversal = traversal, .walk = walking, .forward = forward, .right = side, .jump = true }, &course);
+                    try std.testing.expectApproxEqAbs(before, p.vel.flatLength(), 0.05);
+                }
+
+                try std.testing.expectApproxEqAbs(backward_speed, pace[1] / pace[0], 0.01);
+            }
+        }
+    }
 }
 
 test "parkour: landing slides carry speed, cooldown and held bunny hops respect fatigue" {
@@ -1366,30 +1432,84 @@ test "parkour: landing slides carry speed, cooldown and held bunny hops respect 
     try std.testing.expect(p.vel.x < speed);
 }
 
-test "parkour: wheel and key taps share the turn budget, reversal preserves momentum" {
+test "parkour: taps after a jump redirect speed without adding any" {
     const course = [_]map.Piece{test_floor};
     var p = onFloor(7);
     var taps = parkour.Taps{};
-    for (0..50) |_| taps.add(.wheel, 0);
+
+    taps.press(.wheel, 0, 0, 0);
+    taps.leap();
+
+    for (0..50) |_| taps.press(.wheel, 0, 0, 0);
+
     try std.testing.expectEqual(@as(u8, 5), taps.count);
-    taps.jump = true;
+
+    var early = p;
     var input = park_stop;
+    var approach = parkour.Taps{};
+
+    approach.press(.wheel, 0, 0, 0);
+    approach.leap();
+    input.taps = &approach;
+    step(&early, input, &course);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), early.vel.z, 0.001);
+
     input.taps = &taps;
     step(&p, input, &course);
     try std.testing.expectApproxEqAbs(@as(f32, 7), p.vel.flatLength(), 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, 14 * std.math.pi / 180.0), std.math.atan2(p.vel.z, p.vel.x), 0.001);
-    input.taps = null;
-    input.right = 1;
-    for (0..10) |_| step(&p, input, &course);
-    try std.testing.expect(p.vel.x < -6.9);
-    try std.testing.expectApproxEqAbs(@as(f32, 7), p.vel.flatLength(), 0.001);
+    try std.testing.expect(p.vel.z > 5);
+
     for (0..24) |_| step(&p, park_stop, &course);
-    input = park_stop;
+
+    const v = p.vel;
+
     taps.jump = false;
-    input.taps = &taps;
-    const v = p.vel.x;
     step(&p, input, &course);
-    try std.testing.expectApproxEqAbs(v, p.vel.x, 0.001);
+    try std.testing.expectApproxEqAbs(v.x, p.vel.x, 0.001);
+    try std.testing.expectApproxEqAbs(v.z, p.vel.z, 0.001);
+}
+
+test "parkour: turning with a held strafe bends the flight and keeps its speed" {
+    const course = [_]map.Piece{test_floor};
+    var p = onFloor(0);
+
+    p.pos.y += 20;
+    p.grounded = false;
+    p.coyote = 0;
+    p.vel = .{ .z = 7 };
+
+    var input = park_stop;
+
+    input.right = -1;
+    step(&p, input, &course);
+
+    const before = p.vel;
+
+    for (0..20) |_| {
+        input.yaw += 0.03;
+        step(&p, input, &course);
+    }
+
+    const turned = std.math.atan2(p.vel.x, p.vel.z) - std.math.atan2(before.x, before.z);
+
+    try std.testing.expect(turned > 0.1 and turned < 0.35);
+    try std.testing.expectApproxEqAbs(before.flatLength(), p.vel.flatLength(), 0.05);
+}
+
+test "parkour: a stick can reverse a strafe in the air without gaining speed" {
+    const course = [_]map.Piece{test_floor};
+    var p = onFloor(7);
+
+    p.pos.y += 20;
+    p.grounded = false;
+    p.coyote = 0;
+
+    for (0..30) |_| {
+        step(&p, .{ .agile = true, .traversal = true, .stick = true, .right = 1 }, &course);
+        try std.testing.expect(p.vel.flatLength() <= 7.001);
+    }
+
+    try std.testing.expect(p.vel.x < -6.5);
 }
 
 test "parkour: jumping onto a rising step stays airborne and wheel lockout uses press time" {

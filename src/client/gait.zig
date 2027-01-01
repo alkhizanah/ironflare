@@ -13,10 +13,10 @@ const smoothing: f32 = 0.05;
 const start_speed: f32 = 0.6;
 const stop_speed: f32 = 0.35;
 const stop_after: f32 = 0.08;
-const walk_below: f32 = 1.9;
-const jog_above: f32 = 2.4;
-const sprint_above: f32 = shared.movement.combat_walk_speed + 1.2;
-const sprint_below: f32 = shared.movement.combat_walk_speed + 0.6;
+const walk_below: f32 = 4.85;
+const jog_above: f32 = 5.1;
+const sprint_above: f32 = shared.movement.combat_walk_speed + 0.8;
+const sprint_below: f32 = shared.movement.combat_walk_speed + 0.5;
 const shift_after: f32 = 0.065;
 const ready_hold: f32 = 1.2;
 const teleport: f32 = 2.5;
@@ -35,6 +35,37 @@ const pivot_time: f32 = 0.42;
 const pivot_cap: f32 = 1.25;
 const pivot_lift: f32 = 0.065;
 const low_rate: f32 = 13;
+
+pub var heavy_landing_threshold: f32 = 3.5;
+const smallest_fall: f32 = 0.25;
+const jump_fall: f32 = 1.4;
+const light_dip: f32 = 0.12;
+const heavy_dip: f32 = 0.46;
+const light_fold: f32 = 0.10;
+const heavy_fold: f32 = 0.62;
+const light_time: f32 = 0.34;
+const heavy_time: f32 = 0.95;
+const air_release: f32 = 16;
+const slide_rate: f32 = 15;
+
+pub const Landing = enum { light, heavy };
+
+pub fn landingFor(fall_height: f32) Landing {
+    return if (fall_height < heavy_landing_threshold) .light else .heavy;
+}
+
+fn absorb(landing: Landing, t: f32) f32 {
+    return switch (landing) {
+        .light => smooth(t / 0.07) * (1 - smooth((t - 0.07) / (light_time - 0.07))),
+        .heavy => smooth(t / 0.11) * (1 - smooth((t - 0.20) / (heavy_time - 0.20))),
+    };
+}
+
+fn smooth(t: f32) f32 {
+    const k = std.math.clamp(t, 0, 1);
+
+    return k * k * (3 - 2 * k);
+}
 
 pub const Move = enum(u8) { stand, walk, jog, sprint };
 
@@ -79,6 +110,14 @@ pub const Gait = struct {
     low_ready: f32 = 0,
     grounded: bool = true,
     falling_fast: bool = false,
+    peak: f32 = 0,
+    landing: Landing = .light,
+    landed: f32 = 10,
+    strength: f32 = 1,
+    dip: f32 = 0,
+    fold: f32 = 0,
+    slope: f32 = 0,
+    slope_goal: f32 = 0,
     low: f32 = 0,
     slide: f32 = 0,
     thrust: f32 = 0,
@@ -140,6 +179,7 @@ pub const Gait = struct {
 
         for (&g.footing, g.footing_goal) |*now, goal| now.* += (goal - now.*) * k;
 
+        g.slope += (g.slope_goal - g.slope) * (1 - @exp(-dt * 14));
         g.drop += (@max(0, -@min(g.footing_goal[0], g.footing_goal[1])) - g.drop) * (1 - @exp(-dt * 14));
     }
 
@@ -160,7 +200,7 @@ pub const Gait = struct {
         if (!g.live or moved.flatLength() > teleport) {
             const clip: Clip = if (s.dead) .death else if (s.grounded) .idle else .jump_loop;
 
-            g.* = .{ .live = true, .stand = if (s.dead or !s.grounded) 0 else 1, .low_ready = if (s.gun and !s.alert and !s.shooting) 1 else 0, .self = g.self, .fall = if (s.dead) g.fall else .{}, .pos = s.pos, .yaw = s.yaw, .grounded = s.grounded, .falling_fast = s.vertical_speed < -landing_speed, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
+            g.* = .{ .live = true, .stand = if (s.dead or !s.grounded) 0 else 1, .low_ready = if (s.gun and !s.alert and !s.shooting) 1 else 0, .self = g.self, .fall = if (s.dead) g.fall else .{}, .pos = s.pos, .peak = s.pos.y, .yaw = s.yaw, .grounded = s.grounded, .falling_fast = s.vertical_speed < -landing_speed, .legs = .{ .clip = clip }, .old_legs = .{ .clip = clip }, .top = .{ .clip = clip }, .old_top = .{ .clip = clip } };
 
             return;
         }
@@ -179,7 +219,8 @@ pub const Gait = struct {
         const settle_low = 1 - @exp(-dt * low_rate);
 
         g.low += (@as(f32, if (s.low and !s.dead) 1 else 0) - g.low) * settle_low;
-        g.slide += (@as(f32, if (s.slide and !s.dead) 1 else 0) - g.slide) * settle_low;
+        g.slide += (@as(f32, if (s.slide and !s.dead) 1 else 0) - g.slide) * (1 - @exp(-dt * slide_rate));
+        g.takeLanding(s, dt);
 
         const thrust: f32 = if (s.flying and !s.dead) 1 else 0;
         // A critically damped spool keeps velocity continuous at ignition
@@ -220,7 +261,7 @@ pub const Gait = struct {
         g.sideways = g.move != .stand and @cos(heading) < (if (g.sideways) @as(f32, 0.77) else 0.64);
         const raised = s.gun and (g.ready > 0 or (!s.local_weapon and g.move != .sprint and g.sideways));
         const act: ?Clip = if (s.dead) .death else if (s.reloading) .reload else if (s.shooting) .shoot else if (raised) .aim else if (s.gun) .idle else null;
-        const legs: Clip = if (s.dead) .death else g.jumpClip(s, lengths) orelse if (g.move != .stand) loco(g.move) else act orelse .idle;
+        const legs: Clip = if (s.dead) .death else g.jumpClip(s, lengths) orelse if (s.slide) .idle else if (g.move != .stand) loco(g.move) else act orelse .idle;
         g.grounded = s.grounded;
         // Physics zeros vertical speed on contact. Remember the preceding
         // descent, including remote actors with position-only vertical motion.
@@ -246,14 +287,49 @@ pub const Gait = struct {
 
         // The landing clip has a stationary crouch. Resume foot placement on
         // contact so the pelvis can absorb the impact while the stride continues.
-        const stepping = movingClip(legs) or (legs == .jump_land and g.move != .stand);
-        g.motion.update(s.pos.x, s.pos.z, s.yaw + g.face, heading, moved.flatLength(), pace, stepping, dt);
+        const stepping = !s.slide and (movingClip(legs) or (legs == .jump_land and g.move != .stand));
+        g.motion.update(s.pos.x, s.pos.z, s.yaw + g.face, heading, moved.flatLength(), pace, g.move == .jog or g.move == .sprint, stepping, dt);
         g.stepLegs(legs, lengths, dt);
         g.stepTop(act orelse legs, lengths, dt, s.local_weapon);
     }
 
     pub fn relaxed(g: *const Gait) f32 {
         return @max(g.low_ready, g.sprint_carry);
+    }
+
+    fn takeLanding(g: *Gait, s: Sight, dt: f32) void {
+        if (s.dead or s.flying) {
+            g.peak = s.pos.y;
+            g.landed = 10;
+        } else if (!s.grounded) {
+            g.peak = if (g.grounded) @max(g.pos.y, s.pos.y) else @max(g.peak, s.pos.y);
+            g.landed = 10;
+        } else if (!g.grounded) {
+            const fall_height = g.peak - s.pos.y;
+
+            if (fall_height > smallest_fall) {
+                g.landing = landingFor(fall_height);
+                g.landed = 0;
+                g.strength = if (g.landing == .heavy) 1 else std.math.clamp(fall_height / jump_fall, 0.35, 1);
+            }
+        }
+
+        if (g.landed > heavy_time) {
+            const k = @exp(-dt * air_release);
+
+            g.dip *= k;
+            g.fold *= k;
+
+            return;
+        }
+
+        g.landed += dt;
+
+        const give = absorb(g.landing, g.landed) * g.strength * (1 - 0.6 * g.low) * (1 - g.slide);
+        const run = 1 - 0.35 * g.motion.weight;
+
+        g.dip = give * run * @as(f32, if (g.landing == .heavy) heavy_dip else light_dip);
+        g.fold = give * run * @as(f32, if (g.landing == .heavy) heavy_fold else light_fold);
     }
 
     fn turnBody(g: *Gait, s: Sight, looking: f32, dt: f32) void {
@@ -377,6 +453,7 @@ pub const Gait = struct {
             return .jump_loop;
         }
 
+        if (s.low) return null;
         if (!g.grounded) return if (g.falling_fast) .jump_land else null;
         if (g.legs.clip == .jump_land and g.legs.time < @min(lengths[@backingInt(Clip.jump_land)], 0.19)) return .jump_land;
 
@@ -503,6 +580,131 @@ test "only a hard descent triggers a standing landing crouch" {
         for (0..6) |_| g.update(s, &lengths, dt);
         try std.testing.expectEqual(if (speed == -8) Clip.jump_land else Clip.idle, g.legs.clip);
         try std.testing.expectEqual(0, g.motion.weight);
+    }
+}
+
+fn landFrom(height: f32, speed: f32) Gait {
+    const lengths: Lengths = @splat(1);
+    const dt: f32 = 1.0 / 60.0;
+    var g: Gait = .{};
+    var s: Sight = .{ .pos = .{ .y = 20 }, .yaw = 0, .dead = false, .reloading = false, .shooting = false, .alert = false, .gun = true };
+
+    for (0..20) |_| {
+        g.update(s, &lengths, dt);
+        s.pos.z += speed * dt;
+    }
+
+    s.grounded = false;
+    s.vertical_speed = 5.3;
+
+    const apex = s.pos.y + 1.43;
+
+    while (true) {
+        s.vertical_speed -= 9.8 * dt;
+        s.pos.y += s.vertical_speed * dt;
+        s.pos.z += speed * dt;
+
+        if (s.vertical_speed < 0 and s.pos.y < apex - height) break;
+
+        g.update(s, &lengths, dt);
+    }
+
+    s.pos.y = apex - height;
+    s.grounded = true;
+    s.vertical_speed = 0;
+
+    for (0..9) |_| {
+        g.update(s, &lengths, dt);
+        s.pos.z += speed * dt;
+    }
+
+    return g;
+}
+
+test "the fall height from the top of the jump picks the landing" {
+    const hop = landFrom(1.43, 0);
+    const ledge = landFrom(heavy_landing_threshold - 0.15, 0);
+    const roof = landFrom(heavy_landing_threshold + 0.15, 0);
+
+    try std.testing.expectEqual(Landing.light, hop.landing);
+    try std.testing.expectEqual(Landing.light, ledge.landing);
+    try std.testing.expectEqual(Landing.heavy, roof.landing);
+    try std.testing.expect(hop.dip > 0.05 and hop.dip < 0.13);
+    try std.testing.expect(roof.dip > hop.dip * 3 and roof.fold > hop.fold * 4);
+    try std.testing.expectEqual(Landing.heavy, landFrom(9, 7).landing);
+}
+
+test "a slide stops the stride and a new jump lets go of the landing" {
+    const lengths: Lengths = @splat(1);
+    const dt: f32 = 1.0 / 60.0;
+    var g = landFrom(8, 7);
+    var s: Sight = .{ .pos = g.pos, .yaw = 0, .dead = false, .reloading = false, .shooting = false, .alert = false, .gun = true, .grounded = false, .vertical_speed = 5 };
+    var last = g.dip;
+
+    try std.testing.expect(last > 0.2);
+
+    for (0..20) |_| {
+        s.pos.y += 5 * dt;
+        g.update(s, &lengths, dt);
+        try std.testing.expect(g.dip <= last and last - g.dip < 0.12);
+        last = g.dip;
+    }
+
+    try std.testing.expect(last < 0.01);
+
+    s.grounded = true;
+    s.low = true;
+    s.slide = true;
+
+    for (0..30) |_| {
+        s.pos.z += 7 * dt;
+        g.update(s, &lengths, dt);
+    }
+
+    try std.testing.expectEqual(Clip.idle, g.legs.clip);
+    try std.testing.expect(g.motion.weight < 0.01 and g.slide > 0.99);
+}
+
+test "landing straight into a slide never plays the landing crouch under it" {
+    const lengths: Lengths = @splat(1);
+    const dt: f32 = 1.0 / 60.0;
+    var g: Gait = .{};
+    var s: Sight = .{ .pos = .{ .y = 5 }, .yaw = 0, .dead = false, .reloading = false, .shooting = false, .alert = false, .gun = true, .grounded = false, .vertical_speed = -6, .low = true };
+
+    for (0..40) |_| {
+        g.update(s, &lengths, dt);
+        s.pos.y -= 6 * dt;
+        s.pos.z += 7 * dt;
+    }
+
+    s.grounded = true;
+    s.slide = true;
+    s.vertical_speed = 0;
+
+    for (0..20) |_| {
+        g.update(s, &lengths, dt);
+        s.pos.z += 7 * dt;
+        try std.testing.expectEqual(Clip.idle, g.legs.clip);
+    }
+
+    try std.testing.expect(g.dip < 0.03);
+}
+
+test "walking and running use their own gait" {
+    const lengths: Lengths = @splat(1);
+    const dt: f32 = 1.0 / 60.0;
+
+    for ([_]f32{ 4.05, 4.6, 6.16, 7 }, [_]Move{ .walk, .walk, .jog, .sprint }) |speed, move| {
+        var g: Gait = .{};
+        var s = localSight(0);
+
+        for (0..60) |_| {
+            g.update(s, &lengths, dt);
+            s.pos.z += speed * dt;
+        }
+
+        try std.testing.expectEqual(move, g.move);
+        try std.testing.expectEqual(@as(f32, if (move == .walk) 0 else 1), g.motion.jog);
     }
 }
 

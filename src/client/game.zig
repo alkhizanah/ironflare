@@ -1287,6 +1287,7 @@ pub const Game = struct {
         var input: movement.Input = .{
             .agile = agile,
             .traversal = v4,
+            .stick = @import("touch.zig").active() or @import("theme.zig").pad_live,
             .walk = c.steady, // Shift or L3, independent of touch auto-sprint.
             .taps = if (v4) &g.move_taps else null,
             .crouch = alive and (c.crouch or g.crouched),

@@ -1131,6 +1131,10 @@ fn turn(b: Basis, axis: Vec3, angle: f32) Basis {
     return .{ .x = spin(b.x, axis, c, s), .y = spin(b.y, axis, c, s), .z = spin(b.z, axis, c, s) };
 }
 
+fn steelBasis(g: *const game_mod.Game, b: game_mod.Bot, slot: usize, body: Basis) Basis {
+    return parry.wielded(g, slot, swordBasis(b, Basis.facing(body.z)));
+}
+
 fn swordBasis(b: game_mod.Bot, base: Basis) Basis {
     var pitch: f32 = 0.9;
     var roll: f32 = 0;
@@ -1211,7 +1215,18 @@ const Posing = struct {
     acts: []const strokes.Act,
     falls: []const ?parachute.Limbs,
     swords: []const ?u8 = &.{},
+    steels: []const ?Steel = &.{},
 };
+
+const Steel = struct { basis: Basis, raised: f32, offset: Vec3 };
+
+fn fistAt(rig: *const Rig, joints: []const rl.Transform) Vec3 {
+    var middle: Vec3 = .{};
+
+    for (rig.sit.hands[1].digits[1]) |joint| middle = middle.add(jointAt(&joints[joint]).scale(1.0 / 3.0));
+
+    return middle;
+}
 
 fn weaponOffset(basis: Basis, point: Vec3) Vec3 {
     return basis.x.scale(point.x).add(basis.y.scale(point.y)).add(basis.z.scale(point.z));
@@ -1242,11 +1257,13 @@ const Loose = struct {
 };
 
 const long_rest: Loose = .{ .hand = .{ .x = -0.10, .y = -0.27, .z = 0.33 }, .yaw = 0.42, .pitch = -0.30 };
-const long_jog: Loose = .{ .hand = .{ .x = -0.10, .y = -0.27, .z = 0.32 }, .yaw = 0.55, .pitch = -0.16 };
-const long_dash: Loose = .{ .hand = .{ .x = -0.20, .y = -0.28, .z = 0.26 }, .yaw = 0.85, .pitch = 0.30 };
+const long_stroll: Loose = .{ .hand = .{ .x = -0.09, .y = -0.39, .z = 0.29 }, .yaw = 0.62, .pitch = -0.34 };
+const long_jog: Loose = .{ .hand = .{ .x = -0.12, .y = -0.37, .z = 0.29 }, .yaw = 0.62, .pitch = -0.04 };
+const long_dash: Loose = .{ .hand = .{ .x = -0.15, .y = -0.37, .z = 0.27 }, .yaw = 0.78, .pitch = 0.10 };
 const short_rest: Loose = .{ .hand = .{ .x = -0.16, .y = -0.16, .z = 0.36 }, .yaw = 0.12, .pitch = -0.35 };
-const short_jog: Loose = .{ .hand = .{ .x = -0.18, .y = -0.16, .z = 0.34 }, .yaw = 0.15, .pitch = -0.20 };
-const short_dash: Loose = .{ .hand = .{ .x = -0.24, .y = -0.16, .z = 0.28 }, .yaw = 0.10, .pitch = 0.45 };
+const short_stroll: Loose = .{ .hand = .{ .x = -0.10, .y = -0.37, .z = 0.30 }, .yaw = 0.22, .pitch = -0.50 };
+const short_jog: Loose = .{ .hand = .{ .x = -0.12, .y = -0.35, .z = 0.30 }, .yaw = 0.22, .pitch = -0.16 };
+const short_dash: Loose = .{ .hand = .{ .x = -0.14, .y = -0.35, .z = 0.28 }, .yaw = 0.24, .pitch = 0.02 };
 const long_cross: Loose = .{ .hand = .{ .x = -0.06, .y = -0.37, .z = 0.31 }, .yaw = 0.55, .pitch = 0.8 };
 const long_low: Loose = .{ .hand = .{ .x = -0.10, .y = -0.27, .z = 0.33 }, .yaw = 0.30, .pitch = -0.78 };
 const long_front: Loose = .{ .hand = .{ .x = -0.12, .y = -0.24, .z = 0.34 }, .yaw = 0.14, .pitch = -0.50 };
@@ -1273,30 +1290,42 @@ fn longRest(self: posture.Self) Loose {
 
 fn looseCarry(walk: *const gait.Gait, stocked: bool) Loose {
     const rest = if (stocked) longRest(walk.self) else short_rest;
+    const stroll = if (stocked) long_stroll else short_stroll;
     const jog = if (stocked) long_jog else short_jog;
     const dash = if (stocked) long_dash else short_dash;
     const cross = if (stocked) long_cross else short_cross;
+    const moving = stroll.mix(jog, walk.motion.jog);
+    const turned = eased(shared.math.clamp01(walk.face / 1.2)) * (1 - walk.motion.weight);
 
-    return rest.mix(jog, walk.motion.weight).mix(dash, walk.sprint_carry).mix(cross, eased(shared.math.clamp01(walk.face / 1.2)));
+    return rest.mix(moving, @max(walk.motion.weight, walk.slide)).mix(dash, walk.sprint_carry * (1 - walk.slide)).mix(cross, turned);
 }
 
-const dash_lean: f32 = 0.34;
-const jog_lean: f32 = 0.09;
+const dash_lean: f32 = 0.22;
+const jog_lean: f32 = 0.10;
+const walk_lean: f32 = 0.02;
+const chest_walk: f32 = 1.35;
+const chest_run: f32 = 1.15;
+const torso_share: f32 = 0.34;
+const head_reach: f32 = 1.22;
 
 fn torsoTurn(walk: *const gait.Gait, loose: f32) f32 {
-    const share = 1 - loose * (0.15 + 0.73 * walk.motion.weight);
+    const share = 1 - loose * (0.15 + (0.85 - torso_share) * walk.motion.weight);
 
     return std.math.clamp(-walk.face * share, -1.3, 1.3);
 }
 
-fn headTurn(walk: *const gait.Gait, loose: f32) f32 {
-    const share = 1 - 0.62 * walk.motion.weight * loose;
+fn headTurn(walk: *const gait.Gait) f32 {
+    return head_reach * std.math.tanh(-walk.face / head_reach * 1.12);
+}
 
-    return std.math.clamp(-walk.face * share, -1.2, 1.2);
+fn counterTurn(walk: *const gait.Gait, loose: f32) f32 {
+    const share = chest_walk + (chest_run - chest_walk) * walk.motion.jog;
+
+    return -walk.motion.twist * walk.motion.weight * (0.35 + (share - 0.35) * loose);
 }
 
 fn carryLean(walk: *const gait.Gait) f32 {
-    return (jog_lean * walk.motion.jog + dash_lean * walk.sprint_carry) * walk.motion.weight;
+    return (walk_lean + jog_lean * walk.motion.jog + dash_lean * walk.sprint_carry) * walk.motion.weight;
 }
 
 fn localCarry(b: game_mod.Bot, walk: *const gait.Gait, aim: ?Vec3, stocked: bool, loose: f32) Basis {
@@ -1305,8 +1334,8 @@ fn localCarry(b: game_mod.Bot, walk: *const gait.Gait, aim: ?Vec3, stocked: bool
     const beat = walk.motion.phase * std.math.tau;
     const rock = walk.motion.weight * (0.4 + 0.6 * walk.motion.jog + 0.8 * running);
     const facing = b.yaw + walk.face;
-    const swing = @sin(beat) * 0.10 * rock;
-    const nod = @cos(beat * 2) * 0.05 * rock;
+    const swing = counterTurn(walk, loose) * 0.9;
+    const nod = @cos(beat * 2) * 0.022 * rock;
     const relaxed = shared.math.lookDir(facing + torsoTurn(walk, loose) * loose + carry.yaw + swing, carry.pitch + b.pitch * 0.35 * (1 - running) + nod);
     const level_aim = shared.math.lookDir(b.yaw, b.pitch);
     const dir = (aim orelse level_aim).lerp(relaxed, loose).normalize();
@@ -1410,8 +1439,8 @@ fn squareUp(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, loo
     const swung = [2]Quat{ joints[sk.arms[0].root].rotation, joints[sk.arms[1].root].rotation };
     const motion = &walk.motion;
     const upright = (Tilt{
-        .yaw = (if (hold) |h| h.chest * (1 - motion.weight * 0.35) else 0) + torsoTurn(walk, loose) - motion.twist * motion.weight * 0.52 * loose,
-        .pitch = lean + chest.pitch * 0.28 + carryLean(walk) * 0.7 + look * 0.42 * @cos(walk.face) + (if (hold) |h| h.lean * (1 - motion.weight * 0.45) else 0) - alive.breath * 0.012,
+        .yaw = (if (hold) |h| h.chest * (1 - motion.weight * 0.35) else 0) + torsoTurn(walk, loose) + counterTurn(walk, loose),
+        .pitch = lean + chest.pitch * 0.28 + carryLean(walk) + walk.fold - slide_back * walk.slide + look * 0.42 * @cos(walk.face) + (if (hold) |h| h.lean * (1 - motion.weight * 0.45) else 0) - alive.breath * 0.012,
         .roll = chest.roll * 0.1 - alive.sway * 0.02 * walk.stand + motion.bank * motion.weight * 0.35,
     }).turned();
     const goal = qmul(walk.sway.tilt(walk.yaw + walk.face), upright);
@@ -1436,7 +1465,7 @@ fn squareUp(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, loo
     }
 
     const gaze = (Tilt{
-        .yaw = headTurn(walk, loose) + (if (hold == null) head.yaw * 0.35 else alive.glance * 0.16),
+        .yaw = headTurn(walk) + (if (hold == null) head.yaw * 0.35 else alive.glance * 0.16),
         .pitch = (if (hold == null) head.pitch * 0.3 else alive.breath * 0.006) + look * 0.6,
         .roll = head.roll * 0.15 + (if (hold) |h| h.tilt else 0),
     }).turned();
@@ -1446,12 +1475,15 @@ fn squareUp(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, loo
 }
 
 const low_sink: f32 = 0.5;
-const slide_sink: f32 = 0.16;
-const slide_lean: f32 = 0.42;
-const slide_feet = [2][3]f32{ .{ 0.13, 0.1, 0.78 }, .{ -0.15, 0.02, 0.36 } };
+const slide_sink: f32 = 0.56;
+const slide_back: f32 = 0.20;
+const slide_ankle = [3]f32{ 0.115, 0.095, -0.17 };
+const slide_toe: f32 = 2.45;
 
 fn sinkOf(walk: *const gait.Gait) f32 {
-    return walk.low * low_sink * (1 - walk.motion.weight * 0.2) + walk.slide * slide_sink + walk.drop;
+    const stood = walk.low * low_sink * (1 - walk.motion.weight * 0.2) + walk.drop + walk.dip;
+
+    return stood + (slide_sink - stood) * walk.slide;
 }
 
 fn stoop(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, size: f32) void {
@@ -1461,15 +1493,22 @@ fn stoop(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, size: 
 
     const bind = rig.model.skeleton.bindPose;
 
-    for (rig.sit.legs, slide_feet, 0..) |leg, reach, i| {
+    for (rig.sit.legs, 0..) |leg, i| {
         const side: f32 = if (i == 0) 1 else -1;
         var ankle = joints[leg.end].translation;
 
         ankle.y += sink + walk.footing[i] * (1 - walk.slide) / scale;
 
-        const out: rl.Vector3 = .{ .x = reach[0] / size, .y = bind[leg.end].translation.y + sink + (reach[1] - reach[2] * @tan(slide_lean) * 0.6) / size, .z = reach[2] / size };
+        const folded: rl.Vector3 = .{ .x = side * slide_ankle[0] / size, .y = sink + slide_ankle[1] / size, .z = slide_ankle[2] / size };
 
-        ride.placeFoot(&rig.sit, joints, i, vlerp(ankle, out, walk.slide), .{ .x = side * 0.32, .y = 0.35 * walk.slide, .z = 1 }, false);
+        ride.placeFoot(&rig.sit, joints, i, vlerp(ankle, folded, walk.slide), .{ .x = side * 0.32, .y = -0.25 * walk.slide, .z = 1 }, false);
+
+        if (walk.slide < 0.005) continue;
+
+        const was = joints[leg.end].rotation;
+        const tucked = qmul(qaxis(1, 0, 0, slide_toe), bind[leg.end].rotation);
+
+        ride.turn(&rig.sit, joints, leg.end, qmul(qnlerp(was, tucked, walk.slide), qconj(was)));
     }
 }
 
@@ -1501,7 +1540,7 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
     const load = carry.reload;
     const reload_weight = if (load) |p| eased(shared.math.clamp01(p.weight)) else carry.swap;
     const socket = if (load) |p| carry.sockets.left.lerp(p.hand, reload_weight) else carry.sockets.left;
-    const twisted = Basis.yawed(torsoTurn(walk, loose));
+    const twisted = Basis.yawed(torsoTurn(walk, loose) + counterTurn(walk, loose));
     const mid = a.lerp(b, 0.5);
     const low = mid.add(weaponOffset(twisted, held.hand));
     var target = mid.add(weaponOffset(carry.basis, bareSeat(carry.class))).lerp(low, loose);
@@ -1511,7 +1550,7 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
         const seat = shoulder_seat.lerp(rest_seat.add(.{ .x = -0.02 * port, .y = -0.13 * port, .z = 0.03 * port }), loose);
         const pad = a.add(weaponOffset(twisted, seat)).add(weaponOffset(carry.basis, carry.sockets.right.sub(stock)).scale(unscale));
 
-        target = pad.lerp(low, @max(walk.sprint_carry, eased(shared.math.clamp01(walk.face / 1.2)) * loose));
+        target = pad.lerp(low, @max(@max(walk.motion.weight, walk.slide), eased(shared.math.clamp01(walk.face / 1.2))) * loose);
     }
 
     target = target.add(carry.offset);
@@ -1531,6 +1570,40 @@ fn applyLocalCarry(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Ga
     const delta = if (load == null) slid.lerp(palms, reload_weight) else slid;
 
     solveCarry(rig, joints, carry.basis, carry.sockets, target, delta, localPoles(loose), false);
+}
+
+const steel_rest: Vec3 = .{ .x = -0.27, .y = -0.36, .z = 0.24 };
+const steel_raised: Vec3 = .{ .x = -0.15, .y = -0.12, .z = 0.40 };
+const free_rest: Vec3 = .{ .x = 0.27, .y = -0.50, .z = 0.05 };
+const free_run: Vec3 = .{ .x = 0.24, .y = -0.34, .z = 0.16 };
+const free_swing: f32 = 0.9;
+
+fn swordRaised(b: game_mod.Bot) f32 {
+    const swing = if (b.swing >= 0) shared.math.clamp01(b.swing / 0.16) * shared.math.clamp01((0.85 - b.swing) / 0.2) else 0;
+    const guard = shared.math.clamp01(b.guard / 0.12);
+
+    return eased(@max(swing, guard));
+}
+
+fn applySteel(rig: *const Rig, joints: []rl.Transform, walk: *const gait.Gait, steel: Steel) void {
+    const sk = &rig.sit;
+    const twisted = Basis.yawed(torsoTurn(walk, 1) + counterTurn(walk, 1));
+    const right = jointAt(&joints[sk.arms[1].root]);
+    const left = jointAt(&joints[sk.arms[0].root]);
+    const mid = right.lerp(left, 0.5);
+    const brisk = @max(walk.motion.jog, walk.sprint_carry) * walk.motion.weight;
+    const sway = walk.motion.twist * walk.motion.weight * free_swing * (1 - walk.slide);
+    const hand = mid.add(weaponOffset(twisted, steel_rest.lerp(steel_raised, steel.raised))).add(steel.offset);
+    const free = mid.add(weaponOffset(twisted, free_rest.lerp(free_run, @max(brisk, walk.slide)).add(.{ .y = @abs(sway) * 0.12, .z = -sway })));
+    const grip = inReach(hand, right, reachLimit(joints, sk.arms[1].root, sk.arms[1].mid, sk.arms[1].end));
+    const loose_hand = inReach(free, left, reachLimit(joints, sk.arms[0].root, sk.arms[0].mid, sk.arms[0].end));
+
+    ride.weaponHand(sk, joints, 1, vector3(grip), vector3(loose_poles.right), vector3(steel.basis.y.neg()), vector3(steel.basis.z.neg()), .firing);
+    ride.hold(sk, joints, 0, vector3(loose_hand), vector3(Vec3{ .x = 0.25, .y = -0.6, .z = -1 }));
+
+    const forearm = jointAt(&joints[sk.arms[0].end]).sub(jointAt(&joints[sk.arms[0].mid])).normalize();
+
+    ride.orientHand(sk, joints, 0, vector3(forearm), vector3(weaponOffset(twisted, .{ .x = -0.35, .y = 0.3, .z = 1 })));
 }
 
 const Poles = struct { right: Vec3, left: Vec3 };
@@ -1619,6 +1692,8 @@ fn pose(job: *const Posing, n: usize) void {
 
         if (carry) |c| {
             applyLocalCarry(rig, joints, walk, c, palms, body);
+        } else if (n < job.steels.len) {
+            if (job.steels[n]) |steel| applySteel(rig, joints, walk, steel);
         }
 
         stoop(rig, joints, walk, body.size);
@@ -1738,7 +1813,7 @@ fn compose(rig: *const Rig, g: *const gait.Gait, out: []rl.Transform, size: f32)
         const hips = out[rig.sit.hips].translation;
         const hip_target: rl.Vector3 = .{
             .x = motion.sway,
-            .y = 0.849 - 0.037 * motion.jog - 0.024 * @abs(motion.heading.lateral) + 0.008 * motion.sprint + motion.bob,
+            .y = 0.832 - 0.020 * motion.jog - 0.024 * @abs(motion.heading.lateral) + 0.008 * motion.sprint + motion.bob,
             .z = -0.056 + motion.lean * 0.075,
         };
         const center = vlerp(hips, hip_target, w);
@@ -1853,6 +1928,8 @@ fn findFooting(g: *const game_mod.Game, walk: *gait.Gait, b: game_mod.Bot, dt: f
     } else if (walk.motion.weight > 0.02 or walk.pos.sub(walk.probed).length() > 0.01) {
         walk.probed = walk.pos;
 
+        if (walk.slide > 0.01) return leanOnSlope(walk, dt);
+
         for (walk.feetAt(), &walk.footing_goal) |foot, *goal| {
             const from = foot.add(.{ .y = 0.55 });
             const hit = movement.raycast(shared.world.pieces, from, .{ .y = -1 }, 1.1);
@@ -1862,6 +1939,24 @@ fn findFooting(g: *const game_mod.Game, walk: *gait.Gait, b: game_mod.Bot, dt: f
         }
     }
 
+    walk.stepFooting(dt);
+}
+
+const slide_probe: f32 = 0.3;
+
+fn leanOnSlope(walk: *gait.Gait, dt: f32) void {
+    const front = shared.math.flatDir(walk.yaw + walk.face).scale(slide_probe);
+    var rise: [2]f32 = undefined;
+
+    for (&rise, [2]Vec3{ front, front.neg() }) |*out, shift| {
+        const from = walk.pos.add(shift).add(.{ .y = 0.55 });
+        const hit = movement.raycast(shared.world.pieces, from, .{ .y = -1 }, 1.1);
+
+        out.* = if (hit) |h| std.math.clamp(from.y - h.t - walk.pos.y, -footing_most, footing_most) else 0;
+    }
+
+    walk.footing_goal = @splat(0);
+    walk.slope_goal = std.math.atan((rise[0] - rise[1]) / (2 * slide_probe));
     walk.stepFooting(dt);
 }
 
@@ -2030,6 +2125,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     var acts: [poses.len]strokes.Act = @splat(.{});
     var falls: [poses.len]?parachute.Limbs = @splat(null);
     var swords: [poses.len]?u8 = @splat(null);
+    var steels: [poses.len]?Steel = @splat(null);
 
     for (shown[0..count], 0..) |i, n| {
         const who = slotBot(g, me, i);
@@ -2051,7 +2147,16 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         pitches[n] = -std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit);
 
-        if (!rig.sit.ok or show_clip != null or shared.weapons.isMelee(shared.weapons.specs[who.weapon])) continue;
+        if (!rig.sit.ok or show_clip != null) continue;
+
+        if (shared.weapons.isMelee(shared.weapons.specs[who.weapon])) {
+            const facing = Basis.yawed(who.yaw + rig.gaits[i % rig.gaits.len].face);
+            const steel = steelBasis(g, who, i, facing);
+
+            if (who.dead < 0 and !racket.used(who.weapon)) steels[n] = .{ .basis = .{ .x = bodyLocal(facing, steel.x), .y = bodyLocal(facing, steel.y), .z = bodyLocal(facing, steel.z) }, .raised = swordRaised(who), .offset = parry.carriedShift(g, i) };
+
+            continue;
+        }
 
         const own = i == g.bots.items.len;
         const slot = i % rig.gaits.len;
@@ -2072,7 +2177,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         };
     }
 
-    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .carries = carries[0..count], .pitches = pitches[0..count], .near = near_enough[0..count], .skin = parallel, .acts = acts[0..count], .falls = falls[0..count], .swords = swords[0..count] }, pose);
+    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .carries = carries[0..count], .pitches = pitches[0..count], .near = near_enough[0..count], .skin = parallel, .acts = acts[0..count], .falls = falls[0..count], .swords = swords[0..count], .steels = steels[0..count] }, pose);
 
     for (shown[0..count], 0..) |i, n| {
         const walk = &rig.gaits[i % rig.gaits.len];
@@ -2102,7 +2207,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             basis = turn(turn(flat, flat.x, pitch * walk.thrust), flat.z, -roll * walk.thrust);
         }
 
-        if (walk.slide > 0.005) basis = turn(basis, flat.x, -slide_lean * walk.slide);
+        if (walk.slide > 0.005) basis = turn(basis, flat.x, -walk.slope * walk.slide);
 
         if (parachute.lean(i)) |leaned| {
             basis = leaned.basis;
@@ -2238,7 +2343,10 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 const forged = r.forged_metal;
                 r.forged_metal = true;
                 defer r.forged_metal = forged;
-                render.drawGunBare(r, models, arts, b.weapon, hand, parry.wielded(g, i, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw + walk.face)))), 1, level == 0);
+                const steel = steelBasis(g, b, i, flat);
+                const fist = place(pos, basis, fistAt(rig, &poses[n].joints), size);
+
+                render.drawGunBare(r, models, arts, b.weapon, fist.sub(weaponOffset(steel, @import("vmhands.zig").hilt(b.weapon))), steel, 1, level == 0);
 
                 continue;
             }

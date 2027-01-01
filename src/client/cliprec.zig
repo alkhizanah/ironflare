@@ -57,6 +57,12 @@ var shoulders: [8]Span = undefined;
 var shoulder_count: usize = 0;
 var turns: [8]Span = undefined;
 var turn_count: usize = 0;
+var ducks: [8]Span = undefined;
+var duck_count: usize = 0;
+var strolls: [8]Span = undefined;
+var stroll_count: usize = 0;
+var lifts: [4]Span = undefined;
+var lift_count: usize = 0;
 var cam: ?[5]f32 = null;
 var bot: ?[3]f32 = null;
 var base_yaw: f32 = 0;
@@ -163,6 +169,18 @@ fn parsePlan(text: []const u8) void {
             'Y' => if (turn_count < turns.len) {
                 turns[turn_count] = span(rest);
                 turn_count += 1;
+            },
+            'C' => if (duck_count < ducks.len) {
+                ducks[duck_count] = span(rest);
+                duck_count += 1;
+            },
+            'K' => if (stroll_count < strolls.len) {
+                strolls[stroll_count] = span(rest);
+                stroll_count += 1;
+            },
+            'X' => if (lift_count < lifts.len) {
+                lifts[lift_count] = span(rest);
+                lift_count += 1;
             },
             'L' => if (load_count < loads.len) {
                 loads[load_count] = std.fmt.parseInt(u32, rest, 10) catch continue;
@@ -277,6 +295,17 @@ pub fn drive(g: *Game, c: *Controls) void {
     if (inside(slows[0..slow_count], f) != null) c.forward = 0.3;
     if (inside(leaps[0..leap_count], f) != null) c.jump = true;
     if (inside(shoulders[0..shoulder_count], f) != null) c.shoulder_aim = true;
+
+    if (inside(ducks[0..duck_count], f) != null) c.crouch = true;
+    if (inside(strolls[0..stroll_count], f) != null) c.steady = true;
+
+    for (lifts[0..lift_count]) |lift| {
+        if (f != lift.from) continue;
+
+        g.player.pos.y += @floatFromInt(lift.to);
+        g.player.grounded = false;
+        g.prev_pos = g.player.pos;
+    }
 
     for (swaps[0..swap_count]) |at| {
         if (f == at) c.cycle = 1;
