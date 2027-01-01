@@ -1201,6 +1201,52 @@ const lit_inst_vs_head =
     \\out mediump vec4 wallIrr;
     \\out mediump vec4 wallBrdf;
     \\#endif
+    \\#ifdef LEAF_VERTEX
+    \\uniform vec3 irrSH[9];
+    \\uniform vec4 skyLook;
+    \\uniform vec3 groundXf;
+    \\uniform sampler2D skyBase;
+    \\uniform sampler3D skyVol;
+    \\uniform vec4 lampGrid;
+    \\uniform vec4 sunLight;
+    \\uniform float fogDensity;
+    \\uniform vec3 fogColor;
+    \\uniform vec4 aerial;
+    \\out vec4 leafFill;
+    \\out vec4 leafTurn;
+    \\out vec4 leafAir;
+    \\void leafVertex(vec3 wp) {
+    \\    vec3 n = worldNormal;
+    \\    float seen = 1.0;
+    \\    if (groundXf.z >= 0.5) {
+    \\        vec3 at = wp + n * skyLook.y;
+    \\        vec2 skyUv = (at.xz + groundXf.x) * groundXf.y;
+    \\        float height = at.y - textureLod(skyBase, skyUv, 0.0).r;
+    \\        vec4 s = textureLod(skyVol, vec3(skyUv, sqrt(clamp(height * 0.03125, 0.0, 1.0))), 0.0);
+    \\        seen = mix(1.0, clamp(2.0 * s.r + 3.0 * dot(s.gba - 0.5, n), 0.0, skyLook.w), skyLook.x);
+    \\    }
+    \\    seen = min(mix(max(seen, 0.0), 1.0, lampGrid.w * 0.36), 1.0);
+    \\    vec3 even = irrSH[0] + irrSH[4] * (n.x * n.z) + irrSH[7] * (3.0 * n.y * n.y - 1.0) + irrSH[8] * (n.x * n.x - n.z * n.z);
+    \\    leafFill = vec4((even + 0.3 * irrSH[2] * n.y) * (0.65 * seen), seen);
+    \\    vec3 away = wp - viewPos;
+    \\    float dist = max(length(away), 0.001);
+    \\    float toward = dot(away, sunDir) / dist;
+    \\    leafTurn = vec4((0.3 * (irrSH[1] * n.x + irrSH[3] * n.z) + irrSH[5] * (n.x * n.y) + irrSH[6] * (n.y * n.z)) * (0.65 * seen), toward);
+    \\    leafAir = vec4(fogColor, 0.0);
+    \\    if (dist > sunLight.w) {
+    \\        float dens = fogDensity * 0.55;
+    \\        float cap = 0.85;
+    \\        if (aerial.w > 0.5) {
+    \\            dens *= 0.55 + 1.6 * exp(-max(0.5 * (wp.y + viewPos.y) - aerial.x, 0.0) * aerial.y);
+    \\            cap = 0.95;
+    \\            float s = max(toward, 0.0);
+    \\            s *= s;
+    \\            leafAir.rgb += sunLight.rgb * (s * s) * aerial.z;
+    \\        }
+    \\        leafAir.a = min(1.0 - exp(-(dist - sunLight.w) * dens), cap);
+    \\    }
+    \\}
+    \\#endif
     \\invariant gl_Position;
     \\
 ;
@@ -1377,6 +1423,9 @@ const lit_inst_vs_tail =
     \\#endif
     \\#ifdef LEAN_LEAF
     \\    leanLeaf();
+    \\#endif
+    \\#ifdef LEAF_VERTEX
+    \\    leafVertex(wp);
     \\#endif
     \\    gl_Position = mvp * vec4(wp, 1.0);
     \\}
@@ -1937,9 +1986,10 @@ const light_functions =
     \\uniform highp sampler3D gradedLut;
     \\uniform int gradedReady;
     \\vec3 finish(vec3 rgb, float toeSat) {
-    \\    if (gradedReady == 0 || toeSat <= 0.0) return mapLook(displayTone(rgb, toeSat));
+    \\    if (gradedReady == 0) return mapLook(displayTone(rgb, toeSat));
     \\    vec3 c = clamp(rgb, 0.0, 250.0);
-    \\    return textureLod(gradedLut, c * inversesqrt(max(c * c + 4.0 * c, 6.2e-5)) * (127.0/128.0) + (0.5/128.0), 0.0).rgb;
+    \\    c *= inversesqrt(max(c * c + 4.0 * c, 6.2e-5));
+    \\    return textureLod(gradedLut, c * vec3(63.0/64.0, 63.0/64.0, 63.0/128.0) + vec3(0.5/64.0, 0.5/64.0, toeSat > 0.0 ? 0.5/128.0 : 64.5/128.0), 0.0).rgb;
     \\}
     \\#else
     \\vec3 finish(vec3 rgb, float toeSat) {
@@ -2235,6 +2285,11 @@ const light_functions =
 const library_marker = "// @scene_lighting";
 const lit_fs_fog = lightbake.glsl ++ "\n" ++ library_marker ++ "\n";
 const light_library = "uniform vec3 fogColor;\n" ++ light_functions ++ "\n" ++
+    \\#ifdef LEAF_VERTEX
+    \\in vec4 leafFill;
+    \\in vec4 leafTurn;
+    \\in vec4 leafAir;
+    \\#endif
     \\uniform vec4 aerial;
 ++ "\n" ++ @embedFile("lamppool.glsl") ++ @embedFile("atmosphere.glsl") ++ "\n" ++
     \\#if !defined(TERRAIN_BAKE) && (defined(RACE_SURFACE) || defined(LIT_TERRAIN) || defined(GROUND_RECEIVER) || (defined(OPEN_ROAD) && !defined(HAND_SKIN)))
@@ -4279,6 +4334,37 @@ const lit_fs_surface =
 ;
 
 const lit_fs_post = lit_fs_surface ++ "\n" ++ lit_fs_normal;
+const lit_fs_leaf_vertex =
+    \\#ifdef LEAF_VERTEX
+    \\    if (sway > 0.0 && RAIN_AMOUNT <= 0.0) {
+    \\        float facing = dot(n, sunDir);
+    \\        float lit = 1.0;
+    \\        if (facing > -0.15) {
+    \\            lit = staticVary(dist);
+    \\            if (lit > 0.0) lit = min(lit, dynVary(dist));
+    \\        }
+    \\        vec3 alb = toLinear(base);
+    \\        vec3 sky = max(leafFill.rgb + (gl_FrontFacing ? leafTurn.rgb : -leafTurn.rgb), vec3(0.0));
+    \\        vec3 sun = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x;
+    \\        float back = clamp(leafTurn.w, 0.0, 1.0);
+    \\        back *= back;
+    \\        back *= back;
+    \\        float behind = max(-facing, 0.0);
+    \\        float live = smoothstep(0.0, 0.045, base.g - max(base.r, base.b)) * step(0.75, sway) * step(sway, 1.05);
+    \\        float night = step(1.125, lightLook.w);
+    \\        vec3 tone = alb / max(max(alb.r, alb.g), max(alb.b, 1e-4));
+    \\        vec3 col = alb * (sky + min(sun * (clamp((facing + 0.15) / 1.15, 0.0, 1.0) * lit * 1.32), vec3(8.0)));
+    \\        col += alb * (sky * (0.48 * live) + vec3(1.00, 1.08, 0.72) * sun * (live * (0.12 * behind + 0.18 * back) * mix(lit, leafFill.a, 0.23)));
+    \\        col += min(vec3(0.022), alb * 0.35) * sky;
+    \\        col += min(sky * 0.06, col * mix(1.0, 0.19, live)) * mix(vec3(1.0), tone, 0.85);
+    \\        col += alb * tone * sun * (lit * ((0.08 + 0.08 * night) * back + (0.05 + 0.06 * night) * behind));
+    \\        col = localLight(finish(col, 0.0));
+    \\        finalColor = vec4(mix(col, leafAir.rgb, leafAir.a), 1.0);
+    \\        return;
+    \\    }
+    \\#endif
+;
+
 const lit_fs_normal =
     \\#ifdef BAKED_PROPS
     \\    if (hasNormalMap) {
@@ -4452,7 +4538,7 @@ const lit_fs_grounded =
     \\
 ;
 
-const lit_fs_light =
+const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\#if !defined(GL_ES) && !defined(LIT_LEAF) && !defined(FRONTIER_STATIC_ROCK) && (defined(LIT_PROP) || defined(PROP_FIXED))
     \\    if (propData.x < 0.5 && n.y < 0.72 && groundXf.z > 0.5 && dist < 38.0) {
     \\        vec2 plane = abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy;
@@ -7889,7 +7975,7 @@ const lit_fs_leaf_diffuse =
     \\    back *= back;
     \\    vec3 direct = toLinear(sunLight.rgb * lightLook.y) * pbrLook.x * sunlit;
     \\    vec3 color = a * (0.65 * sky + direct * (diffuse + a * ((0.08 * back * back + 0.05 * max(-ndl, 0.0)) / max(max(a.r, a.g), max(a.b, 1e-4)))));
-    \\    finalColor = vec4(airFog(mapLook(toDisplay(toneLinear(color, 0.0))), dist, back), 1.0);
+    \\    finalColor = vec4(airFog(finish(color, 0.0), dist, back), 1.0);
     \\}
 ;
 const lit_fs_leaf_diffuse_cut = race_leaf_head ++ lit_fs_fog ++ "\n" ++ prop_coverage_fs ++ lit_fs_start ++ "\n" ++ lit_fs_prop_cut ++ "\n" ++ lit_fs_surface ++ lit_fs_leaf_layer ++ lit_fs_leaf_diffuse;
@@ -8571,7 +8657,7 @@ const lean_veil_shade =
     \\        shine += veilGlow.rgb;
     \\        lin = (lin + mix(shine, min(shine, lin * 0.5), RAIN_AMOUNT)) * (1.0 - 0.4 * veilOpen.w);
     \\    }
-    \\    vec3 col = airFog(mapLook(displayTone(lin, veilKind.x > 0.0 ? 0.0 : 0.85)), dist);
+    \\    vec3 col = airFog(finish(lin, veilKind.x > 0.0 ? 0.0 : 0.85), dist);
     \\
 ;
 
@@ -9067,7 +9153,7 @@ const lit_fs_car_light =
     \\    if (uv.x < -1023.0) {
     \\        float edge = 1.0 - clamp(dot(n, v), 0.0, 1.0);
     \\        vec3 pane = vec3(0.004, 0.005, 0.006) + carScene(r, 0.0, top, rim, road) * (0.2 + 0.7 * edge * edge * edge);
-    \\        finalColor = vec4(airFog(mapLook(toDisplay(toneLinear(pane, 0.0))), dist), 0.99);
+    \\        finalColor = vec4(airFog(finish(pane, 0.0), dist), 0.99);
     \\        return;
     \\    }
     \\    vec3 mk = texture(texture1, maskUv).rgb;
@@ -9144,7 +9230,7 @@ const lit_fs_car_light =
     \\    float crest = max(lin.r, max(lin.g, lin.b));
     \\    float over = max(crest - 0.36, 0.0);
     \\    lin *= (crest - over + over / (1.0 + 2.0 * over)) / max(crest, 0.001);
-    \\    vec3 col = mapLook(toDisplay(toneLinear(lin / max(cover, 0.01), 0.0)));
+    \\    vec3 col = finish(lin / max(cover, 0.01), 0.0);
     \\    float lens = smoothstep(0.2, 0.08, tint.a) * step(0.98, colDiffuse.a) * skyFill.w;
     \\    float heat = smoothstep(0.1, 0.85, texel.r);
     \\    float white = texel.g * texel.g * step(texel.g, texel.r * 0.95);
@@ -9510,7 +9596,7 @@ const classic_car_light =
     \\    lin *= (crest - over + over / (1.0 + 2.6 * over)) / max(crest, 0.001);
     \\#endif
     \\    lin += sunL * coatSun;
-    \\    vec3 col = mapLook(toDisplay(toneLinear(lin / max(cover, 0.01), 0.0)));
+    \\    vec3 col = finish(lin / max(cover, 0.01), 0.0);
     \\    float lens = clamp(base.r - 2.0 * base.g, 0.0, 1.0) * skyFill.w;
     \\    col += vec3(1.0, 0.1 * lens, 0.05 * lens) * lens;
     \\    finalColor = vec4(airFog(col, dist), cover);
@@ -11394,10 +11480,12 @@ var display_attempted: bool = false;
 // across RGB. Each job owns one maximum, including all permutations
 // of the corresponding colors. There are no shared writes between jobs.
 const DisplayVolume = struct {
-    const size = 128;
+    const size = if (assets.mobile) 128 else 64;
+    const curves: []const f32 = if (assets.mobile) &.{0.85} else &.{ 0.85, 0 };
     values: *const [size]f32,
     data: []u32,
     grade: [4]f32,
+    toe: f32,
 
     const V = @Vector(3, f32);
 
@@ -11433,7 +11521,7 @@ const DisplayVolume = struct {
             const ih = 1 / (hi + 0.0001);
             const t = @min(lo, 0.16);
             const off = t * (0.2 - 0.625 * t);
-            const ko = off * (0.85 - 0.85 * lo * ih);
+            const ko = off * (volume.toe - volume.toe * lo * ih);
             // At the knee, top == peak and weight == 1 (identity below it).
             const peak = @max(hi - off, 0.76);
             const top = 1 - 0.0576 / (peak - 0.52);
@@ -11489,20 +11577,22 @@ fn makeDisplayLut(grade: [4]f32) c_uint {
     // Cache toDisplay(toneLinear(rgb, 0.85)) once. The rational grid
     // concentrates precision in dark colors. The shader applies the inverse
     // curve and maps the endpoints to the first and last texel centers.
-    const data = std.heap.page_allocator.alloc(u32, side * side * side) catch return 0;
+    const data = std.heap.page_allocator.alloc(u32, side * side * side * DisplayVolume.curves.len) catch return 0;
     defer std.heap.page_allocator.free(data);
     var values: [side]f32 = undefined;
     for (&values, 0..) |*v, i| {
         const t = @as(f32, @floatFromInt(i)) / (side - 1);
         v.* = if (i == side - 1) 65504 else 4 * t * t / (1 - t * t);
     }
-    var volume = DisplayVolume{ .values = &values, .data = data, .grade = grade };
-    jobs.each(side, &volume, DisplayVolume.fill);
+    for (DisplayVolume.curves, 0..) |toe, k| {
+        var volume = DisplayVolume{ .values = &values, .data = data[k * side * side * side ..][0 .. side * side * side], .grade = grade, .toe = toe };
+        jobs.each(side, &volume, DisplayVolume.fill);
+    }
     var id: c_uint = 0;
     _ = glGetError(); // Only an error during this upload should select the fallback.
     glGenTextures(1, &id);
     glBindTexture(gl_texture_3d, id);
-    glTexImage3D(gl_texture_3d, 0, gl_rgb10_a2, side, side, side, 0, 0x1908, gl_unsigned_int_2_10_10_10_rev, data.ptr);
+    glTexImage3D(gl_texture_3d, 0, gl_rgb10_a2, side, side, @intCast(side * DisplayVolume.curves.len), 0, 0x1908, gl_unsigned_int_2_10_10_10_rev, data.ptr);
     glTexParameteri(gl_texture_3d, gl_texture_min_filter, gl_linear);
     glTexParameteri(gl_texture_3d, gl_texture_mag_filter, gl_linear);
     inline for (.{ gl_texture_wrap_s, gl_texture_wrap_t, gl_texture_wrap_r }) |wrap| glTexParameteri(gl_texture_3d, wrap, gl_clamp_to_edge);
@@ -14156,7 +14246,7 @@ pub const Renderer = struct {
 
             if (lightmap != null and !lightmap_ok) rl.UnloadTexture(lightmap.?);
             const soft_road = soft and !assets.mobile;
-            if (sh.id == 0 and !generate and (assets.mobile or strain.weak or std.c.getenv("DF_LITFILE") != null)) {
+            if (sh.id == 0 and !generate and (assets.mobile or strain.weak or strain.modest or std.c.getenv("DF_LITFILE") != null)) {
                 var plain_buf: [896]u8 = undefined;
                 const plain_flags = std.fmt.bufPrint(&plain_buf, "{s}{s}", .{ fixed, if (soft_road) "#define SOFT_STATIC\n" else "" }) catch unreachable;
                 sh = mapShader(lit_rigid_vs, lit_fs_race_surface, plain_flags);
@@ -15084,9 +15174,12 @@ pub const Renderer = struct {
         if (deepwater.on()) deepwater.send(r.lit_terrain[open_sea], viewProjectionGl());
 
         tally(m, 1);
-        deepwater.watch();
+        deepwater.note(m, transform);
         rl.DrawMesh(m, r.terrain_material[open_sea], transform);
-        deepwater.rest();
+    }
+
+    pub fn captureSea(r: *const Renderer) void {
+        deepwater.capture(r.terrain_material[open_sea]);
     }
 
     pub fn crustSkin(r: *Renderer, t: rl.Texture2D) void {
@@ -16908,22 +17001,27 @@ const Tuned = struct {
 
 var tuned_sets: [2][4]?Tuned = @splat(@splat(null));
 
-fn linkShader(v: [:0]const u8, f_in: [:0]const u8, defines: []const u8) rl.Shader {
+fn linkShader(v_in: [:0]const u8, f_in: [:0]const u8, defines: []const u8) rl.Shader {
     const f: [:0]const u8 = testTurf(f_in) orelse f_in;
     const at = std.mem.indexOf(u8, f, library_marker);
     const plain = if (strain.plain and std.mem.indexOf(u8, defines, "#define WATER_PLACE") == null and std.mem.indexOf(u8, f, "WEAK_CARD") != null) (if (std.mem.indexOf(u8, defines, "#define STRATA") != null) "#define PLAIN_SURFACE\n" else "#define WEAK_CARD\n") else "";
     if (at == null and defines.len == 0 and plain.len == 0) {
         if (!assets.mobile and surfaceaudit.enabled and std.mem.indexOf(u8, f, "#define FLORA_BLADE") != null) {
-            const measured = surfaceaudit.bladeShader(f) catch return loadProgram(v, f);
+            const measured = surfaceaudit.bladeShader(f) catch return loadProgram(v_in, f);
             defer std.heap.c_allocator.free(measured);
-            return loadProgram(v, measured);
+            return loadProgram(v_in, measured);
         }
-        return loadProgram(v, f);
+        return loadProgram(v_in, f);
     }
     const cut = (std.mem.indexOfScalar(u8, f, '\n') orelse return std.mem.zeroes(rl.Shader)) + 1;
     const end = at orelse f.len;
     const tail = if (at) |offset| f[offset + library_marker.len ..] else "";
-    const modest = if (strain.modest and at != null) "#define MODEST\n" else "";
+    const leafy = strain.modest and at != null and std.mem.indexOf(u8, f[0..@min(f.len, 400)], "#define LIT_LEAF") != null and std.mem.indexOf(u8, f[0..@min(f.len, 400)], "#define FLORA") == null and std.mem.indexOf(u8, v_in, "#ifdef LEAF_VERTEX") != null;
+    const modest = if (leafy) "#define MODEST\n#define LEAF_VERTEX\n" else if (strain.modest and at != null) "#define MODEST\n" else "";
+    const first = (std.mem.indexOfScalar(u8, v_in, '\n') orelse 0) + 1;
+    const raised = if (leafy) std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ v_in[0..first], "#define LEAF_VERTEX\n", v_in[first..] }, 0) catch return std.mem.zeroes(rl.Shader) else null;
+    defer if (raised) |text| std.heap.c_allocator.free(text);
+    const v = raised orelse v_in;
     const src = std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ f[0..cut], plain, modest, surfaceDefines(at != null), defines, f[cut..end], if (at != null) light_library else "", tail }, 0) catch return std.mem.zeroes(rl.Shader);
     defer std.heap.c_allocator.free(src);
     if (!assets.mobile and surfaceaudit.enabled) {
@@ -17095,6 +17193,57 @@ const up_fs =
     \\}
 ;
 
+const contact_lin =
+    \\float lin(float d) {
+    \\    float z = d * 2.0 - 1.0;
+    \\    return 2.0 * clip.x * clip.y / (clip.y + clip.x - z * (clip.y - clip.x));
+    \\}
+;
+
+const contact_source =
+    \\// A depth ramp on a flat wall cancels between opposite taps. Only
+    \\// nearby concavities shade the receiver. Never sample across the gun.
+    \\float contactTap(vec2 q, float z, float radius) {
+    \\    float d = texture(depthTex, q).r;
+    \\    float v = (z - lin(d)) / radius;
+    \\    return clamp(v, -1.0, 1.0) * (1.0 - smoothstep(0.6, 1.4, abs(v))) * step(0.055, d);
+    \\}
+    \\float contactShade() {
+    \\    float d = texture(depthTex, uv).r;
+    \\    float z = lin(d);
+    \\    if (z > 70.0 || (vmMask > 0.5 && d <= 0.055)) return 1.0;
+    \\    vec2 px = 1.0 / vec2(textureSize(depthTex, 0));
+    \\    float r = clamp(contactParams.x * contactParams.y / max(z, 0.5), 2.0, 17.0);
+    \\    float sum = 0.0;
+    \\    const vec2 taps[4] = vec2[4](vec2(0.39,0.0), vec2(0.0,0.39), vec2(0.71,0.71), vec2(0.71,-0.71));
+    \\    for (int i=0; i<4; ++i) {
+    \\        if (float(i) >= contactPairs) break;
+    \\        vec2 o = taps[i] * px * r;
+    \\        float pair = contactTap(uv + o, z, contactParams.x) + contactTap(uv - o, z, contactParams.x);
+    \\        sum += max(pair - 0.032, 0.0);
+    \\    }
+    \\    return 1.0 - min(sum * (0.42 / contactPairs * contactParams.z), 0.58) * (1.0 - smoothstep(26.0,70.0,z));
+    \\}
+;
+
+const contact_fs =
+    \\#version 330
+    \\vec2 uv;
+    \\out vec4 finalColor;
+    \\uniform sampler2D depthTex;
+    \\uniform vec3 contactParams;
+    \\uniform float contactPairs;
+    \\uniform float vmMask;
+    \\uniform vec2 clip;
+    \\
+++ "\n" ++ contact_lin ++ "\n" ++ contact_source ++ "\n" ++
+    \\void main() {
+    \\    uv = (floor(gl_FragCoord.xy) * 2.0 + 0.5) / vec2(textureSize(depthTex, 0));
+    \\    float depth = lin(texture(depthTex, uv).r);
+    \\    finalColor = vec4(contactShade(), depth, 0.0, 1.0);
+    \\}
+;
+
 const composite_fs =
     \\#version 330
     \\in vec2 uv;
@@ -17119,10 +17268,10 @@ const composite_fs =
     \\uniform vec2 roadProj;
     \\uniform vec2 clip;
     \\uniform float modest;
-    \\float lin(float d) {
-    \\    float z = d * 2.0 - 1.0;
-    \\    return 2.0 * clip.x * clip.y / (clip.y + clip.x - z * (clip.y - clip.x));
-    \\}
+    \\uniform sampler2D contactTex;
+    \\uniform float contactReady;
+    \\
+++ "\n" ++ contact_lin ++ "\n" ++
     \\vec3 streetReflection(float film) {
     \\    float z = lin(texture(depthTex, uv).r);
     \\    vec3 incident = vec3((uv * 2.0 - 1.0) * roadProj, 1.0);
@@ -17144,28 +17293,24 @@ const composite_fs =
     \\    float fade = (1.0 - smoothstep(0.18, 0.55, incidence)) * (1.0 - smoothstep(38.0, 68.0, z));
     \\    return light * (film * fade * (0.74 / 9.0));
     \\}
-    \\// A depth ramp on a flat wall cancels between opposite taps. Only
-    \\// nearby concavities shade the receiver. Never sample across the gun.
-    \\float contactTap(vec2 q, float z, float radius) {
-    \\    float d = texture(depthTex, q).r;
-    \\    float v = (z - lin(d)) / radius;
-    \\    return clamp(v, -1.0, 1.0) * (1.0 - smoothstep(0.6, 1.4, abs(v))) * step(0.055, d);
-    \\}
-    \\float contactShade() {
-    \\    float d = texture(depthTex, uv).r;
-    \\    float z = lin(d);
-    \\    if (z > 70.0 || (vmMask > 0.5 && d <= 0.055)) return 1.0;
-    \\    vec2 px = 1.0 / vec2(textureSize(depthTex, 0));
-    \\    float r = clamp(contactParams.x * contactParams.y / max(z, 0.5), 2.0, 17.0);
-    \\    float sum = 0.0;
-    \\    const vec2 taps[4] = vec2[4](vec2(0.39,0.0), vec2(0.0,0.39), vec2(0.71,0.71), vec2(0.71,-0.71));
-    \\    for (int i=0; i<4; ++i) {
-    \\        if (float(i) >= contactPairs) break;
-    \\        vec2 o = taps[i] * px * r;
-    \\        float pair = contactTap(uv + o, z, contactParams.x) + contactTap(uv - o, z, contactParams.x);
-    \\        sum += max(pair - 0.032, 0.0);
-    \\    }
-    \\    return 1.0 - min(sum * (0.42 / contactPairs * contactParams.z), 0.58) * (1.0 - smoothstep(26.0,70.0,z));
+    \\
+++ "\n" ++ contact_source ++ "\n" ++
+    \\float contactSpread() {
+    \\    float z = lin(texture(depthTex, uv).r);
+    \\    if (z > 70.0) return 1.0;
+    \\    ivec2 size = textureSize(contactTex, 0) - 1;
+    \\    vec2 at = max(uv * vec2(textureSize(depthTex, 0)) - 0.5, 0.0) * 0.5;
+    \\    ivec2 low = min(ivec2(at), size);
+    \\    ivec2 high = min(low + 1, size);
+    \\    vec2 f = fract(at);
+    \\    vec2 a = texelFetch(contactTex, low, 0).rg;
+    \\    vec2 b = texelFetch(contactTex, ivec2(high.x, low.y), 0).rg;
+    \\    vec2 c = texelFetch(contactTex, ivec2(low.x, high.y), 0).rg;
+    \\    vec2 d = texelFetch(contactTex, high, 0).rg;
+    \\    vec4 gap = abs(vec4(a.y, b.y, c.y, d.y) - z);
+    \\    vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y) + 0.02;
+    \\    w /= 0.01 * z + gap;
+    \\    return dot(vec4(a.x, b.x, c.x, d.x), w) / dot(w, vec4(1.0));
     \\}
     \\void main() {
     \\    vec3 c = texture(texture0, uv).rgb;
@@ -17240,7 +17385,7 @@ const composite_fs =
     \\    }
     \\    vec3 lin = pow(clamp(c, 0.0, 1.0), vec3(2.2));
     \\    if (aoStrength > 0.0) {
-    \\        float a = contactShade();
+    \\        float a = contactReady > 0.5 ? contactSpread() : contactShade();
     \\        float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     \\        lin *= mix(1.0, a, aoStrength * (1.0 - 0.75 * smoothstep(0.12, 0.55, lum)));
     \\    }
@@ -17336,6 +17481,8 @@ pub const Post = struct {
     samples: c_int = 4,
     blooms: [bloom_levels]Target = @splat(.{}),
     ldr: Target = .{},
+    contact: Target = .{},
+    contact_sh: rl.Shader = undefined,
     down_sh: rl.Shader = undefined,
     up_sh: rl.Shader = undefined,
     comp_sh: rl.Shader = undefined,
@@ -17352,6 +17499,7 @@ pub const Post = struct {
             p.down_sh = shader(post_vs, down_fs);
             p.up_sh = shader(post_vs, up_fs);
             p.comp_sh = shader(post_vs, composite_fs);
+            p.contact_sh = shader(post_vs, contact_fs);
             p.fxaa_sh = shader(post_vs, fxaa_fs);
             p.loaded = true;
         }
@@ -17484,6 +17632,7 @@ pub const Post = struct {
         for (&p.blooms) |*t| drop(t);
 
         drop(&p.ldr);
+        drop(&p.contact);
         p.scene_fbo = 0;
     }
 
@@ -17491,6 +17640,25 @@ pub const Post = struct {
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlEnableFramebuffer(if (p.ms_fbo != 0) p.ms_fbo else p.scene_fbo);
         rlgl.rlViewport(0, 0, p.w, p.h);
+    }
+
+    fn contactUniforms(p: *const Post, sh: rl.Shader, f: Finish) void {
+        vec3(sh, "contactParams", .{ @max(0.02, ao_radius * 0.43), p.focal_pixels, ao_gain });
+        float(sh, "contactPairs", if (@import("settings.zig").map_detail >= @import("settings.zig").max_map_detail) 4 else 2);
+        float(sh, "vmMask", if (f.vm_mask) 1 else 0);
+        vec2(sh, "clip", p.planes);
+    }
+
+    fn drawContact(p: *Post, f: Finish) bool {
+        if (!strain.modest) return false;
+        if (p.contact.fbo == 0) p.contact = contactTarget(@max(8, @divTrunc(p.w + 1, 2)), @max(8, @divTrunc(p.h + 1, 2))) orelse return false;
+
+        begin(p.contact_sh, p.contact);
+        sampler(p.contact_sh, "depthTex", p.scene_depth);
+        p.contactUniforms(p.contact_sh, f);
+        quad();
+
+        return true;
     }
 
     pub fn finish(p: *Post, f: Finish) void {
@@ -17531,8 +17699,11 @@ pub const Post = struct {
         }
 
         const out: Target = if (f.fxaa) p.ldr else .{ .fbo = p.destination, .w = p.sw, .h = p.sh };
+        const halved = f.ao > 0 and p.drawContact(f);
 
         begin(p.comp_sh, out);
+        float(p.comp_sh, "contactReady", if (halved) 1 else 0);
+        if (halved) sampler(p.comp_sh, "contactTex", p.contact.tex);
         main_tex = p.scene_color;
         sampler(p.comp_sh, "depthTex", p.scene_depth);
         sampler(p.comp_sh, "bloomTex", p.blooms[0].tex);
@@ -17543,14 +17714,12 @@ pub const Post = struct {
         if (p.reflect_road) vec3(p.comp_sh, "roadUp", p.road_up);
         float(p.comp_sh, "bloomStrength", if (p.skyline) 5.0 * f.bloom else if (f.daylight) f.bloom else 1.65 * f.bloom);
         float(p.comp_sh, "aoStrength", f.ao);
-        vec3(p.comp_sh, "contactParams", .{ @max(0.02, ao_radius * 0.43), p.focal_pixels, ao_gain });
-        float(p.comp_sh, "contactPairs", if (@import("settings.zig").map_detail >= @import("settings.zig").max_map_detail) 4 else 2);
+        p.contactUniforms(p.comp_sh, f);
         float(p.comp_sh, "rawOut", if (gun_albedo >= 2) 1 else 0);
         if (gun_albedo >= 1 and !albedo_logged) {
             albedo_logged = true;
             std.debug.print("GUNALBEDO water tint {d:.3} {d:.3} {d:.3} bloom {d:.3} ao {d:.3}\n", .{ f.water_tint[0], f.water_tint[1], f.water_tint[2], f.bloom, f.ao });
         }
-        float(p.comp_sh, "vmMask", if (f.vm_mask) 1 else 0);
         float(p.comp_sh, "sharpen", @min(0.14, sharpen_amount));
         depth_motion = speed_blur > 0 and @abs(p.motion_axis[2]) > 0.01 and @import("nitroview.zig").cruiseMotion();
         float(p.comp_sh, "speedBlur", if (p.destination == 0 or depth_motion) speed_blur else 0);
@@ -17563,7 +17732,6 @@ pub const Post = struct {
         }
 
         speed_blur = 0;
-        vec2(p.comp_sh, "clip", p.planes);
         float(p.comp_sh, "modest", if (strain.modest) 1 else 0);
         quad();
 
@@ -17609,6 +17777,31 @@ fn target(w: c_int, h: c_int, format: c_int) ?Target {
         drop(&t);
         return null;
     }
+    return t;
+}
+
+fn contactTarget(w: c_int, h: c_int) ?Target {
+    var t: Target = .{ .fbo = rlgl.rlLoadFramebuffer(), .w = w, .h = h };
+
+    glGenTextures(1, &t.tex);
+    glBindTexture(gl_texture_2d, t.tex);
+    glTexImage2D(gl_texture_2d, 0, 0x822F, w, h, 0, 0x8227, 0x1406, null);
+    glTexParameteri(gl_texture_2d, 0x2801, @intCast(gl_nearest));
+    glTexParameteri(gl_texture_2d, 0x2800, @intCast(gl_nearest));
+    glTexParameteri(gl_texture_2d, 0x2802, 0x812F);
+    glTexParameteri(gl_texture_2d, 0x2803, 0x812F);
+    glBindTexture(gl_texture_2d, 0);
+    rlgl.rlEnableFramebuffer(t.fbo);
+    rlgl.rlFramebufferAttach(t.fbo, t.tex, rlgl.RL_ATTACHMENT_COLOR_CHANNEL0, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
+
+    const complete = rlgl.rlFramebufferComplete(t.fbo);
+    rlgl.rlDisableFramebuffer();
+
+    if (!complete or t.fbo == 0 or t.tex == 0) {
+        drop(&t);
+        return null;
+    }
+
     return t;
 }
 

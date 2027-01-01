@@ -51,50 +51,43 @@ var picked: [2]?usize = .{ null, null };
 var refused = false;
 var fresh = false;
 
-const unseen_limit = 8;
+const Sheet = struct { mesh: rl.Mesh, place: rl.Matrix };
 
+var sheets: [4]Sheet = undefined;
+var sheet_n: usize = 0;
+var known: [4]Sheet = undefined;
+var known_n: usize = 0;
 var queries: [3]c_uint = @splat(0);
-var asked: [3]bool = @splat(false);
 var turn: usize = 0;
-var watching = false;
-var unseen: u32 = 0;
 
-fn learn() void {
-    for (&queries, &asked) |id, *waiting| {
-        if (!waiting.*) continue;
+pub fn note(m: rl.Mesh, place_at: rl.Matrix) void {
+    if (sheet_n == sheets.len) return;
 
-        var ready: c_uint = 0;
-        var seen: c_uint = 0;
-
-        glproc.getQueryObjectuiv(id, 0x8867, &ready);
-
-        if (ready == 0) continue;
-
-        glproc.getQueryObjectuiv(id, 0x8866, &seen);
-        waiting.* = false;
-        unseen = if (seen != 0) 0 else unseen + 1;
-    }
+    sheets[sheet_n] = .{ .mesh = m, .place = place_at };
+    sheet_n += 1;
 }
 
-pub fn watch() void {
-    if (!strain.modest) return;
+fn probe(material: rl.Material) ?c_uint {
+    if (!strain.modest or known_n == 0) return null;
     if (queries[0] == 0) glproc.genQueries(queries.len, &queries);
 
-    learn();
+    const id = queries[turn];
 
-    if (asked[turn]) return;
+    turn = (turn + 1) % queries.len;
 
-    glproc.beginQuery(0x8C2F, queries[turn]);
-    watching = true;
-}
+    rlgl.rlColorMask(false, false, false, false);
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    glproc.beginQuery(0x8C2F, id);
 
-pub fn rest() void {
-    if (!watching) return;
+    for (known[0..known_n]) |sheet| rl.DrawMesh(sheet.mesh, material, sheet.place);
 
     glproc.endQuery(0x8C2F);
-    asked[turn] = true;
-    turn = (turn + 1) % queries.len;
-    watching = false;
+    rlgl.rlEnableBackfaceCulling();
+    rlgl.rlEnableDepthMask();
+    rlgl.rlColorMask(true, true, true, true);
+
+    return id;
 }
 
 pub fn on() bool {
@@ -186,13 +179,21 @@ fn matchDepth(w: c_int, h: c_int) ?usize {
     return null;
 }
 
-pub fn capture() void {
+pub fn capture(material: rl.Material) void {
     fresh = false;
+    known = sheets;
+    known_n = sheet_n;
+    sheet_n = 0;
 
     if (!on() or refused or !inView()) return;
-    if (strain.modest and unseen >= unseen_limit) return;
 
     rlgl.rlDrawRenderBatchActive();
+
+    const asked = if (size[0] != 0 and (picked[0] != null or picked[1] != null)) probe(material) else null;
+
+    if (asked) |id| glproc.beginConditionalRender(id);
+
+    defer if (asked != null) glproc.endConditionalRender();
 
     var view: [4]c_int = @splat(0);
     var from: [1]c_int = .{0};

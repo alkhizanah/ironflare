@@ -1253,7 +1253,7 @@ fn closer(slot: *const Slot) f32 {
     if (!assets.mobile and slot.leafy and (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race)) {
         const step = @min(settings.map_detail, 2);
 
-        return if (slot.size < 3.6) ([_]f32{ 0.7, 0.45, 0.28 })[step] else ([_]f32{ 1, 0.75, 0.5 })[step];
+        return if (slot.size < 3.6) ([_]f32{ 0.7, 0.45, 0.45 })[step] else ([_]f32{ 1, 0.75, 0.75 })[step];
     }
     if (!assets.mobile and slot.leafy and shared.terrain.current == .desert) {
         const step = @min(settings.map_detail, 2);
@@ -1288,7 +1288,7 @@ fn farDistance(slot: *const Slot) f32 {
 }
 
 fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
-    if (lod_ref or (slot.taut and !settings.msaa)) return 0;
+    if (lod_ref or (slot.taut and !@import("strain.zig").sampled)) return 0;
 
     const bias = raceFoliageScale(slot);
     const near_band = bias > 1 and flat < race_detail_radius;

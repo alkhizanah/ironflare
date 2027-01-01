@@ -88,6 +88,14 @@ pub fn endQuery(target: c_uint) void {
     proc("glEndQuery", fn (c_uint) callconv(.c) void)(target);
 }
 
+pub fn beginConditionalRender(id: c_uint) void {
+    proc("glBeginConditionalRender", fn (c_uint, c_uint) callconv(.c) void)(id, 0x8E13);
+}
+
+pub fn endConditionalRender() void {
+    proc("glEndConditionalRender", fn () callconv(.c) void)();
+}
+
 pub fn getQueryObjectuiv(id: c_uint, pname: c_uint, out: *c_uint) void {
     proc("glGetQueryObjectuiv", fn (c_uint, c_uint, *c_uint) callconv(.c) void)(id, pname, out);
 }

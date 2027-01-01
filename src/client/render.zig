@@ -2208,7 +2208,7 @@ pub fn sceneryView(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.
 
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
-    if (reflect_water and r.phase == .main) deepwater.capture() else deepwater.drop();
+    if (reflect_water and r.phase == .main) r.captureSea() else deepwater.drop();
     drawBackdrop(r, set.backdrop);
 
     if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
@@ -2852,7 +2852,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
 
     if (casting) return;
-    if (r.phase == .main) deepwater.capture();
+    if (r.phase == .main) r.captureSea();
     drawBackdrop(r, models.backdrop);
     gpuparts.cut(.backdrop);
     scenery.drawGlass(r, v.eye, v.forward);

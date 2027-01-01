@@ -63,6 +63,7 @@ const mesh_mod = @import("mesh.zig");
 const audio = @import("audio.zig");
 const ui = @import("ui.zig");
 const settings = @import("settings.zig");
+const strain = @import("strain.zig");
 const menu_mod = @import("menu.zig");
 const loadout_mod = @import("loadout.zig");
 const lobby = @import("lobby.zig");
@@ -3515,8 +3516,9 @@ fn session(ui_dir: []const u8) bool {
         renderer.fx.size = if (raced) .{ target.?.texture.width, target.?.texture.height } else null;
         renderer.ssao = renderer.post and pristine.ssao;
         renderer.fx.destination = if (target) |rt| rt.id else 0;
-        renderer.fxaa = renderer.post and !settings.msaa;
-        renderer.fx.samples = if (settings.msaa and std.c.getenv("DF_NOMSAA") == null) 4 else 0;
+        strain.sampled = settings.msaa and !(nitroview.racing and settings.preset == .high) and std.c.getenv("DF_NOMSAA") == null;
+        renderer.fxaa = renderer.post and !strain.sampled;
+        renderer.fx.samples = if (strain.sampled) 4 else 0;
 
         render.headlights(&renderer, &game, .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z });
         jetmode.prepass(if (target) |rt| rt.texture.width else rl.GetRenderWidth(), if (target) |rt| rt.texture.height else rl.GetRenderHeight());
