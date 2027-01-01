@@ -7,7 +7,7 @@
 
 # Ironflare
 
-A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib for Linux and Android.
+A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib for Linux, Windows, macOS and Android.
 
 ![Ironflare gameplay on Android](docs/images/gameplay.webp)
 
@@ -34,16 +34,53 @@ https://github.com/user-attachments/assets/a859e3ea-aa82-4244-aa6b-381a6b65cfa0
 
 ## Build
 
-On Linux, install Zig, the raylib desktop build dependencies, zstd, and Python 3.12 or newer with pip.
+All platforms need Zig 0.17.1, zstd, and Python 3.12 or newer with pip. Run every command from the repository root.
+
+### Linux
+
+On Debian or Ubuntu:
 
 ```sh
+sudo apt install zstd libgl-dev libx11-dev libxrandr-dev libxinerama-dev libxi-dev libxcursor-dev libxext-dev
 zig build -Drelease -p zig-out
 ./zig-out/bin/ironflare
 ```
 
-When lighting or Android textures need to be generated, the build first checks for Pillow, NumPy and etcpak. If any are missing, it uses pip to install the pinned wheels from `tools/etcgen-requirements.txt` into `.zig-cache/asset-python/`. This leaves system Python unchanged. The first install needs network access or a populated pip cache. For an offline build, you can also prepare a virtual environment in advance and pass `-Dpython=/path/to/venv/bin/python`.
+### Windows
 
-Android needs the SDK and JDK 17 on `PATH`. Run `zig build -Dandroid -Drelease -p zig-out` to produce `zig-out/ironflare.apk`.
+Build it on Linux. Releases are made this way:
+
+```sh
+zig build -Drelease -Dtarget=x86_64-windows-gnu -Dcpu=x86_64_v2 -p zig-out/windows
+```
+
+Copy the whole `zig-out/windows` folder to the Windows PC and run `bin\ironflare.exe`.
+
+### Android
+
+Build it on Linux with JDK 17 on `PATH`. The SDK folder needs `ndk/` (27.3.13750724), `build-tools/` (35.0.1) and `platform/` (android-35). The default folder is `~/.local/opt/android`; use `-Dandroid_sdk=<path>` for another one.
+
+```sh
+zig build -Dandroid -Drelease -p zig-out
+adb install -r zig-out/ironflare.apk
+```
+
+### macOS
+
+Build it on an Apple silicon Mac with Xcode installed:
+
+```sh
+brew install zstd
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+zig build --fork <raylib folder> -Dmacos-sdk="$SDKROOT" -Drelease -Dcpu=apple_m1 -p zig-out
+tools/macos/package.sh
+```
+
+`<raylib folder>` is a checkout of the raylib commit in `build.zig.zon`, patched to use the macOS SDK. The Build step in `.github/workflows/macos.yml` has the commands that prepare it. The last command makes `ironflare.app` and a `.dmg`.
+
+### Build notes
+
+When lighting or Android textures need to be generated, the build first checks for Pillow, NumPy and etcpak. If any are missing, it uses pip to install the pinned wheels from `tools/etcgen-requirements.txt` into `.zig-cache/asset-python/`. This leaves system Python unchanged. The first install needs network access or a populated pip cache. For an offline build, you can also prepare a virtual environment in advance and pass `-Dpython=/path/to/venv/bin/python`.
 
 Local builds compress assets lightly to save time. Release builds (`-Drelease-number`) use the strongest compression, which takes minutes; add `-Dsmall` to get the same download size locally.
 
