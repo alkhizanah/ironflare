@@ -466,7 +466,9 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D, x: f32, base: f32, u
     if (low or refueling) recovery(font, cam, a, gas, w, h, u);
 
     if (!low and !refueling and a.grounded and a.speed < a.spec().stall and gas > 0) {
-        const line: [:0]const u8 = if (touch.shown) "Push the throttle up to take off" else if (@import("theme.zig").pad_live) "Hold LS up to take off" else "Hold W to take off";
+        var line_buf: [64]u8 = undefined;
+        const gas_key = @import("binds.zig").bare(.plane_fast, @import("theme.zig").pad_live);
+        const line: [:0]const u8 = if (touch.shown) "Push the throttle up to take off" else std.fmt.bufPrintSentinel(&line_buf, "Hold {s} to take off", .{gas_key}, 0) catch "";
         const long = ui.width(font, line, 26 * u);
 
         ui.card((w - long) / 2 - 18 * u, h * 0.19 - 11 * u, long + 36 * u, 48 * u, 1);

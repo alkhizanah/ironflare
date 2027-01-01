@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
@@ -8,6 +9,7 @@ const soldier = @import("soldier.zig");
 const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const swordmode = @import("swordmode.zig");
+const hud = @import("hud.zig");
 const frame = @import("frame.zig");
 const matchboard = @import("matchboard.zig");
 
@@ -16,23 +18,32 @@ const finale = @import("finale.zig");
 const rules = shared.swordroom;
 const Game = game_mod.Game;
 
-const keys = [_]theme.Hint{
-    .{ .key = "LMB", .label = "Cut, hold for heavy" }, .{ .key = "RMB", .label = "Block" }, .{ .key = "Shift", .label = "Dodge" },
-    .{ .key = "Space", .label = "Jump" },              .{ .key = "Q", .label = "Bash" },    .{ .key = "V", .label = "View" },
+const keys = [_]hud.Spec{
+    .{ .s = .{ .one = .sword_cut }, .a = "Cut, hold for heavy", .only = .keys },
+    .{ .s = .{ .one = .sword_cut }, .a = "Cut", .only = .pad },
+    .{ .s = .{ .one = .sword_heavy }, .a = "Heavy", .only = .pad },
+    .{ .s = .{ .one = .sword_block }, .a = "Block" },
+    .{ .s = .{ .one = .sword_dodge }, .a = "Dodge" },
+    .{ .s = .{ .one = .sword_jump }, .a = "Jump" },
+    .{ .s = .{ .one = .sword_bash }, .a = "Bash" },
+    .{ .s = .{ .one = .sword_camera }, .a = "View" },
 };
 
-const pad_keys = [_]theme.Hint{
-    .{ .key = "RB", .label = "Cut" }, .{ .key = "RT", .label = "Heavy" }, .{ .key = "LB", .label = "Block" }, .{ .key = "B", .label = "Dodge" },
-    .{ .key = "A", .label = "Jump" }, .{ .key = "LT", .label = "Bash" },
+const moves = [_]hud.Spec{
+    .{ .s = .{ .then = .{ .sword_dodge, .sword_cut } }, .a = "Dash cut" },
+    .{ .s = .{ .sum = .{ .sword_forward, .sword_spin } }, .a = "Launch" },
+    .{ .s = .{ .one = .sword_spin }, .a = "Spin cut" },
+    .{ .s = .{ .then = .{ .sword_jump, .sword_spin } }, .a = "Slam" },
 };
 
-const moves = [_]theme.Hint{
-    .{ .key = "Shift, LMB", .label = "Dash cut" }, .{ .key = "W + E", .label = "Launch" }, .{ .key = "E", .label = "Spin cut" }, .{ .key = "Space, E", .label = "Slam" },
-};
+fn hintsOf(specs: []const hud.Spec, pad: bool, out: *[8]theme.Hint) []const theme.Hint {
+    const list = hud.resolve(specs, pad);
+    const n = @min(list.len, out.len);
 
-const pad_moves = [_]theme.Hint{
-    .{ .key = "B, RB", .label = "Dash cut" }, .{ .key = "LS + Y", .label = "Launch" }, .{ .key = "Y", .label = "Spin cut" }, .{ .key = "A, Y", .label = "Slam" },
-};
+    for (list[0..n], out[0..n]) |k, *h| h.* = .{ .key = k.k, .label = k.a };
+
+    return out[0..n];
+}
 
 var trail: [swordmode.slots]f32 = @splat(100);
 var wait: [swordmode.slots]f32 = @splat(0);
@@ -253,7 +264,7 @@ fn prompts(v: theme.View, pad: bool, cam: rl.Camera3D) void {
     const foe = swordmode.view(me.foe) orelse return;
     const head = spot(cam, foe.pos.add(.{ .y = 2.15 })) orelse return;
     const p: rl.Vector2 = .{ .x = head.x, .y = @max(head.y, v.top + v.sp(104)) };
-    const button: [:0]const u8 = if (touch.shown) "" else if (pad) "RB" else "LMB";
+    const button: [:0]const u8 = if (touch.shown) "" else binds.key(.sword_cut, pad);
 
     if (foe.act == .broken) {
         const size = v.fs(26);
@@ -288,7 +299,7 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, pad: bool) void {
         rl.DrawRectangleV(.{ .x = 0, .y = v.h - bar }, .{ .x = @floatFromInt(rl.GetScreenWidth()), .y = bar + 1 }, rl.BLACK);
 
         if (!swordmode.hosted and !touch.shown and finale.skippable()) {
-            const hint = [_]theme.Hint{.{ .key = if (pad) "A" else "Space", .label = "Hold to skip" }};
+            const hint = [_]theme.Hint{.{ .key = binds.key(.sword_jump, pad), .label = "Hold to skip" }};
 
             theme.hints(&hint, v.right - theme.hintsWidth(&hint, 0), v.h - bar / 2, 0, 0.45 + math.clamp01(swordmode.leaving / 0.45) * 0.55);
         }
@@ -307,8 +318,10 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, pad: bool) void {
     };
 
     if (!touch.shown and learn > 0) {
-        column(v, if (pad) &pad_moves else &moves, false, learn);
-        column(v, if (pad) &pad_keys else &keys, true, learn);
+        var list: [8]theme.Hint = undefined;
+
+        column(v, hintsOf(&moves, pad, &list), false, learn);
+        column(v, hintsOf(&keys, pad, &list), true, learn);
     }
 }
 

@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const air = @import("air.zig");
 const arms = @import("arms.zig");
@@ -709,7 +710,7 @@ fn plate(font: rl.Font, u: f32, cx: f32, y: f32, text: [:0]const u8, color: rl.C
 }
 
 fn ask(font: rl.Font, u: f32, cx: f32, y: f32, verb: [:0]const u8, pad: bool) void {
-    const key: [:0]const u8 = if (touch.shown) "TAP" else if (pad) "A" else "SPACE";
+    const key: [:0]const u8 = if (touch.shown) "TAP" else binds.key(.foot_jump, pad);
     const ks = 15 * u;
     const vs = 18 * u;
     const kw = @max(ks * 1.4, ui.width(font, key, ks) + ks * 0.8);
@@ -803,7 +804,7 @@ pub fn draw(g: *const Game, view: game_mod.View, font: rl.Font, pad: bool, alert
     const s = battle.me();
     var buf: [64]u8 = undefined;
 
-    if (rl.IsKeyPressed(rl.KEY_M)) opened = !opened;
+    if (binds.pressed(.keys, .map) or binds.pressed(.pad, .map)) opened = !opened;
 
     if (battle.aboard()) {
         const size = 340 * u;

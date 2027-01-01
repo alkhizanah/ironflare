@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const settings = @import("settings.zig");
@@ -365,21 +366,20 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
 
     axes = .{ std.math.clamp(c.right, -1, 1), std.math.clamp(c.forward, -1, 1) };
 
-    if (pad) |id| {
-        const map = [_]struct { c_int, u8 }{
-            .{ rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1, Button.attack },
-            .{ rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_2, Button.heavy },
-            .{ rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1, Button.block },
-            .{ rl.GAMEPAD_BUTTON_LEFT_TRIGGER_2, Button.bash },
-            .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT, Button.attack },
-            .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_UP, Button.special },
-            .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT, Button.dodge },
-            .{ rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN, Button.jump },
-            .{ rl.GAMEPAD_BUTTON_RIGHT_THUMB, Button.swap },
-        };
+    const map = [_]struct { binds.Action, u8 }{
+        .{ .sword_cut, Button.attack },
+        .{ .sword_heavy, Button.heavy },
+        .{ .sword_block, Button.block },
+        .{ .sword_bash, Button.bash },
+        .{ .sword_spin, Button.special },
+        .{ .sword_dodge, Button.dodge },
+        .{ .sword_jump, Button.jump },
+        .{ .sword_target, Button.swap },
+    };
 
+    if (pad != null) {
         for (map) |m| {
-            if (rl.IsGamepadButtonDown(id, m[0])) now |= m[1];
+            if (binds.down(.pad, m[0]) or binds.pressed(.pad, m[0])) now |= m[1];
         }
     } else {
         if (c.fire_down or c.fire_pressed) now |= Button.attack;
@@ -392,10 +392,9 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
         if (c.special) now |= Button.special;
 
         if (captured) {
-            if (rl.IsKeyDown(rl.KEY_Q) or rl.IsKeyDown(rl.KEY_F)) now |= Button.bash;
-            if (rl.IsKeyDown(rl.KEY_R) or rl.IsMouseButtonDown(rl.MOUSE_BUTTON_MIDDLE)) now |= Button.heavy;
-            if (rl.IsKeyDown(rl.KEY_TAB)) now |= Button.swap;
-            if (rl.IsKeyDown(rl.KEY_E)) now |= Button.special;
+            for (map) |m| {
+                if (binds.down(.keys, m[0]) or binds.pressed(.keys, m[0])) now |= m[1];
+            }
         }
     }
 
@@ -935,6 +934,67 @@ pub fn env() void {
     selected = rules.Arsenal.dressed(selected, element + 1);
     if (std.c.getenv("DF_FOE_ELEMENT")) |l| foe_element = std.fmt.parseInt(u8, std.mem.sliceTo(l, 0), 10) catch null;
 }
+
+pub const Drill = struct {
+    pub fn start(own: rules.Kit, tone: ?u8, foe_tone: ?u8) void {
+        on = true;
+        hosted = false;
+        begun = true;
+        you = 0;
+        slips = @splat(.{});
+        turns = @splat(0);
+        now_alpha = 1;
+        match = .init(.duel, .{ .at = .{ .y = shared.terrain.height(0, 0) } });
+        finale.reset();
+
+        for ([2]?u8{ tone, foe_tone }, 0..) |element, i| {
+            const steel = rules.Arsenal.resolve(own, if (own == .long) 0 else 1);
+
+            match.seat(i, own, if (element) |e| rules.Arsenal.dressed(steel, e + 1) else steel, false);
+        }
+
+        match.begin();
+        read_to = 0;
+        swordanim.reset();
+        for (&match.fighters, &yaws) |f, *yaw| yaw.* = f.yaw;
+    }
+
+    pub fn stop() void {
+        on = false;
+        begun = false;
+        match = .{};
+        finale.reset();
+        swordanim.reset();
+    }
+
+    pub fn step(in: *const [slots]rules.Input) void {
+        for (&match.fighters, &yaws) |f, *yaw| yaw.* = f.yaw;
+        match.step(in, world.pieces);
+
+        while (read_to != match.total) : (read_to +%= 1) {
+            const e = match.events[read_to % rules.event_ring];
+
+            if (e.kind != .fall or !match.felled()) swordanim.event(e);
+        }
+
+        finale.advance(&match, movement.dt, .{ .x = 4, .y = 2 }, .{ .y = 1 });
+
+        if (finale.now) |*s| {
+            const hero = view(s.hero).?;
+            const foe = view(s.foe).?;
+
+            for (finale.blows()) |b| {
+                if (b.kind != .swing and s.crossed(b.t)) swordanim.event(finale.strike(b, hero.pos, foe.pos));
+            }
+
+            for ([_]bool{ true, false }) |side| {
+                if (finale.beat(side)) |e| swordanim.event(e);
+            }
+        }
+
+        swordanim.update(undefined, movement.dt * finale.pace());
+    }
+};
 
 test "sword controls keep short taps and move with the camera across view changes" {
     const g = try std.testing.allocator.create(Game);

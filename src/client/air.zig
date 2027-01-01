@@ -1030,7 +1030,7 @@ fn steer(g: *Game, a: Craft, c: Controls, dt: f32) void {
     const reach = most / gain;
 
     hand.keys = keysFly();
-    const d = lookRound(g, hand.keys or rl.IsKeyDown(rl.KEY_C), c.fire_down or c.aim, dt);
+    const d = lookRound(g, hand.keys or @import("binds.zig").down(.keys, .plane_look), c.fire_down or c.aim, dt);
 
     if (hand.keys) {
         hand.turn = -shared.jetflight.keyAxis(&hand.turn_for, side, dt) * most;
@@ -2140,8 +2140,8 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     var buf: [96]u8 = undefined;
 
     if (prompt(g)) |name| {
-        const keys: []const u8 = if (hud_touch.shown) "" else if (@import("theme.zig").pad_live) "Y  " else "F  ";
-        const msg = std.fmt.bufPrintSentinel(&buf, "{s}Fly {s}", .{ keys, name }, 0) catch return;
+        const key: [:0]const u8 = if (hud_touch.shown) "" else @import("binds.zig").key(.foot_enter, @import("theme.zig").pad_live);
+        const msg = std.fmt.bufPrintSentinel(&buf, "{s}{s}Fly {s}", .{ key, if (key.len > 0) "  " else "", name }, 0) catch return;
         const size = 22 * u;
         const wide = ui.width(font, msg, size);
 

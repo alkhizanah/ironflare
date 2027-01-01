@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
@@ -37,29 +38,41 @@ pub fn pilotName(i: usize) [:0]const u8 {
 
 const radar_reach: f32 = 2000;
 
-const keyboard = [_]hud.Key{
-    .{ .k = "A / D", .a = "Turn" },          .{ .k = "Space", .a = "Nose up" },
-    .{ .k = "Ctrl", .a = "Nose down" },      .{ .k = "W / Shift", .a = "Afterburner" },
-    .{ .k = "S", .a = "Air brake" },         .{ .k = "W + S", .a = "Hard turn" },
-    .{ .k = "Q / E", .a = "Roll" },          .{ .k = "LMB", .a = "Gun" },
-    .{ .k = "RMB / F", .a = "Missiles" },    .{ .k = "X", .a = "Flares" },
-    .{ .k = "R / Tab", .a = "Next target" }, .{ .k = "C", .a = "Look at target" },
-    .{ .k = "Mouse", .a = "Look round" },
+const controls = [_]hud.Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &.{ .jet_left, .jet_right } } }, .a = "Turn", .only = .keys },
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &.{} } }, .a = "Fly", .only = .pad },
+    .{ .s = .{ .one = .jet_up }, .a = "Nose up" },
+    .{ .s = .{ .one = .jet_down }, .a = "Nose down" },
+    .{ .s = .{ .all = .jet_gas }, .a = "Afterburner" },
+    .{ .s = .{ .all = .jet_brake }, .a = "Air brake" },
+    .{ .s = .{ .sum = .{ .jet_gas, .jet_brake } }, .a = "Hard turn" },
+    .{ .s = .{ .list = &.{ .jet_roll_left, .jet_roll_right } }, .a = "Roll" },
+    .{ .s = .{ .all = .jet_gun }, .a = "Gun" },
+    .{ .s = .{ .all = .jet_missile }, .a = "Missiles" },
+    .{ .s = .{ .one = .jet_flare }, .a = "Flares" },
+    .{ .s = .{ .all = .jet_target }, .a = "Next target" },
 };
 
-const keyboard_mouse = keyboard[0 .. keyboard.len - 2].* ++ [_]hud.Key{ .{ .k = "C", .a = "Look round" }, .{ .k = "Mouse", .a = "Point to fly" } };
-
-const controller = [_]hud.Key{
-    .{ .k = "LS", .a = "Fly" },            .{ .k = "RS", .a = "Look" },
-    .{ .k = "RT", .a = "Afterburner" },    .{ .k = "LT", .a = "Air brake" },
-    .{ .k = "LT + RT", .a = "Hard turn" }, .{ .k = "RB", .a = "Gun" },
-    .{ .k = "LB", .a = "Missiles" },       .{ .k = "X", .a = "Flares" },
-    .{ .k = "Y", .a = "Next target" },     .{ .k = "B", .a = "Look at target" },
-    .{ .k = "Start", .a = "Pause" },
+const controller_end = [_]hud.Spec{
+    .{ .s = .{ .all = .jet_look }, .a = "Look at target" },
+    .{ .s = binds.look, .a = "Look round", .only = .keys },
+    .{ .s = binds.look, .a = "Look", .only = .pad },
+    .{ .s = binds.pause, .a = "Pause", .only = .pad },
 };
 
-pub fn binds(pad: bool) []const hud.Key {
-    return if (pad) &controller else if (@import("settings.zig").mouse_jet) &keyboard_mouse else &keyboard;
+const mouse_end = [_]hud.Spec{
+    .{ .s = .{ .all = .jet_look }, .a = "Look round", .only = .keys },
+    .{ .s = .{ .all = .jet_look }, .a = "Look at target", .only = .pad },
+    .{ .s = binds.look, .a = "Point to fly", .only = .keys },
+    .{ .s = binds.look, .a = "Look", .only = .pad },
+    .{ .s = binds.pause, .a = "Pause", .only = .pad },
+};
+
+const key_controls = controls ++ controller_end;
+const mouse_controls = controls ++ mouse_end;
+
+pub fn specs() []const hud.Spec {
+    return if (@import("settings.zig").mouse_jet) &mouse_controls else &key_controls;
 }
 
 fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {

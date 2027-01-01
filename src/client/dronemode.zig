@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
@@ -222,31 +223,30 @@ pub fn read(c: Controls, captured: bool, pad: ?c_int) void {
     var down: f32 = if (c.jet_descend) 1 else 0;
     var boost = c.boost;
     var brake = false;
+    var shooting = c.fire_down;
+    var launched = c.aim and !aim_was;
+    const by = [2]bool{ captured, pad != null };
 
-    if (captured) {
-        if (rl.IsKeyDown(rl.KEY_C) or rl.IsKeyDown(rl.KEY_RIGHT_CONTROL)) down = 1;
-        if (rl.IsKeyDown(rl.KEY_X)) brake = true;
-        if (rl.IsKeyPressed(rl.KEY_V)) chase = !chase;
-    }
+    for ([_]binds.Device{ .keys, .pad }, by) |device, live| {
+        if (!live) continue;
 
-    if (pad) |id| {
-        if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) up = 1;
-        if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1)) down = 1;
-        if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_LEFT_THUMB) or rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) boost = true;
-        if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) brake = true;
-        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_THUMB)) chase = !chase;
+        if (binds.down(device, .drone_up)) up = 1;
+        if (binds.down(device, .drone_down)) down = 1;
+        if (binds.down(device, .drone_boost)) boost = true;
+        if (binds.down(device, .drone_brake)) brake = true;
+        if (binds.pressed(device, .drone_camera)) chase = !chase;
+        if (binds.down(device, .drone_fire)) shooting = true;
+        if (binds.pressed(device, .drone_missile)) launched = true;
     }
 
     if (dronespec.on) {
-        if (c.fire_down and !fire) dronespec.step(1);
-        if (c.aim and !aim_was) dronespec.step(-1);
+        if (shooting and !fire) dronespec.step(1);
+        if (launched) dronespec.step(-1);
     }
 
-    fire = c.fire_down;
-    missile = c.aim and !aim_was;
+    fire = shooting;
+    missile = launched;
     aim_was = c.aim;
-
-    if (captured and rl.IsKeyPressed(rl.KEY_F)) missile = true;
 
     input = .{
         .forward = std.math.clamp(c.forward, -1, 1),

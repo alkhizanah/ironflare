@@ -296,7 +296,7 @@ pub fn glowRow(r: rl.Rectangle, round: f32, glow: f32, a: f32) void {
     ringed(r, round, theme.mix(slab, flare, glow), theme.mix(slab, raised, glow), a);
 }
 
-var mousing = false;
+pub var mousing = false;
 
 const nav_keys = [_]c_int{ rl.KEY_UP, rl.KEY_DOWN, rl.KEY_LEFT, rl.KEY_RIGHT, rl.KEY_W, rl.KEY_A, rl.KEY_S, rl.KEY_D, rl.KEY_Q, rl.KEY_E, rl.KEY_ENTER, rl.KEY_SPACE, rl.KEY_TAB };
 

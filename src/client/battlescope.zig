@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const math = @import("shared").math;
 const game = @import("game.zig");
 const battle = @import("battle.zig");
@@ -63,7 +64,7 @@ fn selectMount(next: ?Mount) void {
 pub fn update(g: *const game.Game, dt: f32, live: bool, captured: bool) f32 {
     selectMount(if (live) selected(g) else null);
     if (mount == null) return 1;
-    if (captured and (rl.IsKeyPressed(rl.KEY_N) or rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_MIDDLE))) toggle();
+    if (captured and binds.pressed(.keys, .vehicle_scope)) toggle();
 
     blend = math.clamp01(blend + dt * (if (engaged) @as(f32, 6) else -8));
 

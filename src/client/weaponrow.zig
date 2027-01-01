@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const ui = @import("ui.zig");
 const air = @import("air.zig");
@@ -19,32 +20,32 @@ const Game = game_mod.Game;
 const Controls = game_mod.Controls;
 const amber = ui.rgba(255, 196, 90, 255);
 
-const Key = struct { key: [:0]const u8, pad: [:0]const u8, name: [:0]const u8 };
+const Key = struct { show: binds.Show, name: [:0]const u8 };
 const Load = struct { left: ?u8 = null, most: u8 = 0, wait: f32 = 0, fill: f32 = 1, hot: bool = false };
 
 const car = [_]Key{
-    .{ .key = "Left click", .pad = "RB", .name = "BAZOOKA" },
-    .{ .key = "Right click", .pad = "LB", .name = "SALVOS" },
-    .{ .key = "Hold G", .pad = "X", .name = "MACHINE GUN" },
+    .{ .show = .{ .click = .vehicle_fire }, .name = "BAZOOKA" },
+    .{ .show = .{ .click = .vehicle_missile }, .name = "SALVOS" },
+    .{ .show = .{ .hold = .vehicle_gun }, .name = "MACHINE GUN" },
 };
 
 const truck = [_]Key{
-    .{ .key = "Left click", .pad = "RT", .name = "MISSILE" },
+    .{ .show = .{ .click = .vehicle_fire }, .name = "MISSILE" },
 };
 
-const cannon = [_]Key{.{ .key = "Left click", .pad = "RT", .name = "CANNON" }};
+const cannon = [_]Key{.{ .show = .{ .click = .vehicle_fire }, .name = "CANNON" }};
 
 const ship = [_]Key{
-    .{ .key = "Left click", .pad = "RT", .name = "GUNS" },
-    .{ .key = "Right click", .pad = "LT", .name = "MISSILE" },
-    .{ .key = "Hold G", .pad = "X", .name = "ANTI-AIR" },
+    .{ .show = .{ .click = .vehicle_fire }, .name = "GUNS" },
+    .{ .show = .{ .click = .vehicle_missile }, .name = "MISSILE" },
+    .{ .show = .{ .hold = .vehicle_gun }, .name = "ANTI-AIR" },
 };
 
 const jet = [_]Key{
-    .{ .key = "Left click", .pad = "RT", .name = "GUNS" },
-    .{ .key = "Right click", .pad = "LT", .name = "MISSILE" },
-    .{ .key = "G", .pad = "RB", .name = "BOMB" },
-    .{ .key = "X", .pad = "X", .name = "FLARES" },
+    .{ .show = .{ .click = .plane_fire }, .name = "GUNS" },
+    .{ .show = .{ .click = .plane_missile }, .name = "MISSILE" },
+    .{ .show = .{ .click = .plane_bomb }, .name = "BOMB" },
+    .{ .show = .{ .click = .plane_flare }, .name = "FLARES" },
 };
 
 var line: [64]u8 = undefined;
@@ -169,7 +170,7 @@ pub fn hud(g: *const Game, font: rl.Font, w: f32, h: f32) void {
 
     if (scope) |label| {
         ui.card(x, row_y, scope_width, high, 1);
-        const key = ui.keycap(font, "N / Middle click", x + 10 * u, row_y + 5 * u, 15 * u, 1);
+        const key = ui.keycap(font, binds.show(.{ .click = .vehicle_scope }, false), x + 10 * u, row_y + 5 * u, 15 * u, 1);
         ui.text(font, label, x + key + 18 * u, row_y + 7 * u, 18 * u, if (battlescope.active()) amber else ui.white);
     }
 
@@ -201,7 +202,9 @@ fn tile(font: rl.Font, x: f32, y: f32, w: f32, h: f32, u: f32, k: Key, load: Loa
 
     ui.card(x, y, w, h, 1);
 
-    if (!mobile) left += ui.keycap(font, if (theme.pad_live) k.pad else k.key, left, y + 4 * u, 15 * u, 1) + 8 * u;
+    const key = binds.show(k.show, theme.pad_live);
+
+    if (!mobile and key.len > 0) left += ui.keycap(font, key, left, y + 4 * u, 15 * u, 1) + 8 * u;
 
     ui.text(font, k.name, left, top, 18 * u, ink);
     ui.text(font, amount, x + w - pad - ui.width(font, amount, 18 * u), top, 18 * u, ink);

@@ -318,7 +318,74 @@ fn playMatches(g: *Game, dt: f32) void {
     }
 }
 
+var script_at: usize = 0;
+var script_time: f32 = 0;
+var script_pad = false;
+var script_tap: ?c_int = null;
+
+fn sendPad(kind: c_uint, which: c_int, value: c_int) void {
+    var e = std.mem.zeroes(rl.AutomationEvent);
+
+    e.type = kind;
+    e.params[1] = which;
+    e.params[2] = value;
+    rl.PlayAutomationEvent(e);
+}
+
+fn playScript(g: *const Game, text: []const u8, dt: f32) void {
+    script_time += dt;
+
+    if (script_pad) send(9, 0, 0);
+
+    if (script_tap) |button| {
+        sendPad(11, button, 0);
+        script_tap = null;
+    }
+
+    while (script_at < text.len) {
+        const end = std.mem.indexOfScalarPos(u8, text, script_at, ';') orelse text.len;
+        var parts = std.mem.tokenizeScalar(u8, text[script_at..end], ' ');
+        const when = std.fmt.parseFloat(f32, parts.next() orelse "") catch return;
+        const what = parts.next() orelse return;
+        const a = std.fmt.parseInt(c_int, parts.next() orelse "0", 10) catch return;
+        const b = std.fmt.parseInt(c_int, parts.next() orelse "0", 10) catch return;
+
+        if (script_time < when) return;
+
+        const kinds = .{ .up = 1, .down = 2, .unclick = 5, .click = 6, .move = 7, .wheel = 8 };
+
+        inline for (@typeInfo(@TypeOf(kinds)).@"struct".field_names) |name| {
+            if (std.mem.eql(u8, what, name)) send(@field(kinds, name), a, b);
+        }
+
+        if (std.mem.eql(u8, what, "pad")) {
+            script_pad = true;
+            send(9, 0, 0);
+
+            for ([_]c_int{ rl.GAMEPAD_AXIS_LEFT_TRIGGER, rl.GAMEPAD_AXIS_RIGHT_TRIGGER }) |trigger| sendPad(13, trigger, -32768);
+        }
+
+        if (std.mem.eql(u8, what, "axis")) sendPad(13, a, b);
+
+        if (std.mem.eql(u8, what, "button")) {
+            sendPad(12, a, 0);
+            script_tap = a;
+        }
+
+        if (std.mem.eql(u8, what, "shot")) {
+            photos += 1;
+            shooting = true;
+        }
+
+        const p = &g.player;
+
+        std.debug.print("SCRIPT {d:.2} {s} {d} {d} | y={d:.2} speed={d:.2} low={} slide={} aim={d:.2} gun={d} ammo={d} mode={s}\n", .{ script_time, what, a, b, p.pos.y, p.vel.flatLength(), p.low, p.slide, g.ads, g.arsenal.active, g.arsenal.current().mag, @tagName(p.parkour.mode) });
+        script_at = end + 1;
+    }
+}
+
 pub fn feed(g: *Game, dt: f32) void {
+    if (std.c.getenv("DF_KEYSCRIPT")) |text| return playScript(g, std.mem.sliceTo(text, 0), dt);
     if (std.c.getenv("DF_KEYMATCH") != null) return playMatches(g, dt);
     if (on == null) on = std.c.getenv("DF_KEYTEST") != null;
     if (!on.? or !battle.active()) return;

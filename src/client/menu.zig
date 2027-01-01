@@ -2,6 +2,10 @@ const std = @import("std");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const art = @import("settingsart.zig");
+const bindmenu = @import("bindmenu.zig");
+const binds = @import("binds.zig");
+const hud = @import("hud.zig");
+const pads = @import("pads.zig");
 const frame = @import("frame.zig");
 const theme = @import("theme.zig");
 const settings = @import("settings.zig");
@@ -57,7 +61,6 @@ const gameplay = [_]Item{
     .{ .label = "Aim sensitivity", .kind = .{ .slider = .{ .ptr = &settings.ads_sens, .min = 0.3, .max = 1.5, .step = 0.05, .fmt = .times } } },
     .{ .label = "Invert look", .kind = .{ .toggle = &settings.invert_y } },
     .{ .label = "Parkour movement", .kind = .{ .toggle = &settings.parkour } },
-    .{ .label = "Wheel jump and strafe", .kind = .{ .toggle = &settings.parkour_wheel } },
     .{ .label = "Jet follows the mouse", .kind = .{ .toggle = &settings.mouse_jet } },
     .{ .label = "Manual dogfight controls", .kind = .{ .toggle = &settings.expert_jet } },
     .{ .label = "Field of view", .kind = .{ .slider = .{ .ptr = &settings.fov, .min = 70, .max = 110, .step = 1, .fmt = .degrees } } },
@@ -198,10 +201,11 @@ const Tab = struct {
     icon: theme.Icon,
     items: []const Item,
     buttons: bool = false,
+    keys: bool = false,
 };
 
 const max_rows = drone_flight.len;
-const max_tabs = 6;
+const max_tabs = 7;
 const card_side = 36;
 
 pub var showing = false;
@@ -235,6 +239,7 @@ pub const Menu = struct {
 
         const tabs = tabsFor(m.touch_enabled);
         m.tab = @min(m.tab, tabs.len - 1);
+        bindmenu.enter();
 
         for (tabs[m.tab].items, 0..) |it, i| {
             if (i < max_rows) m.knob[i] = if (it.kind == .toggle and it.kind.toggle.*) 1 else 0;
@@ -292,7 +297,18 @@ pub const Menu = struct {
 
         if (!m.open) return;
 
-        const back = rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_BACKSPACE) or (if (pad) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT) else false);
+        const keys_page = tabs[m.tab].keys;
+
+        if (keys_page and bindmenu.busy()) {
+            const cancel = rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK) or (if (pad) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT) else false);
+            const l = layout(tabs, m.tab);
+
+            bindmenu.update(l.rows, l.s, .{ .cancel = cancel }, pad, dt);
+
+            return;
+        }
+
+        const back = rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK) or (!keys_page and rl.IsKeyPressed(rl.KEY_BACKSPACE)) or (if (pad) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT) else false);
 
         if (back) {
             m.close();
@@ -336,7 +352,7 @@ pub const Menu = struct {
 
             if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) activate = true;
 
-            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) {
+            if (!keys_page and rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) {
                 sound.ui(.click);
                 resetAll();
                 m.flash = 1;
@@ -344,6 +360,23 @@ pub const Menu = struct {
         }
 
         if (vert != 0 or horiz != 0) m.using_mouse = false;
+
+        if (tabs[m.tab].keys) {
+            const l = layout(tabs, m.tab);
+            const face = if (pad) |id| [2]bool{ rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) } else [2]bool{ false, false };
+
+            if (m.mouseHead(tabs, l)) return;
+
+            bindmenu.update(l.rows, l.s, .{
+                .vert = if (repeat(&m.vhold, &m.vhold_dir, vert, dt)) vert else 0,
+                .horiz = if (repeat(&m.hold, &m.hold_dir, horiz, dt)) horiz else 0,
+                .activate = activate and tab_dir == 0,
+                .clear = face[0] or rl.IsKeyPressed(rl.KEY_DELETE) or rl.IsKeyPressed(rl.KEY_BACKSPACE),
+                .reset = face[1],
+            }, pad, dt);
+
+            return;
+        }
 
         if (repeat(&m.vhold, &m.vhold_dir, vert, dt)) {
             const choices = rows + @intFromBool(m.show_update);
@@ -367,12 +400,50 @@ pub const Menu = struct {
         m.tab = tab;
         m.sel = 0;
         m.drag = null;
+        bindmenu.enter();
 
         const items = tabsFor(m.touch_enabled)[tab].items;
 
         for (0..max_rows) |i| {
             m.knob[i] = if (i < items.len and items[i].kind == .toggle and items[i].kind.toggle.*) 1 else 0;
         }
+    }
+
+    fn mouseHead(m: *Menu, tabs: []const Tab, l: Layout) bool {
+        if (!rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) return false;
+
+        const mp = rl.GetMousePosition();
+
+        for (l.tabs[0..tabs.len], 0..) |r, i| {
+            if (!rl.CheckCollisionPointRec(mp, kit.hit(r))) continue;
+
+            m.setTab(i);
+
+            return true;
+        }
+
+        if (m.show_update and rl.CheckCollisionPointRec(mp, kit.hit(l.update))) {
+            m.sel = l.items.len;
+            updater.press();
+
+            return true;
+        }
+
+        if (rl.CheckCollisionPointRec(mp, kit.hit(l.back))) {
+            m.close();
+
+            return true;
+        }
+
+        if (rl.CheckCollisionPointRec(mp, kit.hit(l.reset))) {
+            sound.ui(.click);
+            resetAll();
+            m.flash = 1;
+
+            return true;
+        }
+
+        return false;
     }
 
     fn mouse(m: *Menu, items: []const Item) void {
@@ -389,38 +460,9 @@ pub const Menu = struct {
 
         if (!down) m.drag = null;
 
-        if (m.show_update and rl.CheckCollisionPointRec(mp, kit.hit(l.update))) {
-            if (moved and m.drag == null) m.sel = items.len;
-            if (click) {
-                m.sel = items.len;
-                updater.press();
-                return;
-            }
-        }
+        if (m.show_update and rl.CheckCollisionPointRec(mp, kit.hit(l.update)) and moved and m.drag == null) m.sel = items.len;
 
-        if (click) {
-            for (l.tabs[0..tabs.len], 0..) |r, i| {
-                if (rl.CheckCollisionPointRec(mp, kit.hit(r))) {
-                    m.setTab(i);
-
-                    return;
-                }
-            }
-
-            if (rl.CheckCollisionPointRec(mp, kit.hit(l.back))) {
-                m.close();
-
-                return;
-            }
-
-            if (rl.CheckCollisionPointRec(mp, kit.hit(l.reset))) {
-                sound.ui(.click);
-                resetAll();
-                m.flash = 1;
-
-                return;
-            }
-        }
+        if (m.mouseHead(tabs, l)) return;
 
         for (items, 0..) |it, i| {
             const row = rowSlot(l, i);
@@ -484,11 +526,13 @@ pub const Menu = struct {
         art.settingsTitle(l.card, l.s, e);
         m.drawHead(l, tabs, e);
 
+        if (tab.keys) bindmenu.draw(l.rows, l.s, e);
+
         for (tab.items[0..@min(tab.items.len, max_rows)], 0..) |it, i| m.drawRow(l, it, i, e);
 
         if (theme.pad_live and tab.buttons) buttonLayout(l, e);
 
-        footer(l, e, pad);
+        footer(l, e, if (tab.keys) bindmenu.hints() else if (pad) &pad_hints else &key_hints);
     }
 
     fn drawHead(m: *const Menu, l: Layout, tabs: []const Tab, e: f32) void {
@@ -603,24 +647,26 @@ fn actionWord(kind: Kind) [:0]const u8 {
     };
 }
 
-const lines = [_][2][:0]const u8{
-    .{ "Left stick", "Move" },
-    .{ "Right stick", "Look" },
-    .{ "RT / LT", "Shoot / Aim" },
-    .{ "A", "Jump" },
-    .{ "B", "Crouch, slide" },
-    .{ "X", "Reload, hold to pick up" },
-    .{ "RB", "Grenade" },
-    .{ "D-pad", "Switch weapon" },
-    .{ "Start", "Pause" },
-    .{ "Y", "Parry" },
+const walking = [_]hud.Spec{
+    .{ .s = .{ .raw = .{ .pad = "Left stick", .keys = "" } }, .a = "Move" },
+    .{ .s = .{ .raw = .{ .pad = "Right stick", .keys = "" } }, .a = "Look" },
+    .{ .s = .{ .one = .foot_fire }, .a = "Shoot" },
+    .{ .s = .{ .one = .foot_aim }, .a = "Aim" },
+    .{ .s = .{ .one = .foot_jump }, .a = "Jump" },
+    .{ .s = .{ .one = .foot_crouch }, .a = "Crouch, slide" },
+    .{ .s = .{ .one = .foot_reload }, .a = "Reload" },
+    .{ .s = .{ .one = .foot_interact }, .a = "Pick up" },
+    .{ .s = .{ .one = .foot_grenade }, .a = "Grenade" },
+    .{ .s = .{ .list = &.{ .foot_prev, .foot_next } }, .a = "Switch weapon" },
+    .{ .s = binds.pause, .a = "Pause" },
+    .{ .s = .{ .one = .foot_parry }, .a = "Parry" },
 };
 
 fn buttonLayout(l: Layout, e: f32) void {
     const s = l.s;
     const top = l.rows.y + l.pitch * @as(f32, @floatFromInt(l.per)) + 6 * s;
     const cols: usize = if (l.rows.width > 900 * s) 4 else 2;
-    const shown = lines[0 .. lines.len - @intFromBool(!@import("parry.zig").listed())];
+    const shown = hud.resolve(walking[0 .. walking.len - @intFromBool(!@import("parry.zig").listed())], true);
     const per_col = (shown.len + cols - 1) / cols;
     const key_h = 34 * s;
     const pitch = 42 * s;
@@ -634,12 +680,12 @@ fn buttonLayout(l: Layout, e: f32) void {
     for (shown, 0..) |ln, i| {
         const x = box.x + 22 * s + @as(f32, @floatFromInt(i / per_col)) * col_w;
         const y = top + head + @as(f32, @floatFromInt(i % per_col)) * pitch;
-        const kw = @max(key_h, frame.width(theme.bold, ln[0], 14 * s) + 20 * s);
+        const kw = @max(key_h, frame.width(theme.bold, ln.k, 14 * s) + 20 * s);
         const mid = y + key_h / 2;
 
         frame.cut(.{ .x = x, .y = y, .width = kw, .height = key_h }, 6 * s, theme.fade(kit.line, e));
-        frame.centred(theme.bold, ln[0], x + kw / 2, mid, 14 * s, kw, theme.fade(kit.cream, e));
-        frame.text(theme.body, ln[1], x + kw + 12 * s, mid, 15 * s, col_w - kw - 24 * s, theme.fade(kit.cream, e));
+        frame.centred(theme.bold, ln.k, x + kw / 2, mid, 14 * s, kw, theme.fade(kit.cream, e));
+        frame.text(theme.body, ln.a, x + kw + 12 * s, mid, 15 * s, col_w - kw - 24 * s, theme.fade(kit.cream, e));
     }
 }
 
@@ -660,10 +706,8 @@ const pad_hints = [_]kit.Hint{
     .{ .key = "B", .label = "Back" },
 };
 
-fn footer(l: Layout, e: f32, pad: bool) void {
+fn footer(l: Layout, e: f32, items: []const kit.Hint) void {
     if (!theme.view().keyed()) return;
-
-    const items: []const kit.Hint = if (pad) &pad_hints else &key_hints;
 
     frame.hints(l.card.x + l.card.width / 2, l.card.y + l.card.height - 36 * l.s, l.card.width - 250 * l.s, l.s, items, e);
 }
@@ -704,6 +748,8 @@ fn adjust(it: Item, dir: i32) void {
         .toggle => |b| {
             b.* = !b.*;
 
+            if (b == &settings.parkour) binds.set.wheelWeapons(!settings.parkour);
+
             if (b == &settings.vibration and b.*) haptics.play(.preview, 1);
         },
         .choice => |c| {
@@ -743,39 +789,31 @@ fn resetAll() void {
     if (dronemode.active) dronecfg.reset();
 }
 
+const tab_gameplay: Tab = .{ .name = "GAMEPLAY", .icon = .gamepad_solid, .items = &gameplay };
+const tab_keys: Tab = .{ .name = "KEYS", .icon = .mouse, .items = &.{}, .keys = true };
+const tab_controller: Tab = .{ .name = "CONTROLLER", .icon = .gamepad, .items = &controller, .buttons = true };
+const tab_sticks: Tab = .{ .name = "STICKS", .icon = .joystick, .items = &sticks };
+const tab_graphics: Tab = .{ .name = "GRAPHICS", .icon = .monitor, .items = if (assets.mobile) &graphics_mobile else &graphics_desktop };
+const tab_audio: Tab = .{ .name = "AUDIO", .icon = .volume_solid, .items = &audio };
+const tab_touch: Tab = .{ .name = "TOUCH", .icon = .pointer, .items = &touch };
+const tab_tilt: Tab = .{ .name = "TOUCH", .icon = .pointer, .items = &touch_gyro };
+const tab_drone: Tab = .{ .name = "DRONE", .icon = .gamepad_solid, .items = &drone_flight };
+const tab_camera: Tab = .{ .name = "CAMERA", .icon = .monitor, .items = &drone_camera };
+
+var tab_list: [max_tabs]Tab = undefined;
+
 fn tabsFor(touch_enabled: bool) []const Tab {
-    const all = struct {
-        const flying = [_]Tab{
-            .{ .name = "DRONE", .icon = .gamepad_solid, .items = &drone_flight },
-            .{ .name = "CAMERA", .icon = .monitor, .items = &drone_camera },
-            .{ .name = "GAMEPLAY", .icon = .gamepad, .items = &gameplay },
-            .{ .name = "GRAPHICS", .icon = .monitor, .items = if (assets.mobile) &graphics_mobile else &graphics_desktop },
-            .{ .name = "AUDIO", .icon = .volume_solid, .items = &audio },
-            .{ .name = "TOUCH", .icon = .pointer, .items = &touch },
-        };
-        const desktop = [_]Tab{
-            .{ .name = "GAMEPLAY", .icon = .gamepad_solid, .items = &gameplay },
-            .{ .name = "CONTROLLER", .icon = .gamepad, .items = &controller, .buttons = true },
-            .{ .name = "STICKS", .icon = .joystick, .items = &sticks },
-            .{ .name = "GRAPHICS", .icon = .monitor, .items = &graphics_desktop },
-            .{ .name = "AUDIO", .icon = .volume_solid, .items = &audio },
-        };
-        const mobile = [_]Tab{
-            desktop[0],
-            desktop[1],
-            desktop[2],
-            .{ .name = "GRAPHICS", .icon = .monitor, .items = &graphics_mobile },
-            desktop[4],
-            .{ .name = "TOUCH", .icon = .pointer, .items = &touch },
-        };
-        const tilt = mobile[0..5].* ++ [_]Tab{.{ .name = "TOUCH", .icon = .pointer, .items = &touch_gyro }};
-    };
+    const keys = !assets.mobile or pads.find() != null;
+    const ground = [_]?Tab{ tab_gameplay, if (keys) tab_keys else null, tab_controller, tab_sticks, tab_graphics, tab_audio, if (!touch_enabled) null else if (gyro.present()) tab_tilt else tab_touch };
+    const flying = [_]?Tab{ tab_drone, tab_camera, tab_gameplay, if (keys) tab_keys else null, tab_graphics, tab_audio, if (touch_enabled) tab_touch else null };
+    var n: usize = 0;
 
-    if (dronemode.active) return if (touch_enabled) &all.flying else all.flying[0..5];
+    for (if (dronemode.active) &flying else &ground) |entry| {
+        tab_list[n] = entry orelse continue;
+        n += 1;
+    }
 
-    if (touch_enabled) return if (gyro.present()) &all.tilt else &all.mobile;
-
-    return if (assets.mobile) all.mobile[0..5] else &all.desktop;
+    return tab_list[0..n];
 }
 
 fn ease(t: f32) f32 {
@@ -850,7 +888,7 @@ fn layout(tabs: []const Tab, at: usize) Layout {
     const items = tabs[at].items[0..@min(tabs[at].items.len, max_rows)];
     const per = (items.len + 1) / 2;
     const row_start = 224;
-    const row_room = if (v.touch and !v.keyed()) card.height - (row_start + 55) * s else 418 * s;
+    const row_room = if (v.touch and !v.keyed()) card.height - (row_start + 55) * s else if (tabs[at].keys) 418 * s + below - foot * s else 418 * s;
 
     return .{
         .s = s,
@@ -863,7 +901,7 @@ fn layout(tabs: []const Tab, at: usize) Layout {
         .rows = .{ .x = card.x + card_side * s, .y = card.y + row_start * s, .width = card.width - 2 * card_side * s, .height = row_room },
         .items = items,
         .per = per,
-        .pitch = @min(79 * s, row_room / @as(f32, @floatFromInt(per))),
+        .pitch = @min(79 * s, row_room / @as(f32, @floatFromInt(@max(1, per)))),
     };
 }
 
@@ -1108,7 +1146,7 @@ pub fn drawBadminton(pad: bool, fade: f32) void {
     var buf: [32]u8 = undefined;
     const name = settings.badminton_rackets[settings.badminton_racket];
     const label = std.fmt.bufPrintSentinel(&buf, "RACKET  {s}", .{name}, 0) catch unreachable;
-    pauseButton(0, .camera, if (settings.badminton_third) "FIRST PERSON" else "THIRD PERSON", if (pad) "LB" else "V", fade);
+    pauseButton(0, .camera, if (settings.badminton_third) "FIRST PERSON" else "THIRD PERSON", binds.key(.court_camera, pad), fade);
     pauseButton(racket_slot, .swap, label, if (pad) "L3" else "G", fade);
 }
 

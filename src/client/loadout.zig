@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const slotzones = @import("slotzones.zig");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
@@ -161,7 +162,7 @@ pub const Loadout = struct {
     pub fn wantsOpen(l: *const Loadout, paused: bool, pad: ?c_int) bool {
         _ = l;
 
-        if (rl.IsKeyPressed(rl.KEY_L)) return true;
+        if (binds.pressed(.keys, .loadout) or (!paused and binds.pressed(.pad, .loadout))) return true;
 
         if (pad) |id| {
             if (paused and rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1)) return true;
@@ -197,7 +198,7 @@ pub const Loadout = struct {
 
         if (!l.open) return;
 
-        const back = rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACKSPACE) or rl.IsKeyPressed(rl.KEY_L) or rl.IsKeyPressed(rl.KEY_BACK) or (if (pad) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_LEFT) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT) else false);
+        const back = rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACKSPACE) or binds.pressed(.keys, .loadout) or rl.IsKeyPressed(rl.KEY_BACK) or (if (pad) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_LEFT) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT) else false);
 
         if (back) {
             l.close();
@@ -420,7 +421,7 @@ pub const Loadout = struct {
     pub fn drawButton(l: *const Loadout, pad: bool, hidden: f32) void {
         if (l.t > 0.99 or hidden > 0.99) return;
 
-        menu.pauseButton(0, .blaster, "LOADOUT", if (pad) "LB" else "L", 1 - (1 - l.t) * (1 - hidden));
+        menu.pauseButton(0, .blaster, "LOADOUT", if (pad) "LB" else binds.key(.loadout, false), 1 - (1 - l.t) * (1 - hidden));
     }
 
     // The lobby only needs the current carousel and equipped slots. Gameplay

@@ -71,6 +71,7 @@ const matchsetup = @import("matchsetup.zig");
 const survival = @import("survival.zig");
 const battle = @import("battle.zig");
 const keytest = @import("keytest.zig");
+const binds = @import("binds.zig");
 const jetlog = @import("jetlog.zig");
 const ridepick = @import("ridepick.zig");
 const battlehud = @import("battlehud.zig");
@@ -108,7 +109,6 @@ const Controls = game_mod.Controls;
 const mouse_sensitivity: f32 = 0.00158;
 const yaw_rate: f32 = 3.4;
 const pitch_rate: f32 = 2.4;
-const hold_to_pick: f32 = 0.3;
 
 const icon_png = @embedFile("assets/icon/icon-256.png");
 const extra_mappings = "03000000373500001201000011010000,GameSir G8+ MFi,a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:a5,leftx:a0,lefty:a1,misc1:b15,rightshoulder:b7,rightstick:b14,righttrigger:a4,rightx:a2,righty:a3,start:b11,x:b3,y:b4,platform:Linux,\n";
@@ -130,15 +130,6 @@ fn winSize(part: usize, fallback: c_int) c_int {
     if (part == 1) _ = it.next();
 
     return std.fmt.parseInt(c_int, it.next() orelse return fallback, 10) catch fallback;
-}
-
-fn axis(negative: c_int, positive: c_int) f32 {
-    var value: f32 = 0;
-
-    if (rl.IsKeyDown(positive)) value += 1;
-    if (rl.IsKeyDown(negative)) value -= 1;
-
-    return value;
 }
 
 const DoubleTap = struct {
@@ -164,19 +155,12 @@ var throttle_tap: DoubleTap = .{};
 var mouse_aim: keyrepeat.Hold = .{};
 
 const Pad = struct {
-    back_held: f32 = 0,
     id: ?c_int = null,
-    fire_held: bool = false,
     aim_held: bool = false,
-    x_held: f32 = 0,
-    y_held: f32 = 0,
-    y_used: bool = false,
-    x_used: bool = false,
     edge_time: f32 = 0,
     active: bool = false,
     hall: bool = false,
-    lt_gate: padshape.Gate = .{},
-    rt_gate: padshape.Gate = .{},
+    aim_gate: padshape.Gate = .{},
 
     fn find(p: *Pad) void {
         p.id = theme.syncPad();
@@ -185,15 +169,9 @@ const Pad = struct {
     }
 
     fn release(p: *Pad) void {
-        p.fire_held = false;
         p.aim_held = false;
-        p.x_held = 0;
-        p.y_held = 0;
-        p.x_used = false;
-        p.y_used = false;
         p.edge_time = 0;
-        p.lt_gate = .{};
-        p.rt_gate = .{};
+        p.aim_gate = .{};
     }
 
     fn pressed(p: Pad, button: c_int) bool {
@@ -226,259 +204,259 @@ const Frame = struct {
     pad_used: bool = false,
 };
 
-var wheel_up: f32 = 0;
-var wheel_down: f32 = 0;
+const move_actions = [_]binds.Action{ .foot_forward, .foot_back, .foot_left, .foot_right };
+const weapon_actions = [_]binds.Action{ .foot_slot1, .foot_slot2, .foot_slot3, .foot_slot4, .foot_knife };
 
-fn readKeyboard(captured: bool, zooming: bool, game: *Game) Controls {
+fn slotPressed(device: binds.Device, actions: []const binds.Action) ?u8 {
+    for (actions, 0..) |a, i| {
+        if (binds.pressed(device, a)) return @intCast(i);
+    }
+
+    return null;
+}
+
+fn turned(device: binds.Device, back: binds.Action, on: binds.Action) i32 {
+    return @as(i32, @intFromBool(binds.pressed(device, on))) - @intFromBool(binds.pressed(device, back));
+}
+
+fn moveTaps(device: binds.Device, game: *Game, forward: f32, right: f32) void {
+    const q = &game.move_taps;
+
+    for (move_actions, 0..) |a, i| {
+        const wheel = if (device == .keys) binds.wheelTaps(a) else 0;
+
+        if (binds.taps(device, a) > wheel) q.press(@fromBackingInt(@intCast(i)), game.yaw, forward, right);
+
+        for (0..wheel) |_| q.press(if (a == .foot_forward) .wheel else @fromBackingInt(@intCast(i)), game.yaw, forward, right);
+    }
+
+    if (device == .pad) return;
+
+    if (binds.pressed(.keys, .foot_jump)) q.leap();
+    if (binds.pressed(.keys, .foot_crouch) and binds.keyedDown(.foot_crouch)) q.duck();
+}
+
+fn seats(device: binds.Device, c: *Controls) void {
+    if (binds.pressed(device, .vehicle_seat)) c.seat = 255;
+    if (!binds.down(device, .vehicle_seat_pick)) return;
+
+    c.seat = slotPressed(device, &weapon_actions) orelse c.seat;
+
+    if (driving.driving() or air.flying() or battle.active()) c.select = null;
+}
+
+fn footControls(device: binds.Device, game: *Game, knife_active: bool) Controls {
+    const agile = game.parkourEnabled();
+    const riding = driving.driving();
+    const keyed = device == .keys;
+    const forward = if (agile and keyed) keyAxis(.foot_back, .foot_forward) else binds.axis(device, .foot_back, .foot_forward);
+    const right = if (agile and keyed) keyAxis(.foot_left, .foot_right) else binds.axis(device, .foot_left, .foot_right);
+    const crouch_wheel = binds.wheelTaps(.foot_crouch) > 0;
+    const walk = binds.down(device, .foot_walk);
+    const jet = binds.down(device, .foot_jetpack);
+    const knife = binds.pressed(device, .foot_knife);
+
+    if (agile) moveTaps(device, game, forward, right);
+
+    var c: Controls = .{
+        .forward = forward,
+        .right = right,
+        .jump = binds.down(device, .foot_jump),
+        .jetpack = jet,
+        .jet_ascend = jet,
+        .jet_descend = keyed and binds.keyedDown(.foot_crouch),
+        .crouch = keyed and binds.keyedDown(.foot_crouch),
+        .crouch_tap = !riding and (if (keyed) crouch_wheel else binds.pressed(.pad, .foot_crouch)),
+        .fire_down = binds.down(device, .foot_fire),
+        .fire_pressed = binds.pressed(device, .foot_fire),
+        .aim = binds.down(device, .foot_aim),
+        .shoulder_aim = (keyed or !riding) and binds.down(device, .foot_shoulder),
+        .reload = binds.pressed(device, .foot_reload),
+        .grenade = binds.pressed(device, .foot_grenade),
+        .interact = binds.pressed(device, .foot_interact),
+        .select = slotPressed(device, weapon_actions[0..if (keyed) weapon_actions.len else weapon_actions.len - 1]),
+        .cycle = turned(device, .foot_prev, .foot_next),
+        .quick_swap = binds.pressed(device, .foot_swap) or (!keyed and knife and knife_active),
+        .zoom_step = turned(device, .scope_out, .scope_in),
+        .steady = walk,
+        .sprint = walk,
+        .boost = walk,
+        .throw_gun = binds.pressed(device, .foot_throw),
+        .enter = binds.pressed(device, if (riding) .vehicle_exit else .foot_enter),
+        .parry = binds.pressed(device, .foot_parry),
+        .third = binds.pressed(device, .foot_camera),
+    };
+
+    if (!keyed and knife and !knife_active) c.select = game_mod.knife_slot;
+
+    return c;
+}
+
+fn keyAxis(negative: binds.Action, positive: binds.Action) f32 {
+    return @as(f32, @floatFromInt(@intFromBool(binds.keyedDown(positive)))) - @as(f32, @floatFromInt(@intFromBool(binds.keyedDown(negative))));
+}
+
+fn readBinds(device: binds.Device, game: *Game, knife_active: bool) Controls {
+    var c: Controls = .{};
+
+    switch (binds.groupOf(game)) {
+        .foot => {
+            c = footControls(device, game, knife_active);
+            seats(device, &c);
+        },
+        .vehicle => {
+            const handbrake = binds.down(device, .vehicle_handbrake);
+
+            c = .{
+                .forward = if (device == .keys) binds.axis(.keys, .vehicle_brake, .vehicle_gas) else 0,
+                .right = binds.axis(device, .vehicle_left, .vehicle_right),
+                .jump = handbrake,
+                .boost = binds.down(device, .vehicle_boost) or binds.pressed(device, .vehicle_boost) or (device == .pad and handbrake and arms.sailing()),
+                .fire_down = binds.down(device, .vehicle_fire),
+                .fire_pressed = binds.pressed(device, .vehicle_fire),
+                .aim = binds.down(device, .vehicle_missile),
+                .turret = binds.down(device, .vehicle_gun),
+                .camera = binds.pressed(device, .vehicle_camera),
+                .horn = binds.down(device, .vehicle_horn),
+                .enter = binds.pressed(device, .vehicle_exit),
+                .reset = binds.pressed(device, .vehicle_reset),
+            };
+            seats(device, &c);
+        },
+        .plane => c = .{
+            .forward = if (device == .keys) binds.axis(.keys, .plane_slow, .plane_fast) else 0,
+            .right = binds.axis(device, .plane_left, .plane_right),
+            .jump = binds.down(device, .plane_up),
+            .jet_descend = binds.down(device, .plane_down),
+            .boost = binds.down(device, .plane_burner) or binds.pressed(device, .plane_burner),
+            .fire_down = binds.down(device, .plane_fire),
+            .fire_pressed = binds.pressed(device, .plane_fire),
+            .aim = binds.down(device, .plane_missile),
+            .grenade = binds.pressed(device, .plane_bomb),
+            .trick = binds.pressed(device, .plane_flare),
+            .enter = binds.pressed(device, .plane_exit),
+        },
+        .car => c = .{
+            .forward = if (device == .keys) binds.axis(.keys, .car_brake, .car_gas) else 0,
+            .right = binds.axis(device, .car_left, .car_right),
+            .jump = binds.down(device, .car_drift),
+            .boost = binds.down(device, .car_boost) or binds.pressed(device, .car_boost),
+            .shock = binds.pressed(device, .car_shock),
+            .trick = binds.pressed(device, .car_trick),
+            .fire_down = binds.down(device, .car_fire),
+            .fire_pressed = binds.pressed(device, .car_fire),
+            .aim = binds.down(device, .car_lean),
+            .select = slotPressed(device, &.{ .car_slot1, .car_slot2, .car_slot3, .car_slot4 }),
+            .cycle = turned(device, .car_prev, .car_next),
+            .camera = binds.pressed(device, .car_camera),
+            .horn = binds.down(device, .car_horn),
+            .reset = binds.pressed(device, .car_reset),
+        },
+        .bike => {
+            if (device == .keys) throttle_tap.update(binds.down(.keys, .bike_gas));
+
+            c = .{
+                .forward = if (device == .keys) binds.axis(.keys, .bike_brake, .bike_gas) else 0,
+                .right = binds.axis(device, .bike_left, .bike_right),
+                .jump = binds.down(device, .bike_drift),
+                .boost = binds.down(device, .bike_boost) or binds.pressed(device, .bike_boost) or (device == .keys and throttle_tap.boosting),
+                .shock = binds.pressed(device, .bike_shock),
+                .trick = binds.pressed(device, .bike_trick),
+                .strike = .{ binds.pressed(device, .bike_hit_left), binds.pressed(device, .bike_hit_right) },
+                .strike_down = .{ binds.down(device, .bike_hit_left), binds.down(device, .bike_hit_right) },
+                .shoot = binds.down(device, .bike_fire),
+                .shoot_pressed = binds.pressed(device, .bike_fire),
+                .kick = binds.pressed(device, .bike_kick),
+                .grab = binds.pressed(device, .bike_grab),
+                .block = binds.pressed(device, .bike_block),
+                .next_target = binds.pressed(device, .bike_target),
+                .throw_gun = binds.pressed(device, .bike_load),
+                .select = slotPressed(device, &.{ .bike_slot1, .bike_slot2, .bike_slot3, .bike_slot4 }),
+                .cycle = turned(device, .bike_prev, .bike_next),
+                .camera = binds.pressed(device, .bike_camera),
+                .horn = binds.down(device, .bike_horn),
+                .reset = binds.pressed(device, .bike_reset),
+            };
+        },
+        .drone => c = .{
+            .forward = binds.axis(device, .drone_back, .drone_forward),
+            .right = binds.axis(device, .drone_left, .drone_right),
+        },
+        .court => c = .{
+            .forward = binds.axis(device, .court_back, .court_forward),
+            .right = binds.axis(device, .court_left, .court_right),
+            .jump = binds.down(device, .court_jump),
+            .dash = binds.down(device, .court_dash),
+            .third = binds.pressed(device, .court_camera),
+            .shots = .{ binds.down(device, .court_drive), binds.down(device, .court_smash), binds.down(device, .court_drop), binds.down(device, .court_clear) },
+        },
+        .sword => c = .{
+            .forward = binds.axis(device, .sword_back, .sword_forward),
+            .right = binds.axis(device, .sword_left, .sword_right),
+            .third = binds.pressed(device, .sword_camera),
+        },
+        .jet, .general => {},
+    }
+
+    return c;
+}
+
+fn readKeyboard(captured: bool, game: *Game) Controls {
     if (!captured) return .{};
 
-    const keys = [_]c_int{ rl.KEY_ONE, rl.KEY_TWO, rl.KEY_THREE, rl.KEY_FOUR, rl.KEY_FIVE };
-    const left_ctrl = rl.IsKeyDown(rl.KEY_LEFT_CONTROL);
-    const ctrl = left_ctrl or rl.IsKeyDown(rl.KEY_RIGHT_CONTROL);
-    const jet_up = rl.IsKeyDown(rl.KEY_LEFT_ALT);
-    var select: ?u8 = null;
-    var seat: ?u8 = null;
+    if (game.parkourEnabled() and rl.IsKeyPressed(rl.KEY_F3)) game.move_debug = !game.move_debug;
 
-    for (keys, 0..) |k, i| {
-        if (!rl.IsKeyPressed(k)) continue;
+    return readBinds(.keys, game, false);
+}
 
-        if (ctrl) seat = @intCast(i);
-        if (!ctrl or !(driving.driving() or air.flying() or battle.active())) select = @intCast(i);
-    }
-
-    var wheel = rl.GetMouseWheelMove();
-    if (game.parkourEnabled()) {
-        const q = &game.move_taps;
-        if (rl.IsKeyPressed(rl.KEY_F3)) game.move_debug = !game.move_debug;
-        if (rl.IsKeyPressed(rl.KEY_SPACE)) q.jump = true;
-        if (rl.IsKeyPressed(rl.KEY_LEFT_CONTROL)) q.crouch = true;
-        for ([_]c_int{ rl.KEY_W, rl.KEY_S, rl.KEY_A, rl.KEY_D }, 0..) |key, i| {
-            if (rl.IsKeyPressed(key)) q.add(@fromBackingInt(@intCast(i)), game.yaw);
-        }
-        if (!zooming and settings.parkour_wheel and wheel != 0) {
-            if (wheel > 0) {
-                wheel_up += wheel;
-                const count: usize = @intFromFloat(@min(5, @floor(wheel_up)));
-                for (0..count) |_| q.add(.wheel, game.yaw);
-                wheel_up -= @floor(wheel_up);
-            } else {
-                wheel_down -= wheel;
-                if (wheel_down >= 1) q.jump = true;
-                wheel_down -= @floor(wheel_down);
-            }
-            wheel = 0;
-        }
-    }
-    const bike = brawl.riding_bike;
-    const left = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
-    const right = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT);
-    const left_pressed = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT);
-
-    throttle_tap.update(rl.IsKeyDown(rl.KEY_W));
-
-    return .{
-        .strike = .{ bike and left_pressed, bike and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT) },
-        .strike_down = .{ bike and left, bike and right },
-        .shoot = bike and left,
-        .shoot_pressed = bike and left_pressed,
-        .block = rl.IsKeyPressed(rl.KEY_F),
-        .grab = rl.IsKeyPressed(rl.KEY_Q),
-        .next_target = rl.IsKeyPressed(rl.KEY_TAB),
-        .forward = axis(rl.KEY_S, rl.KEY_W),
-        .right = axis(rl.KEY_A, rl.KEY_D),
-        .jump = rl.IsKeyDown(rl.KEY_SPACE),
-        .jetpack = jet_up,
-        .jet_ascend = jet_up,
-        .jet_descend = left_ctrl,
-        .crouch = left_ctrl,
-        .fire_down = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT),
-        .fire_pressed = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT),
-        .aim = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT),
-        .shoulder_aim = rl.IsKeyDown(rl.KEY_Z),
-        .reload = rl.IsKeyPressed(rl.KEY_R),
-        .grenade = rl.IsKeyPressed(rl.KEY_G),
-        .turret = rl.IsKeyDown(rl.KEY_G),
-        .interact = rl.IsKeyPressed(rl.KEY_E),
-        .select = select,
-        .cycle = if (zooming) 0 else if (wheel > 0) -1 else if (wheel < 0) 1 else 0,
-        .quick_swap = rl.IsKeyPressed(rl.KEY_Q),
-        .zoom_step = if (!zooming) 0 else if (wheel > 0) 1 else if (wheel < 0) -1 else 0,
-        .steady = rl.IsKeyDown(rl.KEY_LEFT_SHIFT),
-        .boost = rl.IsKeyDown(rl.KEY_LEFT_SHIFT) or rl.IsKeyDown(rl.KEY_RIGHT_SHIFT) or rl.IsKeyPressed(rl.KEY_LEFT_SHIFT) or rl.IsKeyPressed(rl.KEY_RIGHT_SHIFT) or (bike and throttle_tap.boosting),
-        .throw_gun = rl.IsKeyPressed(rl.KEY_T),
-        .sprint = rl.IsKeyDown(rl.KEY_LEFT_SHIFT),
-        .enter = rl.IsKeyPressed(rl.KEY_F),
-        .kick = rl.IsKeyPressed(rl.KEY_E),
-        .trick = rl.IsKeyPressed(rl.KEY_X),
-        .horn = rl.IsKeyDown(rl.KEY_H),
-        .camera = rl.IsKeyPressed(rl.KEY_C),
-        .parry = rl.IsKeyPressed(rl.KEY_C),
-        .shots = .{ left, right, rl.IsKeyDown(rl.KEY_E), rl.IsKeyDown(rl.KEY_F) },
-        .dash = rl.IsKeyDown(rl.KEY_LEFT_SHIFT),
-        .third = rl.IsKeyPressed(rl.KEY_V),
-        .seat = seat,
+fn gasActions(group: binds.Group) ?[2]binds.Action {
+    return switch (group) {
+        .vehicle => .{ .vehicle_gas, .vehicle_brake },
+        .plane => .{ .plane_fast, .plane_slow },
+        .car => .{ .car_gas, .car_brake },
+        .bike => .{ .bike_gas, .bike_brake },
+        else => null,
     };
 }
 
-fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool, usable: bool) Frame {
+fn readPad(p: *Pad, game: *Game, melee: bool, usable: bool) Frame {
     const id = p.id orelse return .{};
     const zones = if (p.hall) padshape.hall else padshape.worn;
     const move = padshape.stick(rl.GetGamepadAxisMovement(id, rl.GAMEPAD_AXIS_LEFT_X), rl.GetGamepadAxisMovement(id, rl.GAMEPAD_AXIS_LEFT_Y), padshape.pick(settings.move_deadzone, zones.left), settings.left_curve);
     const look = padshape.stick(rl.GetGamepadAxisMovement(id, rl.GAMEPAD_AXIS_RIGHT_X), rl.GetGamepadAxisMovement(id, rl.GAMEPAD_AXIS_RIGHT_Y), padshape.pick(settings.deadzone, zones.right), settings.right_curve);
-    const in_car = driving.driver() or air.flying();
-    const riding = driving.driving() or air.flying();
-    const rt = padshape.trigger(pads.trigger(id, rl.GAMEPAD_AXIS_RIGHT_TRIGGER), padshape.pick(settings.rt_deadzone, zones.trigger));
-    const lt = padshape.trigger(pads.trigger(id, rl.GAMEPAD_AXIS_LEFT_TRIGGER), padshape.pick(settings.lt_deadzone, zones.trigger));
-    const point = padshape.pick(settings.fire_point, zones.fire);
-    const analog_aim = settings.progressive_aim and !melee and !in_car;
-    const pulled = p.rt_gate.update(rt, point);
-    const squeezed = p.lt_gate.update(lt, if (analog_aim) 0.08 else point);
-    const gas = padshape.bend(rt, settings.rt_curve);
-    const brake = padshape.bend(lt, settings.lt_curve);
-    const racing = race.active and driving.driver();
-    const fire = if (in_car and !racing) p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1) else pulled;
-    const aim = if (in_car) p.down(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) else squeezed;
-    const fire_pressed = fire and !p.fire_held;
-    const aim_started = aim and !p.aim_held;
-    var reload = false;
-    var interact = false;
+    const group = binds.groupOf(game);
+    var c = readBinds(.pad, game, game.arsenal.active == game_mod.knife_slot);
 
-    p.fire_held = fire;
-    p.aim_held = aim;
+    c.forward = std.math.clamp(c.forward - move.y, -1, 1);
+    c.right = std.math.clamp(c.right + move.x, -1, 1);
 
-    if (p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) {
-        p.x_held += dt;
+    if (group != .bike) c.steer_from = .pad;
 
-        if (p.x_held >= hold_to_pick and !p.x_used) {
-            interact = true;
-            p.x_used = true;
+    if (group == .foot) {
+        const analog_aim = settings.progressive_aim and !melee;
+
+        if (analog_aim) {
+            c.aim = p.aim_gate.update(binds.level(.foot_aim), 0.08);
+            c.aim_pull = @min(1, binds.pull(.foot_aim) / 0.7);
         }
-    } else {
-        if (p.x_held > 0 and !p.x_used) reload = !race.active;
 
-        p.x_held = 0;
-        p.x_used = false;
+        if (c.enter and usable) c.parry = false;
     }
 
-    var enter = false;
-    var reset = false;
-
-    if (riding and p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) {
-        p.y_held += dt;
-
-        if (p.y_held >= 0.7 and !p.y_used) {
-            reset = true;
-            p.y_used = true;
-        }
-    } else {
-        if (riding and p.y_held > 0 and !p.y_used) enter = true;
-
-        p.y_held = 0;
-        p.y_used = false;
+    if (gasActions(group)) |pedals| {
+        c.gas = binds.pull(pedals[0]);
+        c.brake_pedal = binds.pull(pedals[1]);
     }
 
-    if (!riding and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) enter = true;
+    const aim_started = group == .foot and c.aim and !p.aim_held;
 
-    var slot: ?u8 = null;
-
-    if (p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP)) slot = 0;
-    if (p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_LEFT)) slot = 1;
-    if (p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) slot = 2;
-    if (p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN)) slot = 3;
-
-    var cycle: i32 = 0;
-
-    if (p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) cycle = 1;
-    if (p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_LEFT)) cycle = -1;
-
-    var zoom_step: i32 = 0;
-
-    if (zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP)) zoom_step = 1;
-    if (zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN)) zoom_step = -1;
-
-    const driver = driving.driver();
-
-    if (brawl.riding_bike and in_car) {
-        const back = p.down(rl.GAMEPAD_BUTTON_MIDDLE_LEFT);
-        const before = p.back_held;
-        const tapped = !back and before > 0 and before < 0.5;
-
-        p.back_held = if (back) p.back_held + dt else 0;
-
-        const strike = .{ p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) };
-
-        return .{
-            .controls = .{
-                .forward = -move.y,
-                .right = move.x,
-                .jump = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
-                .gas = gas,
-                .brake_pedal = brake,
-                .boost = p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
-                .shock = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
-                .strike = strike,
-                .strike_down = .{ p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) },
-                .trick = (race.active or air.flying()) and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
-                .kick = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT),
-                .block = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1),
-                .shoot = fire,
-                .shoot_pressed = fire_pressed,
-                .next_target = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_THUMB),
-                .select = slot,
-                .reset = before < 0.6 and p.back_held >= 0.6,
-                .camera = tapped,
-            },
-            .look = look,
-            .aim_started = false,
-            .pad_used = move.mag > 0 or look.mag > 0 or pulled or p.anyDown(),
-        };
-    }
-
-    const knife_button = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP);
-    const jump = p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT else rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
+    p.aim_held = c.aim;
 
     return .{
-        .controls = .{
-            .forward = -move.y,
-            .right = move.x,
-            .steer_from = .pad,
-            .jump = jump,
-            .fire_down = fire,
-            .fire_pressed = fire_pressed,
-            .aim = aim,
-            .shoulder_aim = !riding and p.down(rl.GAMEPAD_BUTTON_RIGHT_THUMB),
-            .crouch_tap = !riding and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT),
-            .aim_pull = if (analog_aim) @min(1, padshape.bend(lt, settings.lt_curve) / 0.7) else 1,
-            .reload = reload,
-            .turret = (driver or arms.sailing()) and p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
-            .grenade = !in_car and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
-            .gas = if (in_car) gas else 0,
-            .brake_pedal = if (in_car) brake else 0,
-            .interact = if (race.active) p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT) else interact,
-            .kick = race.active and p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1),
-            .trick = (race.active or air.flying()) and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
-            .select = if (knife_button and !knife_active) game_mod.knife_slot else null,
-            .cycle = cycle,
-            .quick_swap = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) or (knife_button and knife_active),
-            .zoom_step = zoom_step,
-            .steady = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
-            .boost = (@import("arms.zig").sailing() and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN) or p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1))) or in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1 else rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
-            .shock = racing and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
-            .throw_gun = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
-            .sprint = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
-            .enter = enter,
-            .parry = enter and !riding and !usable,
-            .shots = .{ p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), fire, p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT), p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) },
-            .dash = p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
-            .third = @import("tennis.zig").active() and p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1),
-            .reset = reset,
-            .horn = driver and p.down(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
-            .camera = driver and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP),
-            .seat = if (riding and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_THUMB)) 255 else null,
-        },
+        .controls = c,
         .look = look,
         .aim_started = aim_started,
-        .pad_used = move.mag > 0 or look.mag > 0 or fire or aim or p.anyDown(),
+        .pad_used = move.mag > 0 or look.mag > 0 or c.fire_down or c.aim or c.gas > 0 or c.brake_pedal > 0 or p.anyDown(),
     };
 }
 
@@ -1010,12 +988,8 @@ fn raceLoadoutWanted(pad: ?c_int) bool {
     return pausePressed(menu_mod.raceLoadoutRect());
 }
 
-fn courtCameraWanted(pad: ?c_int) bool {
-    if (rl.IsKeyPressed(rl.KEY_V)) return true;
-
-    if (pad) |id| {
-        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1)) return true;
-    }
+fn courtCameraWanted() bool {
+    if (binds.pressed(.keys, .court_camera) or binds.pressed(.pad, .court_camera)) return true;
 
     return pausePressed(menu_mod.pauseSlot(0));
 }
@@ -3072,7 +3046,7 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (court_paused and courtCameraWanted(pad.id)) {
+        } else if (court_paused and courtCameraWanted()) {
             settings.badminton_third = !settings.badminton_third;
             settings.save();
         } else if (court_paused and racketWanted(pad.id)) {
@@ -3083,13 +3057,13 @@ fn session(ui_dir: []const u8) bool {
             playing = false;
             rl.EnableCursor();
             loadout.show(&game, from_game);
-        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(0))) {
+        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and (pausePressed(menu_mod.raceExtraRect(0)) or binds.pressed(.keys, binds.viewOf(&game)) or binds.pressed(.pad, binds.viewOf(&game)))) {
             driving.camera = if (driving.camera == .chase) .hood else .chase;
         } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and raceLoadoutWanted(pad.id)) {
             replaced_weapon = brawl.focusGun(&game);
             rl.EnableCursor();
             loadout.show(&game, true);
-        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(1))) {
+        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and (pausePressed(menu_mod.raceExtraRect(1)) or binds.pressed(.keys, binds.hornOf(&game)) or binds.pressed(.pad, binds.hornOf(&game)))) {
             driving.horn_pulse = 0.4;
         } else if (game.racing and !net.active and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and raceRestartWanted(pad.id)) {
             game.startRace(race.config);
@@ -3162,7 +3136,13 @@ fn session(ui_dir: []const u8) bool {
         // Only suppress the capture frame and the first frame back in focus.
         const mouse_ready = captured and (if (combat_mouse) settle < 3 and was_focused else settle == 0);
         was_focused = focused;
-        const pad_frame: Frame = if (playing) readPad(&pad, frame_dt, game.arsenal.active == game_mod.knife_slot, game.zooming(), shared.weapons.isMelee(game.arsenal.spec()), nearRide(&game)) else .{};
+
+        binds.click_muted = skip_click;
+        binds.scoped[1] = game.zooming();
+
+        if (!menu.open) binds.frame(&game, pad.id, frame_dt);
+
+        const pad_frame: Frame = if (playing) readPad(&pad, &game, shared.weapons.isMelee(game.arsenal.spec()), nearRide(&game)) else .{};
         const mouse = theme.mouseDelta();
 
         if (!playing or menu.open or loadout.open) pad.active = theme.pad_live and pad.id != null;
@@ -3173,19 +3153,22 @@ fn session(ui_dir: []const u8) bool {
         if (assets.mobile and rl.GetTouchPointCount() > 0) pad.active = false;
 
         const mouse_moved = if (combat_mouse) mouse_ready and (mouse.x != 0 or mouse.y != 0) else settle == 0 and theme.mouseMoved(mouse);
-        const mouse_aim_pressed = combat_mouse and captured and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT);
+        const aim_action = binds.aimOf(binds.groupOf(&game));
+        const mouse_aim_pressed = combat_mouse and captured and binds.pressed(.keys, aim_action);
 
         if (mouse_moved or mouse_aim_pressed or rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) or rl.GetKeyPressed() != 0) pad.active = false;
 
         theme.pad_live = pad.active and pad.id != null;
 
-        const rmb = captured and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT);
-        const wheel_zoom = !game.flightAimLimited() and (game.zooming() or (rmb and game.hasScope() and game.magnified()));
-        var controls = merge(readKeyboard(captured, wheel_zoom, &game), pad_frame.controls);
+        const aim_held = captured and binds.down(.keys, aim_action);
+
+        binds.scoped[0] = !game.flightAimLimited() and (game.zooming() or (aim_held and game.hasScope() and game.magnified()));
+
+        var controls = merge(readKeyboard(captured, &game), pad_frame.controls);
 
         if (combat_mouse) {
             mouse_aim = .{};
-        } else if (mouse_aim.tick(rmb, frame_dt)) controls.aim = true;
+        } else if (mouse_aim.tick(aim_held, frame_dt)) controls.aim = true;
 
         if (ads_test) controls.aim = true;
         if (shoulder_test) controls.shoulder_aim = true;
@@ -3384,7 +3367,7 @@ fn session(ui_dir: []const u8) bool {
         const view = game.view();
 
         game.update(step_dt, controls, view);
-        adslog.frame(&game, rmb, controls.aim, captured, frame_dt);
+        adslog.frame(&game, aim_held, controls.aim, captured, frame_dt);
         if (frozen_now and net.local and !net.active and !game.racing) net.localSync(&game, false);
 
         net.frame(&game, sim_dt);
@@ -3695,8 +3678,8 @@ fn session(ui_dir: []const u8) bool {
             if (game.racing) {
                 if (!showing_results and !menu.open) {
                     if (!net.active) menu_mod.pauseButton(0, .refresh, "RESTART", if (pad.active and pad.id != null) "LB" else "L", menu.t);
-                    menu_mod.pauseButton(4, .camera, if (driving.camera == .chase) "HOOD VIEW" else "CHASE VIEW", "C", menu.t);
-                    menu_mod.pauseButton(5, .volume, "HORN", "H", menu.t);
+                    menu_mod.pauseButton(4, .camera, if (driving.camera == .chase) "HOOD VIEW" else "CHASE VIEW", binds.key(binds.viewOf(&game), theme.pad_live), menu.t);
+                    menu_mod.pauseButton(5, .volume, "HORN", binds.key(binds.hornOf(&game), theme.pad_live), menu.t);
                     menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
                 }
             } else if (on_court) {

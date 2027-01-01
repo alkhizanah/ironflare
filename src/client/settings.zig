@@ -2,6 +2,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
 const assets = @import("assets.zig");
+const binds = @import("binds.zig");
+const bindset = @import("bindset.zig");
 const shared = @import("shared");
 
 pub const Preset = enum { low, medium, high, custom };
@@ -19,7 +21,6 @@ pub var mouse_sens: f32 = 1;
 pub var ads_sens: f32 = 0.95;
 pub var invert_y = false;
 pub var parkour = true;
-pub var parkour_wheel = true;
 pub var mouse_jet = true;
 pub var expert_jet = false;
 pub var fov: f32 = 80;
@@ -193,7 +194,7 @@ pub fn reset() void {
     ads_sens = 0.95;
     invert_y = false;
     parkour = true;
-    parkour_wheel = true;
+    binds.set = .defaults;
     mouse_jet = true;
     expert_jet = false;
     fov = 80;
@@ -300,7 +301,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [94 + character_count]Field {
+fn fields() [93 + character_count]Field {
     return .{
         .{ .name = "environment", .ptr = .{ .u = &environment } },
         .{ .name = "master", .ptr = .{ .f = &master } },
@@ -309,7 +310,6 @@ fn fields() [94 + character_count]Field {
         .{ .name = "mouse_sens", .ptr = .{ .f = &mouse_sens } },
         .{ .name = "ads_sens", .ptr = .{ .f = &ads_sens } },
         .{ .name = "parkour", .ptr = .{ .b = &parkour } },
-        .{ .name = "parkour_wheel", .ptr = .{ .b = &parkour_wheel } },
         .{ .name = "invert_y", .ptr = .{ .b = &invert_y } },
         .{ .name = "mouse_jet", .ptr = .{ .b = &mouse_jet } },
         .{ .name = "expert_jet", .ptr = .{ .b = &expert_jet } },
@@ -431,6 +431,9 @@ pub fn load() void {
 
     tuning = 0;
 
+    var known_binds = false;
+    var wheel_moves = true;
+
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \r\t");
         const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
@@ -442,6 +445,20 @@ pub fn load() void {
 
             continue;
         }
+
+        if (std.mem.eql(u8, key, "binds")) {
+            known_binds = true;
+
+            continue;
+        }
+
+        if (std.mem.eql(u8, key, "parkour_wheel")) {
+            wheel_moves = std.mem.eql(u8, val, "1") or std.mem.eql(u8, val, "true");
+
+            continue;
+        }
+
+        bindset.load(&binds.set, key, val);
 
         if (std.mem.eql(u8, key, "map_detail")) {
             const detail: i64 = std.fmt.parseInt(i64, val, 10) catch |err| switch (err) {
@@ -475,6 +492,8 @@ pub fn load() void {
             }
         }
     }
+
+    if (!known_binds and (!wheel_moves or !parkour)) binds.set.wheelWeapons(true);
 
     if (!assets.mobile and preset != .custom) {
         // Older builds allowed independent AA without marking the preset
@@ -527,9 +546,9 @@ pub fn save() void {
     if (frozen) return;
 
     const path = writePath() orelse return;
-    var buf: [3072]u8 = undefined;
+    var buf: [20480]u8 = undefined;
     var len: usize = 0;
-    const head = std.fmt.bufPrint(buf[len..], "preset={s}\nmap_detail={d}\n", .{ @tagName(preset), @min(map_detail, max_map_detail) }) catch return;
+    const head = std.fmt.bufPrint(buf[len..], "preset={s}\nmap_detail={d}\nbinds=1\n", .{ @tagName(preset), @min(map_detail, max_map_detail) }) catch return;
 
     len += head.len;
 
@@ -544,6 +563,8 @@ pub fn save() void {
 
         len += line.len;
     }
+
+    len += (bindset.save(&binds.set, buf[len..]) catch return).len;
 
     if (len >= buf.len) return;
 

@@ -1,5 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
+const hud = @import("hud.zig");
 const shared = @import("shared");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
@@ -28,13 +30,13 @@ const start_life: f32 = 9;
 
 pub var low: f32 = 0;
 
-const Row = struct { key: [:0]const u8, action: [:0]const u8 };
+const Row = hud.Spec;
 
 pub const Press = union(enum) { stick, drag, word: [:0]const u8, button: struct { which: touch.Button, icon: art.Icon } };
 
 const Tap = struct { press: Press, action: [:0]const u8 };
 
-const Page = struct { keys: []const Row, pad: []const Row, taps: []const Tap };
+const Page = struct { rows: []const Row, taps: []const Tap };
 
 fn tap(which: touch.Button, icon: art.Icon, action: [:0]const u8) Tap {
     return .{ .press = .{ .button = .{ .which = which, .icon = icon } }, .action = action };
@@ -42,28 +44,61 @@ fn tap(which: touch.Button, icon: art.Icon, action: [:0]const u8) Tap {
 
 const pages = std.EnumArray(Set, Page).init(.{
     .combat = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Move" }, .{ .key = "RMB", .action = "Aim" }, .{ .key = "LMB", .action = "Shoot" }, .{ .key = "R", .action = "Reload" }, .{ .key = "Ctrl", .action = "Crouch, slide" }, .{ .key = "C", .action = "Parry" } },
-        .pad = &.{ .{ .key = "LS", .action = "Move" }, .{ .key = "LT", .action = "Aim" }, .{ .key = "RT", .action = "Shoot" }, .{ .key = "X", .action = "Reload" }, .{ .key = "B", .action = "Crouch, slide" }, .{ .key = "Y", .action = "Parry" } },
+        .rows = &.{
+            .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.walk_keys } }, .a = "Move" },
+            .{ .s = .{ .one = .foot_aim }, .a = "Aim" },
+            .{ .s = .{ .one = .foot_fire }, .a = "Shoot" },
+            .{ .s = .{ .one = .foot_reload }, .a = "Reload" },
+            .{ .s = .{ .one = .foot_crouch }, .a = "Crouch, slide" },
+            .{ .s = .{ .one = .foot_parry }, .a = "Parry" },
+        },
         .taps = &.{ .{ .press = .stick, .action = "Move" }, .{ .press = .drag, .action = "Look" }, tap(.aim, .aim, "Aim"), tap(.fire, .fire, "Shoot"), tap(.reload, .reload, "Reload"), tap(.jet_descend, .crouch, "Crouch, slide"), tap(.parry, .parry, "Parry") },
     },
     .tennis = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Move and aim" }, .{ .key = "LMB", .action = "Drive" }, .{ .key = "RMB", .action = "Smash" }, .{ .key = "E", .action = "Drop" }, .{ .key = "F", .action = "Clear" }, .{ .key = "Space", .action = "Jump" }, .{ .key = "Shift", .action = "Dash" } },
-        .pad = &.{ .{ .key = "LS", .action = "Move and aim" }, .{ .key = "X", .action = "Drive" }, .{ .key = "RT", .action = "Smash" }, .{ .key = "B", .action = "Drop" }, .{ .key = "Y", .action = "Clear" }, .{ .key = "A", .action = "Jump" }, .{ .key = "RB", .action = "Dash" } },
+        .rows = &.{
+            .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.court_keys } }, .a = "Move and aim" },
+            .{ .s = .{ .one = .court_drive }, .a = "Drive" },
+            .{ .s = .{ .one = .court_smash }, .a = "Smash" },
+            .{ .s = .{ .one = .court_drop }, .a = "Drop" },
+            .{ .s = .{ .one = .court_clear }, .a = "Clear" },
+            .{ .s = .{ .one = .court_jump }, .a = "Jump" },
+            .{ .s = .{ .one = .court_dash }, .a = "Dash" },
+        },
         .taps = &.{ .{ .press = .stick, .action = "Move and aim" }, tap(.drive, .drive, "Drive"), tap(.smash, .smash, "Smash"), tap(.drop, .drop, "Drop"), tap(.clear, .clear, "Clear"), tap(.jump, .jump, "Jump"), tap(.dash, .dash, "Dash") },
     },
     .car = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "LMB", .action = "Shoot" } },
-        .pad = &.{ .{ .key = "LS", .action = "Steer" }, .{ .key = "RB", .action = "Nitro" }, .{ .key = "A", .action = "Shockwave" }, .{ .key = "X", .action = "Spin" }, .{ .key = "RT", .action = "Shoot" } },
+        .rows = &.{
+            .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.race_keys } }, .a = "Drive" },
+            .{ .s = .{ .one = .car_boost }, .a = "Nitro" },
+            .{ .s = .{ .one = .car_shock }, .a = "Shockwave" },
+            .{ .s = .{ .one = .car_trick }, .a = "Spin" },
+            .{ .s = .{ .one = .car_fire }, .a = "Shoot" },
+        },
         .taps = &.{ .{ .press = .stick, .action = "Steer" }, tap(.gas, .gas, "Gas"), tap(.boost, .boost, "Nitro"), .{ .press = .{ .word = "360" }, .action = "Spin" }, tap(.fire, .fire, "Shoot") },
     },
     .jet = .{
-        .keys = &.{ .{ .key = "Mouse", .action = "Point to fly" }, .{ .key = "A D", .action = "Turn" }, .{ .key = "Space Ctrl", .action = "Up, down" }, .{ .key = "W S", .action = "Fast, slow" }, .{ .key = "LMB", .action = "Gun" }, .{ .key = "RMB", .action = "Missile" }, .{ .key = "X", .action = "Flares" } },
-        .pad = &.{ .{ .key = "LS", .action = "Fly" }, .{ .key = "RT LT", .action = "Fast, slow" }, .{ .key = "RB", .action = "Gun" }, .{ .key = "LB", .action = "Missile" }, .{ .key = "X", .action = "Flares" } },
+        .rows = &.{
+            .{ .s = .{ .raw = .{ .pad = "", .keys = "Mouse" } }, .a = "Point to fly" },
+            .{ .s = .{ .raw = .{ .pad = "LS", .keys = "" } }, .a = "Fly" },
+            .{ .s = .{ .list = &.{ .jet_left, .jet_right } }, .a = "Turn" },
+            .{ .s = .{ .list = &.{ .jet_up, .jet_down } }, .a = "Up, down" },
+            .{ .s = .{ .list = &.{ .jet_gas, .jet_brake } }, .a = "Fast, slow" },
+            .{ .s = .{ .one = .jet_gun }, .a = "Gun" },
+            .{ .s = .{ .one = .jet_missile }, .a = "Missile" },
+            .{ .s = .{ .one = .jet_flare }, .a = "Flares" },
+        },
         .taps = &.{ .{ .press = .stick, .action = "Fly" }, tap(.boost, .boost, "Fast"), tap(.jet_descend, .brake, "Slow"), tap(.fire, .fire, "Gun"), tap(.aim, .missile, "Missile"), tap(.jet_ascend, .rocket_down, "Flares") },
     },
     .bike = .{
-        .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "LMB RMB", .action = "Attack" }, .{ .key = "E", .action = "Kick" }, .{ .key = "Q", .action = "Grab" } },
-        .pad = &.{ .{ .key = "RB", .action = "Nitro" }, .{ .key = "A", .action = "Shockwave" }, .{ .key = "X Y", .action = "Attack" }, .{ .key = "B", .action = "Kick" }, .{ .key = "RT", .action = "Grab" } },
+        .rows = &.{
+            .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.ride_keys } }, .a = "Drive" },
+            .{ .s = .{ .one = .bike_boost }, .a = "Nitro" },
+            .{ .s = .{ .one = .bike_shock }, .a = "Shockwave" },
+            .{ .s = .{ .list = &.{ .bike_hit_left, .bike_hit_right } }, .a = "Attack" },
+            .{ .s = .{ .one = .bike_kick }, .a = "Kick" },
+            .{ .s = .{ .one = .bike_grab }, .a = "Grab" },
+            .{ .s = .{ .one = .bike_fire }, .a = "Grab", .only = .pad },
+        },
         .taps = &.{ .{ .press = .stick, .action = "Steer" }, tap(.gas, .gas, "Gas"), tap(.boost, .boost, "Nitro"), tap(.fire, .hit_left, "Hit left"), tap(.right, .hit_right, "Hit right"), tap(.kick, .kick, "Kick") },
     },
 });
@@ -160,12 +195,11 @@ pub fn update(g: *const Game, playing: bool, pad: ?c_int, dt: f32) bool {
     return by_pad;
 }
 
-fn rows(page: Page, pad: bool) []const Row {
-    const all = if (pad) page.pad else page.keys;
+fn rows(page: Page, pad: bool) []const hud.Key {
+    const skip = @intFromBool(current == .jet and !pad and !settings.mouse_jet);
+    const hidden = @intFromBool(current == .combat and !parry.listed());
 
-    if (current == .jet and !pad and !settings.mouse_jet) return all[1..];
-
-    return if (current == .combat and !parry.listed()) all[0 .. all.len - 1] else all;
+    return hud.resolve(page.rows[skip .. page.rows.len - hidden], pad);
 }
 
 fn keyWidth(v: theme.View, key: [:0]const u8) f32 {
@@ -250,7 +284,7 @@ pub fn draw(g: *const Game, pad: bool) void {
             if (available(l, t.press)) natural += chipWidth(v, t.press) + after + theme.inkWidth(theme.body, t.action, text) + between;
         }
     } else {
-        for (rows(page, pad)) |row| natural += keyWidth(v, row.key) + after + theme.inkWidth(theme.body, row.action, text) + between;
+        for (rows(page, pad)) |row| natural += keyWidth(v, row.k) + after + theme.inkWidth(theme.body, row.a, text) + between;
     }
 
     const room = v.width() - (if (settings.minimap) v.sp(176 + 24) * 2 else 0);
@@ -290,13 +324,13 @@ pub fn draw(g: *const Game, pad: bool) void {
         }
     } else {
         for (rows(page, pad)) |row| {
-            const kw = @round(keyWidth(v, row.key) * k);
+            const kw = @round(keyWidth(v, row.k) * k);
 
             frame.cut(.{ .x = x, .y = r.y + inside, .width = kw, .height = key_h }, notch(key_h), theme.fade(kit.line, a));
-            theme.centerInk(theme.bold, row.key, x + kw / 2, mid, key_px * k, theme.fade(kit.cream, a));
+            theme.centerInk(theme.bold, row.k, x + kw / 2, mid, key_px * k, theme.fade(kit.cream, a));
             x += kw + @round(after * k);
-            word(theme.body, row.action, x, mid, text * k, theme.fade(kit.cream, a));
-            x += @round((theme.inkWidth(theme.body, row.action, text) + between) * k);
+            word(theme.body, row.a, x, mid, text * k, theme.fade(kit.cream, a));
+            x += @round((theme.inkWidth(theme.body, row.a, text) + between) * k);
         }
     }
 

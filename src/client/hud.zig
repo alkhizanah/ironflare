@@ -5,6 +5,7 @@ const nitroview = @import("nitroview.zig");
 const speedfeel = @import("speedfeel.zig");
 const nitro = @import("nitro.zig");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const ui = @import("ui.zig");
 const touch = @import("touch.zig");
@@ -117,7 +118,7 @@ pub fn draw(g: *const Game, view: View, font: rl.Font, icons: *const icons_mod.I
         pause(g, pad, .none);
 
         if (!touch.shown and !asking and !menu.showing and !net.dialogUp() and !@import("air.zig").flying() and !@import("driving.zig").driver()) {
-            inventoryRow(g, font, icons, u, w, h, &buf);
+            inventoryRow(g, font, icons, u, w, h);
         }
 
         return;
@@ -228,60 +229,70 @@ fn raceStat(v: theme.View, x: f32, mid: f32, label: [:0]const u8, value: [:0]con
 
 const Ride = enum { none, car, bike };
 
-const race_keys = [_]Key{
-    .{ .k = "S", .a = "Brake" },     .{ .k = "A / D", .a = "Steer" }, .{ .k = "Space", .a = "Drift" },
-    .{ .k = "Shift", .a = "Nitro" }, .{ .k = "C", .a = "Camera" },    .{ .k = "R", .a = "Reset" },
-    .{ .k = "Esc", .a = "Pause" },
+const race_basics = [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &.{ .car_left, .car_right } } }, .a = "Steer" },
+    .{ .s = .{ .one = .car_brake }, .a = "Brake" },
+    .{ .s = .{ .one = .car_drift }, .a = "Drift" },
+    .{ .s = .{ .one = .car_boost }, .a = "Nitro" },
+    .{ .s = .{ .one = .car_shock }, .a = "Shockwave" },
+    .{ .s = .{ .one = .car_camera }, .a = "Camera" },
+    .{ .s = .{ .one = .car_reset }, .a = "Reset" },
+    .{ .s = binds.pause, .a = "Pause" },
 };
 
-const car_keys = race_keys ++ [_]Key{ .{ .k = "RMB", .a = "Lean out" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "Wheel", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
-const car_keys_out = race_keys ++ [_]Key{ .{ .k = "RMB", .a = "Lean in" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "Wheel", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
-
-const bike_keys = [_]Key{
-    .{ .k = "Space", .a = "Drift" },   .{ .k = "Shift", .a = "Nitro" }, .{ .k = "LMB", .a = "Hit left" },
-    .{ .k = "RMB", .a = "Hit right" }, .{ .k = "E", .a = "Kick" },      .{ .k = "Q", .a = "Grab" },
-    .{ .k = "F", .a = "Deflect" },     .{ .k = "1-4", .a = "Weapon" },  .{ .k = "Tab", .a = "Target" },
-    .{ .k = "Esc", .a = "Pause" },
+const race_arms = [_]Spec{
+    .{ .s = .{ .one = .car_fire }, .a = "Shoot" },
+    .{ .s = .{ .list = &.{ .car_prev, .car_next } }, .a = "Gun" },
+    .{ .s = .{ .one = .car_trick }, .a = "360 / Roll" },
 };
 
-const race_pad = [_]Key{
-    .{ .k = "LT", .a = "Brake" },     .{ .k = "LS", .a = "Steer" },    .{ .k = "B", .a = "Drift" },
-    .{ .k = "RB", .a = "Nitro" },     .{ .k = "A", .a = "Shockwave" }, .{ .k = "Up", .a = "Camera" },
-    .{ .k = "Hold Y", .a = "Reset" }, .{ .k = "Start", .a = "Pause" },
+const car_keys = race_basics ++ [_]Spec{.{ .s = .{ .one = .car_lean }, .a = "Lean out" }} ++ race_arms;
+const car_keys_out = race_basics ++ [_]Spec{.{ .s = .{ .one = .car_lean }, .a = "Lean in" }} ++ race_arms;
+
+const bike_keys = [_]Spec{
+    .{ .s = .{ .one = .bike_drift }, .a = "Drift" },
+    .{ .s = .{ .one = .bike_boost }, .a = "Nitro" },
+    .{ .s = .{ .one = .bike_shock }, .a = "Shockwave" },
+    .{ .s = .{ .one = .bike_hit_left }, .a = "Hit left" },
+    .{ .s = .{ .one = .bike_hit_right }, .a = "Hit right" },
+    .{ .s = .{ .one = .bike_kick }, .a = "Kick" },
+    .{ .s = .{ .one = .bike_grab }, .a = "Grab" },
+    .{ .s = .{ .one = .bike_fire }, .a = "Shoot / grab", .only = .pad },
+    .{ .s = .{ .one = .bike_block }, .a = "Deflect" },
+    .{ .s = .{ .list = &.{ .bike_slot1, .bike_slot2, .bike_slot3, .bike_slot4 } }, .a = "Weapon" },
+    .{ .s = .{ .one = .bike_target }, .a = "Target" },
+    .{ .s = binds.pause, .a = "Pause" },
 };
 
-const car_pad = race_pad ++ [_]Key{ .{ .k = "LB", .a = "Lean out" }, .{ .k = "RT", .a = "Shoot" }, .{ .k = "D-pad", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
-const car_pad_out = race_pad ++ [_]Key{ .{ .k = "LB", .a = "Lean in" }, .{ .k = "RT", .a = "Shoot" }, .{ .k = "D-pad", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
-
-const bike_pad = [_]Key{
-    .{ .k = "RB", .a = "Nitro" },        .{ .k = "A", .a = "Shockwave" }, .{ .k = "L3", .a = "Drift" },
-    .{ .k = "X", .a = "Hit left" },      .{ .k = "Y", .a = "Hit right" }, .{ .k = "B", .a = "Kick" },
-    .{ .k = "RT", .a = "Shoot / grab" }, .{ .k = "LB", .a = "Deflect" },  .{ .k = "D-pad", .a = "Weapon" },
-    .{ .k = "R3", .a = "Target" },       .{ .k = "Start", .a = "Pause" },
+const bike_list = [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &.{ .bike_left, .bike_right } } }, .a = "Steer" },
+    .{ .s = .{ .all = .bike_brake }, .a = "Brake" },
+    .{ .s = .{ .all = .bike_drift }, .a = "Drift" },
+    .{ .s = .{ .all = .bike_boost }, .a = "Nitro" },
+    .{ .s = .{ .twice = .bike_gas }, .a = "Nitro" },
+    .{ .s = .{ .all = .bike_shock }, .a = "Shockwave" },
+    .{ .s = .{ .all = .bike_hit_left }, .a = "Hit left" },
+    .{ .s = .{ .all = .bike_hit_right }, .a = "Hit right" },
+    .{ .s = .{ .raw = .{ .pad = "Hold", .keys = "Hold" } }, .a = "Charged hit" },
+    .{ .s = .{ .all = .bike_fire }, .a = "Fire gun", .only = .keys },
+    .{ .s = .{ .all = .bike_fire }, .a = "Shoot / grab", .only = .pad },
+    .{ .s = .{ .all = .bike_kick }, .a = "Kick" },
+    .{ .s = .{ .all = .bike_grab }, .a = "Grab" },
+    .{ .s = .{ .all = .bike_block }, .a = "Deflect" },
+    .{ .s = .{ .all = .bike_trick }, .a = "360" },
+    .{ .s = .{ .list = &.{ .bike_slot1, .bike_slot2, .bike_slot3, .bike_slot4 } }, .a = "Weapon type" },
+    .{ .s = .{ .list = &.{ .bike_prev, .bike_next } }, .a = "All weapons" },
+    .{ .s = .{ .all = .bike_target }, .a = "Next target" },
+    .{ .s = .{ .all = .bike_load }, .a = "Reload" },
+    .{ .s = .{ .all = .bike_camera }, .a = "Camera" },
+    .{ .s = .{ .all = .bike_reset }, .a = "Reset" },
+    .{ .s = binds.pause, .a = "Pause" },
 };
 
-const bike_list = race_keys ++ [_]Key{
-    .{ .k = "LMB", .a = "Hit left" },    .{ .k = "RMB", .a = "Hit right" },   .{ .k = "Hold", .a = "Charged hit" },
-    .{ .k = "LMB", .a = "Fire gun" },    .{ .k = "E", .a = "Kick" },          .{ .k = "Q", .a = "Grab" },
-    .{ .k = "F", .a = "Deflect" },       .{ .k = "1-4", .a = "Weapon type" }, .{ .k = "Wheel", .a = "All weapons" },
-    .{ .k = "Tab", .a = "Next target" }, .{ .k = "T", .a = "Reload" },        .{ .k = "W W", .a = "Nitro" },
-};
+fn raceSpecs(ride: Ride) []const Spec {
+    if (ride == .bike) return &bike_keys;
 
-const bike_pad_list = [_]Key{
-    .{ .k = "LT", .a = "Brake" },        .{ .k = "LS", .a = "Steer" },         .{ .k = "L3", .a = "Drift" },
-    .{ .k = "RB", .a = "Nitro" },        .{ .k = "A", .a = "Shockwave" },      .{ .k = "X", .a = "360 / Hit left" },
-    .{ .k = "Y", .a = "Hit right" },     .{ .k = "Hold", .a = "Charged hit" }, .{ .k = "B", .a = "Kick" },
-    .{ .k = "RT", .a = "Shoot / grab" }, .{ .k = "LB", .a = "Deflect" },       .{ .k = "D-pad", .a = "Weapon type" },
-    .{ .k = "R3", .a = "Next target" },  .{ .k = "Back", .a = "Camera" },      .{ .k = "Hold Back", .a = "Reset" },
-    .{ .k = "Start", .a = "Pause" },
-};
-
-fn raceKeys(pad: bool, ride: Ride) []const Key {
-    if (ride == .bike) return if (pad) &bike_pad else &bike_keys;
-
-    if (brawl.lean_latch.on) return if (pad) &car_pad_out else &car_keys_out;
-
-    return if (pad) &car_pad else &car_keys;
+    return if (brawl.lean_latch.on) &car_keys_out else &car_keys;
 }
 
 fn rideOf(g: *const Game) Ride {
@@ -684,6 +695,11 @@ fn scopeMask(g: *const Game, cx: f32, cy: f32, u: f32, h: f32) void {
     if (g.scoped() and !touch.shown) breathBar(g, cx, cy, u, h, half);
 }
 
+const breath_keys = [_]Spec{
+    .{ .s = .{ .list = &.{ .scope_in, .scope_out } }, .a = "zoom" },
+    .{ .s = .{ .one = .foot_walk }, .a = "hold breath" },
+};
+
 fn breathBar(g: *const Game, cx: f32, cy: f32, u: f32, h: f32, lens: f32) void {
     const breath_w = 150 * u;
     const bx = cx - breath_w / 2;
@@ -694,7 +710,13 @@ fn breathBar(g: *const Game, cx: f32, cy: f32, u: f32, h: f32, lens: f32) void {
 
     if (touch.shown) return;
 
-    const hint: [:0]const u8 = "Wheel zoom    Shift hold breath";
+    const keys = resolve(&breath_keys, theme.pad_live);
+    var line: [96]u8 = undefined;
+    const hint = switch (keys.len) {
+        0 => return,
+        1 => print(&line, "{s} {s}", .{ keys[0].k, keys[0].a }),
+        else => print(&line, "{s} {s}    {s} {s}", .{ keys[0].k, keys[0].a, keys[1].k, keys[1].a }),
+    };
 
     ui.outlined(font_ref, hint, cx - ui.width(font_ref, hint, 15 * u) / 2, by + 12 * u, 15 * u, ui.fade(kit.cream, 0.7));
 }
@@ -1007,11 +1029,13 @@ pub fn slotAt(p: rl.Vector2) ?u8 {
 fn inventory(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     if (battle.active()) return;
 
-    inventoryRow(g, font, icons, u, w, h, buf);
+    inventoryRow(g, font, icons, u, w, h);
     ammo(g, font, u, inventoryRect(game_mod.knife_slot, u, w, h).x - 22 * u, h - 16 * u, buf);
 }
 
-fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+const slot_actions = [_]binds.Action{ .foot_slot1, .foot_slot2, .foot_slot3, .foot_slot4, .foot_knife };
+
+fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32) void {
     if (tennis.active() or battle.active()) return;
 
     const only = game_mod.lockedSlot();
@@ -1019,10 +1043,10 @@ fn inventoryRow(g: *const Game, font: rl.Font, icons: *const icons_mod.Icons, u:
 
     while (i <= (only orelse game_mod.knife_slot)) : (i += 1) {
         const rect = inventoryRect(i, u, w, h);
-        const key = print(buf, "{d}", .{i + 1});
+        const key = binds.bare(slot_actions[i], false);
 
         slotCard(g, icons, u, i, rect, false);
-        if (!theme.pad_live) ui.caps(font, key, rect.x + 6 * u, rect.y + 3 * u, 13 * u, if (i == g.arsenal.active) kit.dusk else kit.cream);
+        if (!theme.pad_live and key.len > 0) ui.caps(font, key, rect.x + 6 * u, rect.y + 3 * u, 13 * u, if (i == g.arsenal.active) kit.dusk else kit.cream);
     }
 }
 
@@ -1171,13 +1195,13 @@ fn ammoCue(g: *const Game, cx: f32, cy: f32, u: f32, pad: bool) void {
     if (g.dead > 0 or a.reloading > 0 or g.scoped() or !lowAmmo(held)) return;
 
     const v = theme.screenView();
-    const key: [:0]const u8 = if (touch.shown) "" else if (pad) "X" else "R";
+    const key: [:0]const u8 = if (touch.shown) "" else binds.bare(.foot_reload, pad);
     const label: [:0]const u8 = if (touch.shown) "TAP RELOAD" else "RELOAD";
     const note: [:0]const u8 = if (held.mag > 0) "low ammo" else "";
     const size = v.fs(18);
     const high = v.sp(32);
     const inset = v.sp(8);
-    const key_w = if (key.len > 0) high - inset else 0;
+    const key_w = if (key.len > 0) @max(high - inset, theme.measure(theme.heavy, key, size) + inset) else 0;
     const label_w = theme.measure(theme.heavy, label, size);
     const note_w = if (note.len > 0) theme.measure(theme.body, note, size) + v.sp(12) else 0;
     const wide = @round(inset * 3 + key_w + (if (key.len > 0) inset else 0) + label_w + note_w);
@@ -1188,7 +1212,7 @@ fn ammoCue(g: *const Game, cx: f32, cy: f32, u: f32, pad: bool) void {
     kit.fill(r, kit.navy, 0.74);
 
     if (key.len > 0) {
-        kit.fill(.{ .x = r.x + inset / 2, .y = r.y + inset / 2, .width = key_w, .height = key_w }, kit.raised, 1);
+        kit.fill(.{ .x = r.x + inset / 2, .y = r.y + inset / 2, .width = key_w, .height = high - inset }, kit.raised, 1);
         theme.center(theme.heavy, key, r.x + inset / 2 + key_w / 2, mid, size, kit.cream);
         x = r.x + inset / 2 + key_w + inset;
     }
@@ -1358,163 +1382,191 @@ fn prompt(g: *const Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, bu
 
     const spec = d.held.spec();
     const color = ui.rarity[@backingInt(d.held.rarity)];
-    const key: [:0]const u8 = if (pad) "X" else "E";
-    const verb: [:0]const u8 = if (pad) "HOLD" else "PICK UP";
+    const key = binds.key(.foot_interact, pad);
 
-    interact(font, u, cx, cy + 90 * u, key, verb, print(buf, "{s}", .{spec.name}), color);
+    interact(font, u, cx, cy + 90 * u, key, "PICK UP", print(buf, "{s}", .{spec.name}), color);
 }
 
 pub const Key = struct { k: [:0]const u8, a: [:0]const u8 };
 
-const battle_keys = [_]Key{
-    .{ .k = "WASD", .a = "Move" }, .{ .k = "Space", .a = "Jump, parachute" }, .{ .k = "F", .a = "Get in, out" },
-    .{ .k = "Shift", .a = "Run" }, .{ .k = "Ctrl", .a = "Crouch, slide" },    .{ .k = "V", .a = "Camera view" },
-    .{ .k = "M", .a = "Map" },     .{ .k = "Esc", .a = "Pause" },
+pub const Spec = struct { s: binds.Show, a: [:0]const u8, only: ?binds.Device = null };
+
+var shown: [40]Key = undefined;
+
+pub fn resolve(specs: []const Spec, pad: bool) []const Key {
+    var count: usize = 0;
+
+    for (specs) |spec| {
+        if (count == shown.len) break;
+        if (spec.only) |device| if ((device == .pad) != pad) continue;
+
+        const label = binds.show(spec.s, pad);
+
+        if (label.len == 0) continue;
+
+        shown[count] = .{ .k = label, .a = spec.a };
+        count += 1;
+    }
+
+    return shown[0..count];
+}
+
+const battle_keys = [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.walk_keys } }, .a = "Move" },
+    .{ .s = .{ .all = .foot_jump }, .a = "Jump, parachute" },
+    .{ .s = .{ .all = .foot_enter }, .a = "Get in, out" },
+    .{ .s = .{ .all = .foot_walk }, .a = "Run" },
+    .{ .s = .{ .all = .foot_crouch }, .a = "Crouch, slide" },
+    .{ .s = .{ .all = .foot_camera }, .a = "Camera view" },
+    .{ .s = .{ .all = .map }, .a = "Map" },
+    .{ .s = binds.pause, .a = "Pause" },
 };
 
-const jet_keys = [_]Key{
-    .{ .k = "W S", .a = "Speed" },  .{ .k = "A D", .a = "Turn" },          .{ .k = "Space", .a = "Up" },
-    .{ .k = "Ctrl", .a = "Down" },  .{ .k = "Shift", .a = "Afterburner" }, .{ .k = "F", .a = "Jump out" },
-    .{ .k = "Mouse", .a = "Look" },
+const jet_basics = [_]Spec{
+    .{ .s = .{ .list = &.{ .plane_fast, .plane_slow } }, .a = "Speed" },
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &.{ .plane_left, .plane_right } } }, .a = "Turn" },
+    .{ .s = .{ .one = .plane_up }, .a = "Up" },
+    .{ .s = .{ .one = .plane_down }, .a = "Down" },
+    .{ .s = .{ .one = .plane_burner }, .a = "Afterburner" },
+    .{ .s = .{ .one = .plane_exit }, .a = "Jump out" },
 };
 
-const jet_mouse_keys = jet_keys[0 .. jet_keys.len - 1].* ++ [_]Key{ .{ .k = "Mouse", .a = "Steer" }, .{ .k = "C", .a = "Look" } };
+const jet_keys = jet_basics ++ [_]Spec{.{ .s = binds.look, .a = "Look" }};
 
-const jet_pad = [_]Key{
-    .{ .k = "LS", .a = "Speed" }, .{ .k = "RS", .a = "Steer" },
-    .{ .k = "A", .a = "Up" },     .{ .k = "Y", .a = "Jump out" },
+const jet_mouse_keys = jet_basics ++ [_]Spec{ .{ .s = binds.look, .a = "Steer" }, .{ .s = .{ .one = .plane_look }, .a = "Look" } };
+
+const ship_keys = [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.drive_keys } }, .a = "Sail" },
+    .{ .s = binds.look, .a = "Aim" },
+    .{ .s = .{ .one = .vehicle_boost }, .a = "Boost" },
+    .{ .s = .{ .one = .vehicle_exit }, .a = "Exit" },
 };
 
-const ship_keys = [_]Key{
-    .{ .k = "WASD", .a = "Sail" },   .{ .k = "Mouse", .a = "Aim" },
-    .{ .k = "Shift", .a = "Boost" }, .{ .k = "F", .a = "Exit" },
+const scope_key = [_]Spec{.{ .s = .{ .click = .vehicle_scope }, .a = "Scope" }};
+
+const truck_keys = scope_key ++ [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.drive_keys } }, .a = "Drive" },
+    .{ .s = binds.look, .a = "Aim at a jet" },
+    .{ .s = .{ .one = .vehicle_exit }, .a = "Exit" },
 };
 
-const ship_pad = [_]Key{
-    .{ .k = "LS", .a = "Sail" }, .{ .k = "RS", .a = "Aim" },
-    .{ .k = "A", .a = "Boost" }, .{ .k = "Y", .a = "Exit" },
+const armed_keys = scope_key ++ [_]Spec{
+    .{ .s = .{ .one = .vehicle_gas }, .a = "Gas" },
+    .{ .s = .{ .one = .vehicle_brake }, .a = "Brake" },
+    .{ .s = .{ .one = .vehicle_boost }, .a = "Tap Nitro" },
+    .{ .s = .{ .one = .vehicle_handbrake }, .a = "Handbrake" },
+    .{ .s = .{ .one = .vehicle_camera }, .a = "Camera" },
+    .{ .s = .{ .one = .vehicle_reset }, .a = "Reset" },
+    .{ .s = .{ .one = .vehicle_exit }, .a = "Exit" },
 };
 
-const scope_key = [_]Key{.{ .k = "N / Middle click", .a = "Scope" }};
-
-const truck_keys = scope_key ++ [_]Key{
-    .{ .k = "WASD", .a = "Drive" }, .{ .k = "Mouse", .a = "Aim at a jet" }, .{ .k = "F", .a = "Exit" },
+const cannon_keys = scope_key ++ [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.drive_keys } }, .a = "Drive" },
+    .{ .s = binds.look, .a = "Aim" },
+    .{ .s = .{ .one = .vehicle_exit }, .a = "Exit" },
 };
 
-const truck_pad = [_]Key{
-    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim at a jet" }, .{ .k = "Y", .a = "Exit" },
+const foot_keys = [_]Spec{
+    .{ .s = .{ .one = .foot_enter }, .a = "Get in" },
+    .{ .s = .{ .one = .map }, .a = "Map" },
 };
 
-const armed_keys = scope_key ++ [_]Key{
-    .{ .k = "W", .a = "Gas" },
-    .{ .k = "S", .a = "Brake" },
-    .{ .k = "Shift", .a = "Tap Nitro" },
-    .{ .k = "Space", .a = "Handbrake" },
-    .{ .k = "C", .a = "Camera" },
-    .{ .k = "R", .a = "Reset" },
-    .{ .k = "F", .a = "Exit" },
-};
-
-const armed_pad = [_]Key{
-    .{ .k = "RT", .a = "Gas" },      .{ .k = "LT", .a = "Brake" },  .{ .k = "B", .a = "Tap Nitro" },
-    .{ .k = "A", .a = "Handbrake" }, .{ .k = "Up", .a = "Camera" }, .{ .k = "Hold Y", .a = "Reset" },
-    .{ .k = "Y", .a = "Exit" },
-};
-
-const cannon_keys = scope_key ++ [_]Key{
-    .{ .k = "WASD", .a = "Drive" },
-    .{ .k = "Mouse", .a = "Aim" },
-    .{ .k = "F", .a = "Exit" },
-};
-
-const cannon_pad = [_]Key{
-    .{ .k = "LS", .a = "Drive" }, .{ .k = "RS", .a = "Aim" }, .{ .k = "Y", .a = "Exit" },
-};
-
-const foot_keys = [_]Key{
-    .{ .k = "F", .a = "Get in" }, .{ .k = "M", .a = "Map" },
-};
-
-const foot_pad = [_]Key{
-    .{ .k = "Y", .a = "Get in" },
-};
-
-fn armedKeys(pad: bool, help: bool) ?[]const Key {
+fn armedKeys(help: bool) ?[]const Spec {
     const armed = @import("arms.zig");
 
     if (!armed.live()) return null;
 
-    if (@import("air.zig").flying()) return if (pad) &jet_pad else if (@import("settings.zig").mouse_jet) &jet_mouse_keys else &jet_keys;
+    if (@import("air.zig").flying()) return if (@import("settings.zig").mouse_jet) &jet_mouse_keys else &jet_keys;
 
     const start: usize = if (help) 0 else scope_key.len;
-    if (!armed.riding()) return if (@import("driving.zig").driver()) (if (pad) &armed_pad else armed_keys[start..]) else null;
 
-    if (armed.sailing()) return if (pad) &ship_pad else &ship_keys;
-    if (@import("samtruck.zig").cannonSelected()) return if (pad) &cannon_pad else cannon_keys[start..];
+    if (!armed.riding()) return if (@import("driving.zig").driver()) armed_keys[start..] else null;
 
-    return if (pad) &truck_pad else truck_keys[start..];
+    if (armed.sailing()) return &ship_keys;
+
+    return if (@import("samtruck.zig").cannonSelected()) cannon_keys[start..] else truck_keys[start..];
 }
 
 pub fn battleKeys(font: rl.Font, u: f32, cx: f32, y: f32, pad: bool) void {
-    const keys = armedKeys(pad, false) orelse if (pad) @as([]const Key, &foot_pad) else &foot_keys;
+    const keys = resolve(armedKeys(false) orelse &foot_keys, pad);
 
     keyStrip(font, u, cx - stripWidth(font, u, keys) / 2, y, keys);
 }
-
-const battle_pad = [_]Key{
-    .{ .k = "LS", .a = "Move" },       .{ .k = "A", .a = "Jump, parachute" }, .{ .k = "L3", .a = "Run" },
-    .{ .k = "Y", .a = "Get in, out" }, .{ .k = "Start", .a = "Pause" },
-};
 
 fn controlHeading() [:0]const u8 {
     return if (tennis.active()) "BADMINTON   /   RETURN BEFORE IT LANDS" else "CONTROLS";
 }
 
-const badminton_keys = [_]Key{
-    .{ .k = "WASD", .a = "Move and aim" }, .{ .k = "LMB", .a = "Drive flat" }, .{ .k = "RMB", .a = "Smash overhead" },
-    .{ .k = "E", .a = "Drop near net" },   .{ .k = "F", .a = "Clear deep" },   .{ .k = "Space", .a = "Jump" },
-    .{ .k = "Shift", .a = "Dash" },        .{ .k = "V", .a = "Camera view" },  .{ .k = "Esc", .a = "Pause" },
+const badminton_keys = [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.court_keys } }, .a = "Move and aim" },
+    .{ .s = .{ .all = .court_drive }, .a = "Drive flat" },
+    .{ .s = .{ .all = .court_smash }, .a = "Smash overhead" },
+    .{ .s = .{ .all = .court_drop }, .a = "Drop near net" },
+    .{ .s = .{ .all = .court_clear }, .a = "Clear deep" },
+    .{ .s = .{ .all = .court_jump }, .a = "Jump" },
+    .{ .s = .{ .all = .court_dash }, .a = "Dash" },
+    .{ .s = .{ .all = .court_camera }, .a = "Camera view" },
+    .{ .s = binds.pause, .a = "Pause" },
 };
 
-const badminton_pad = [_]Key{
-    .{ .k = "LS", .a = "Move and aim" }, .{ .k = "X", .a = "Drive flat" },   .{ .k = "RT", .a = "Smash overhead" },
-    .{ .k = "B", .a = "Drop near net" }, .{ .k = "Y", .a = "Clear deep" },   .{ .k = "A", .a = "Jump" },
-    .{ .k = "RB", .a = "Dash" },         .{ .k = "LB", .a = "Camera view" }, .{ .k = "Start", .a = "Pause" },
+const sword_keys = [_]Spec{
+    .{ .s = .{ .all = .sword_cut }, .a = "Cut, hold for heavy", .only = .keys },
+    .{ .s = .{ .all = .sword_cut }, .a = "Cut", .only = .pad },
+    .{ .s = .{ .all = .sword_heavy }, .a = "Heavy" },
+    .{ .s = .{ .all = .sword_block }, .a = "Block" },
+    .{ .s = .{ .all = .sword_dodge }, .a = "Dodge" },
+    .{ .s = .{ .all = .sword_bash }, .a = "Bash" },
+    .{ .s = .{ .all = .sword_jump }, .a = "Jump" },
+    .{ .s = .{ .all = .sword_target }, .a = "Next opponent" },
+    .{ .s = .{ .all = .sword_spin }, .a = "Spin cut" },
+    .{ .s = .{ .sum = .{ .sword_forward, .sword_spin } }, .a = "Launch" },
+    .{ .s = .{ .then = .{ .sword_jump, .sword_spin } }, .a = "Slam" },
+    .{ .s = .{ .then = .{ .sword_dodge, .sword_cut } }, .a = "Dash cut" },
+    .{ .s = .{ .all = .sword_camera }, .a = "Camera view" },
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.sword_keys } }, .a = "Move" },
+    .{ .s = binds.pause, .a = "Pause" },
 };
 
-pub const sword_keys = [_]Key{
-    .{ .k = "LMB", .a = "Cut, hold for heavy" }, .{ .k = "RMB", .a = "Block" },    .{ .k = "Shift", .a = "Dodge" },
-    .{ .k = "Q", .a = "Bash" },                  .{ .k = "Space", .a = "Jump" },   .{ .k = "Tab", .a = "Next opponent" },
-    .{ .k = "E", .a = "Spin cut" },              .{ .k = "W + E", .a = "Launch" }, .{ .k = "Space, E", .a = "Slam" },
-    .{ .k = "Shift, LMB", .a = "Dash cut" },     .{ .k = "WASD", .a = "Move" },    .{ .k = "Esc", .a = "Pause" },
+const wheel_keys = [_]Spec{
+    .{ .s = .{ .one = .vehicle_gas }, .a = "Gas" },
+    .{ .s = .{ .one = .vehicle_brake }, .a = "Brake" },
+    .{ .s = .{ .one = .vehicle_handbrake }, .a = "Handbrake" },
+    .{ .s = .{ .one = .vehicle_boost }, .a = "Boost" },
+    .{ .s = .{ .one = .vehicle_horn }, .a = "Horn" },
+    .{ .s = .{ .one = .vehicle_camera }, .a = "Camera" },
+    .{ .s = .{ .one = .vehicle_reset }, .a = "Reset" },
+    .{ .s = .{ .one = .vehicle_seat }, .a = "Seat" },
+    .{ .s = .seat, .a = "Seat" },
+    .{ .s = .{ .one = .vehicle_exit }, .a = "Exit" },
 };
 
-pub const sword_pad = [_]Key{
-    .{ .k = "RB", .a = "Cut" },         .{ .k = "RT", .a = "Heavy" },         .{ .k = "LB", .a = "Block" },
-    .{ .k = "B", .a = "Dodge" },        .{ .k = "LT", .a = "Bash" },          .{ .k = "A", .a = "Jump" },
-    .{ .k = "Y", .a = "Spin cut" },     .{ .k = "LS + Y", .a = "Launch" },    .{ .k = "A, Y", .a = "Slam" },
-    .{ .k = "B, RB", .a = "Dash cut" }, .{ .k = "R3", .a = "Next opponent" }, .{ .k = "LS", .a = "Move" },
-    .{ .k = "Start", .a = "Pause" },
+const ride_keys = [_]Spec{ .{ .s = .{ .one = .vehicle_seat }, .a = "Seat" }, .{ .s = .seat, .a = "Seat" }, .{ .s = .{ .one = .vehicle_exit }, .a = "Exit" } };
+
+const combat_keys = [_]Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.walk_keys } }, .a = "Move" },
+    .{ .s = .{ .raw = .{ .pad = "RS", .keys = "" } }, .a = "Look" },
+    .{ .s = .{ .all = .foot_fire }, .a = "Shoot" },
+    .{ .s = .{ .all = .foot_aim }, .a = "Aim" },
+    .{ .s = .{ .all = .foot_jump }, .a = "Jump" },
+    .{ .s = .{ .all = .foot_crouch }, .a = "Crouch, slide" },
+    .{ .s = .{ .all = .foot_walk }, .a = "Sprint" },
+    .{ .s = .{ .all = .foot_reload }, .a = "Reload" },
+    .{ .s = .{ .all = .foot_grenade }, .a = "Grenade" },
+    .{ .s = .{ .all = .foot_interact }, .a = "Pick up" },
+    .{ .s = .{ .all = .foot_throw }, .a = "Throw gun" },
+    .{ .s = .{ .all = .foot_swap }, .a = "Last weapon", .only = .pad },
+    .{ .s = .{ .list = &.{ .foot_slot1, .foot_slot2, .foot_slot3, .foot_slot4 } }, .a = "Guns", .only = .keys },
+    .{ .s = .{ .list = &.{ .foot_prev, .foot_next } }, .a = "Guns", .only = .pad },
+    .{ .s = .{ .all = .foot_knife }, .a = "Knife" },
+    .{ .s = .{ .all = .foot_camera }, .a = "Camera view" },
+    .{ .s = .{ .one = .scores }, .a = "Scores", .only = .pad },
+    .{ .s = .{ .raw = .{ .pad = "Start", .keys = "" } }, .a = "Pause" },
+    .{ .s = .{ .raw = .{ .pad = "", .keys = "Esc" } }, .a = "Free mouse" },
+    .{ .s = .{ .all = .foot_parry }, .a = "Parry" },
 };
-
-const wheel_keys = [_]Key{
-    .{ .k = "W", .a = "Gas" },       .{ .k = "S", .a = "Brake" },       .{ .k = "Space", .a = "Handbrake" },
-    .{ .k = "Shift", .a = "Boost" }, .{ .k = "H", .a = "Horn" },        .{ .k = "C", .a = "Camera" },
-    .{ .k = "R", .a = "Reset" },     .{ .k = "Ctrl 1-4", .a = "Seat" }, .{ .k = "F", .a = "Exit" },
-};
-
-const wheel_pad = [_]Key{
-    .{ .k = "RT", .a = "Gas" },       .{ .k = "LT", .a = "Brake" },  .{ .k = "A", .a = "Handbrake" },
-    .{ .k = "B", .a = "Boost" },      .{ .k = "Down", .a = "Horn" }, .{ .k = "Up", .a = "Camera" },
-    .{ .k = "Hold Y", .a = "Reset" }, .{ .k = "R3", .a = "Seat" },   .{ .k = "Y", .a = "Exit" },
-};
-
-const ride_keys = [_]Key{ .{ .k = "Ctrl 1-4", .a = "Seat" }, .{ .k = "F", .a = "Exit" } };
-
-const ride_pad = [_]Key{ .{ .k = "R3", .a = "Seat" }, .{ .k = "Y", .a = "Exit" } };
 
 fn driveKeys(font: rl.Font, u: f32, w: f32, h: f32, pad: bool, wheel: bool, ride: Ride) void {
-    const keys: []const Key = if (ride != .none) raceKeys(pad, ride) else if (wheel) armedKeys(pad, false) orelse (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
+    const keys = resolve(if (ride != .none) raceSpecs(ride) else if (wheel) armedKeys(false) orelse &wheel_keys else &ride_keys, pad);
     const total = stripWidth(font, u, keys);
     const margin = @as(f32, if (ride != .none) 40 else 22) * u;
     if (battle.active() and ride == .none) {
@@ -1589,28 +1641,6 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
 
     if (asking) return;
 
-    const Bind = Key;
-    const keyboard = [_]Bind{
-        .{ .k = "WASD", .a = "Move" },     .{ .k = "Space", .a = "Jump" },
-        .{ .k = "LMB", .a = "Shoot" },     .{ .k = "RMB", .a = "Aim" },
-        .{ .k = "1-4", .a = "Guns" },      .{ .k = "5", .a = "Knife" },
-        .{ .k = "R", .a = "Reload" },      .{ .k = "G", .a = "Grenade" },
-        .{ .k = "E", .a = "Pick up" },     .{ .k = "T", .a = "Throw gun" },
-        .{ .k = "V", .a = "Camera view" }, .{ .k = "Esc", .a = "Free mouse" },
-        .{ .k = "Shift", .a = "Sprint" },  .{ .k = "Ctrl", .a = "Crouch, slide" },
-        .{ .k = "C", .a = "Parry" },
-    };
-    const controller = [_]Bind{
-        .{ .k = "LS", .a = "Move" },         .{ .k = "RS", .a = "Look" },
-        .{ .k = "RT", .a = "Shoot" },        .{ .k = "LT", .a = "Aim" },
-        .{ .k = "A", .a = "Jump" },          .{ .k = "X", .a = "Reload" },
-        .{ .k = "RB", .a = "Grenade" },      .{ .k = "LB", .a = "Last weapon" },
-        .{ .k = "B", .a = "Crouch, slide" }, .{ .k = "Hold X", .a = "Pick up" },
-        .{ .k = "Start", .a = "Pause" },     .{ .k = "D-pad", .a = "Guns" },
-        .{ .k = "Down", .a = "Throw gun" },  .{ .k = "L3", .a = "Sprint" },
-        .{ .k = "Up", .a = "Knife" },        .{ .k = "Back", .a = "Scores" },
-        .{ .k = "Y", .a = "Parry" },
-    };
     const hidden = @intFromBool(!@import("parry.zig").listed());
     const how: [:0]const u8 = if (pad) "Press Start to play" else if (touching) "Tap anywhere to play" else "Click anywhere to play";
 
@@ -1628,21 +1658,22 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
 
     if (touching) return tapList(area, s, tapRows(ride));
 
-    const binds: []const Bind = if (jetmode.active) jethud.binds(pad) else if (dronemode.active) dronehud.binds(pad) else if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (swordmode.active()) (if (pad) &sword_pad else &sword_keys) else if (tennis.active()) (if (pad) &badminton_pad else &badminton_keys) else if (armedKeys(pad, true)) |list| list else if (@import("driving.zig").driver()) (if (pad) &wheel_pad else &wheel_keys) else if (battle.active()) (if (pad) &battle_pad else &battle_keys) else if (pad) controller[0 .. controller.len - hidden] else keyboard[0 .. keyboard.len - hidden];
-    const cols: usize = if (binds.len > 15) 4 else 3;
-    const rows = (binds.len + cols - 1) / cols;
+    const specs: []const Spec = if (jetmode.active) jethud.specs() else if (dronemode.active) dronehud.specs() else if (ride == .bike) &bike_list else if (ride != .none) raceSpecs(ride) else if (swordmode.active()) &sword_keys else if (tennis.active()) &badminton_keys else if (armedKeys(true)) |list| list else if (@import("driving.zig").driver()) &wheel_keys else if (battle.active()) &battle_keys else combat_keys[0 .. combat_keys.len - hidden];
+    const listed = resolve(specs, pad);
     const between = 20 * s;
-    const col_w = (area.width - between * @as(f32, @floatFromInt(cols - 1))) / @as(f32, @floatFromInt(cols));
     const head = 36 * s;
+    const cols: usize = if (@as(f32, @floatFromInt((listed.len + 2) / 3)) * 40 * s > area.height - head) 4 else 3;
+    const rows = (listed.len + cols - 1) / cols;
+    const col_w = (area.width - between * @as(f32, @floatFromInt(cols - 1))) / @as(f32, @floatFromInt(cols));
     const row_h = @min(56 * s, (area.height - head) / @as(f32, @floatFromInt(rows)));
     var chips: [4]f32 = @splat(0);
 
-    for (binds, 0..) |b, i| chips[i % cols] = @max(chips[i % cols], frame.keyWidth(b.k, s));
+    for (listed, 0..) |b, i| chips[i % cols] = @max(chips[i % cols], frame.keyWidth(b.k, s));
 
     frame.text(theme.bold, controlHeading(), area.x + 10 * s, area.y + 12 * s, 14 * s, area.width, kit.muted);
 
     const parkour = g.parkourEnabled();
-    for (binds, 0..) |b, i| {
+    for (listed, 0..) |b, i| {
         const col = i % cols;
         const row = i / cols;
         const cell: rl.Rectangle = .{ .x = area.x + (col_w + between) * @as(f32, @floatFromInt(col)), .y = area.y + head + row_h * @as(f32, @floatFromInt(row)), .width = col_w, .height = row_h };
@@ -2072,5 +2103,5 @@ pub fn vehicleStatus(g: *const Game, font: rl.Font, pad: bool) void {
 
     const spot = driving.offered(g) orelse return;
 
-    interact(font, u, w / 2, h / 2 + 90 * u, if (pad) "Y" else "F", "ENTER", print(&buf, "{s}", .{g.vehicles[spot.car].spec().name}), kit.yellow);
+    interact(font, u, w / 2, h / 2 + 90 * u, binds.key(.foot_enter, pad), "ENTER", print(&buf, "{s}", .{g.vehicles[spot.car].spec().name}), kit.yellow);
 }

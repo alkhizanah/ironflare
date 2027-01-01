@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const ui = @import("ui.zig");
 const theme = @import("theme.zig");
@@ -33,42 +34,31 @@ const foe_ink = ui.rgba(255, 92, 84, 255);
 const shield_ink = ui.rgba(120, 184, 255, 255);
 const energy_ink = kit.yellow;
 
-const keyboard = [_]hud.Key{
-    .{ .k = "WASD", .a = "Move" },      .{ .k = "Mouse", .a = "Look" },
-    .{ .k = "Space", .a = "Climb" },    .{ .k = "Ctrl / C", .a = "Descend" },
-    .{ .k = "Shift", .a = "Boost" },    .{ .k = "X", .a = "Brake" },
-    .{ .k = "LMB", .a = "Blaster" },    .{ .k = "RMB / F", .a = "Missile" },
-    .{ .k = "Esc", .a = "Free mouse" },
+const basics = [_]hud.Spec{
+    .{ .s = .{ .stick = .{ .pad = "LS", .keys = &binds.drone_keys } }, .a = "Move" },
+    .{ .s = binds.look, .a = "Look" },
+    .{ .s = .{ .all = .drone_up }, .a = "Climb" },
+    .{ .s = .{ .all = .drone_boost }, .a = "Boost" },
+    .{ .s = .{ .all = .drone_brake }, .a = "Brake" },
+    .{ .s = .{ .all = .drone_camera }, .a = "Camera view" },
+    .{ .s = .{ .raw = .{ .pad = "", .keys = "Esc" } }, .a = "Free mouse" },
+    .{ .s = .{ .raw = .{ .pad = "Start", .keys = "" } }, .a = "Pause" },
 };
 
-const controller = [_]hud.Key{
-    .{ .k = "LS", .a = "Move" },      .{ .k = "RS", .a = "Look" },
-    .{ .k = "RB / A", .a = "Climb" }, .{ .k = "LB", .a = "Descend" },
-    .{ .k = "L3 / B", .a = "Boost" }, .{ .k = "X", .a = "Brake" },
-    .{ .k = "RT", .a = "Blaster" },   .{ .k = "LT", .a = "Missile" },
-    .{ .k = "Start", .a = "Pause" },
+const armed_controls = basics ++ [_]hud.Spec{
+    .{ .s = .{ .all = .drone_down }, .a = "Descend" },
+    .{ .s = .{ .all = .drone_fire }, .a = "Blaster" },
+    .{ .s = .{ .all = .drone_missile }, .a = "Missile" },
 };
 
-const keyboard_dive = [_]hud.Key{
-    .{ .k = "WASD", .a = "Move" },      .{ .k = "Mouse", .a = "Look" },
-    .{ .k = "Space", .a = "Climb" },    .{ .k = "Ctrl / C", .a = "Dive" },
-    .{ .k = "Shift", .a = "Boost" },    .{ .k = "X", .a = "Brake" },
-    .{ .k = "LMB", .a = "Detonate" },   .{ .k = "RMB / F", .a = "Detonate" },
-    .{ .k = "Esc", .a = "Free mouse" },
+const dive_controls = basics ++ [_]hud.Spec{
+    .{ .s = .{ .all = .drone_down }, .a = "Dive" },
+    .{ .s = .{ .all = .drone_fire }, .a = "Detonate" },
+    .{ .s = .{ .all = .drone_missile }, .a = "Detonate" },
 };
 
-const controller_dive = [_]hud.Key{
-    .{ .k = "LS", .a = "Move" },      .{ .k = "RS", .a = "Look" },
-    .{ .k = "RB / A", .a = "Climb" }, .{ .k = "LB", .a = "Dive" },
-    .{ .k = "L3 / B", .a = "Boost" }, .{ .k = "X", .a = "Brake" },
-    .{ .k = "RT", .a = "Detonate" },  .{ .k = "LT", .a = "Detonate" },
-    .{ .k = "Start", .a = "Pause" },
-};
-
-pub fn binds(pad: bool) []const hud.Key {
-    if (dronematch.kamikaze(0)) return if (pad) &controller_dive else &keyboard_dive;
-
-    return if (pad) &controller else &keyboard;
+pub fn specs() []const hud.Spec {
+    return if (dronematch.kamikaze(0)) &dive_controls else &armed_controls;
 }
 
 pub fn modeName() [:0]const u8 {
@@ -581,7 +571,9 @@ fn dive(cx: f32, cy: f32, u: f32) void {
     const fast = std.math.clamp(s.speed() / 30, 0, 1);
     const r = 26 * u;
     const ink = if (fast > 0.7) foe_ink else kit.yellow;
-    const word: [:0]const u8 = if (touch.shown) "FIRE TO DETONATE" else if (theme.pad_live) "RT TO DETONATE" else "CLICK TO DETONATE";
+    var word_buf: [48]u8 = undefined;
+    const fire_key = binds.bare(.drone_fire, theme.pad_live);
+    const word: [:0]const u8 = if (touch.shown or fire_key.len == 0) "FIRE TO DETONATE" else print(&word_buf, "{s} TO DETONATE", .{fire_key});
 
     rl.DrawRing(.{ .x = cx, .y = cy }, r - 2 * u, r, -90, -90 + 360 * fast, 40, ui.fade(ink, 0.85));
     sayMid(theme.bold, word, cx, cy + 34 * u, 19 * u, u, kit.cream);

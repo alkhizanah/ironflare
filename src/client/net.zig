@@ -2332,11 +2332,9 @@ fn pingColor() rl.Color {
 }
 
 pub fn scoreboardHeld(pad: ?c_int) bool {
-    if (rl.IsKeyDown(rl.KEY_TAB)) return true;
+    const binds = @import("binds.zig");
 
-    if (pad) |id| return rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_MIDDLE_LEFT);
-
-    return false;
+    return binds.down(.keys, .scores) or (pad != null and binds.down(.pad, .scores));
 }
 
 pub fn teamMode() shared.team.Mode {

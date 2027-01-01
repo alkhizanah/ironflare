@@ -2085,8 +2085,8 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
 
     if (prompt(g)) {
         const s = ships[nearest(g).?];
-        const keys: []const u8 = if (touch.shown) "" else if (@import("theme.zig").pad_live) "Y  " else "F  ";
-        const msg = std.fmt.bufPrintSentinel(&buf, "{s}Sail {s}", .{ keys, s.spec().name }, 0) catch return;
+        const key: [:0]const u8 = if (touch.shown) "" else @import("binds.zig").key(.foot_enter, @import("theme.zig").pad_live);
+        const msg = std.fmt.bufPrintSentinel(&buf, "{s}{s}Sail {s}", .{ key, if (key.len > 0) "  " else "", s.spec().name }, 0) catch return;
         const wide = ui.width(font, msg, 22 * u);
 
         ui.card((w - wide) / 2 - 14 * u, h * 0.62 - 9 * u, wide + 28 * u, 40 * u, 1);

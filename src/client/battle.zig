@@ -570,7 +570,7 @@ pub fn filter(_: *Game, c: *game_mod.Controls) void {
 pub fn hops(g: *const Game, c: game_mod.Controls) bool {
     if (!active() or !c.interact or g.dead > 0 or g.match_phase != .live) return false;
 
-    return me().stage == .ground and (rl.IsKeyPressed(rl.KEY_E) or !(air.flying() or driving.driving() or arms.riding()));
+    return me().stage == .ground and !(air.flying() or driving.driving() or arms.riding());
 }
 
 pub fn soak(slot: usize, amount: f32) f32 {

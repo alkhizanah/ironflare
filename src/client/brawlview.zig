@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const theme = @import("theme.zig");
@@ -439,7 +440,10 @@ fn choke(g: *const Game, v: theme.View) void {
 
     if (!held) return;
 
-    const tap: [:0]const u8 = if (touch.shown) "TAP ATTACK TO BREAK FREE" else "MASH ATTACK OR F TO BREAK FREE";
+    var tap_buf: [64]u8 = undefined;
+    const grab = binds.bare(.bike_grab, theme.pad_live);
+    const hit = binds.bare(.bike_hit_left, theme.pad_live);
+    const tap: [:0]const u8 = if (touch.shown or hit.len + grab.len == 0) "TAP ATTACK TO BREAK FREE" else std.fmt.bufPrintSentinel(&tap_buf, "MASH {s}{s}{s} TO BREAK FREE", .{ hit, if (hit.len > 0 and grab.len > 0) " OR " else "", grab }, 0) catch "";
 
     theme.center(theme.heavy, tap, v.cx(), v.h * 0.68, v.fs(30), theme.fade(kit.cream, pulse));
     health(v, v.cx() - v.sp(170), v.h * 0.68 + v.sp(26), v.sp(340), v.sp(18), shared.math.clamp01(me.escape), kit.yellow);

@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const binds = @import("binds.zig");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
@@ -288,28 +289,26 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
     if (captured) {
         const mouse = rl.GetMouseDelta();
 
-        const c_down = rl.IsKeyDown(rl.KEY_C);
+        const c_down = binds.down(.keys, .jet_look);
 
         looking = settings.mouse_jet and c_down;
         free_look = pad == null;
 
         if (!settings.mouse_jet) scheme = .stick else if (!looking and (mouse.x != 0 or mouse.y != 0)) scheme = .mouse;
-        if (rl.IsKeyDown(rl.KEY_W) or rl.IsKeyDown(rl.KEY_LEFT_SHIFT)) gas = 1;
-        if (rl.IsKeyDown(rl.KEY_S)) brake = 1;
-        if (rl.IsKeyDown(rl.KEY_Q)) barrel -= 1;
-        if (rl.IsKeyDown(rl.KEY_E)) barrel += 1;
-        if (rl.IsKeyDown(rl.KEY_RIGHT) or rl.IsKeyDown(rl.KEY_D)) axes[0] += 1;
-        if (rl.IsKeyDown(rl.KEY_LEFT) or rl.IsKeyDown(rl.KEY_A)) axes[0] -= 1;
-        if (rl.IsKeyDown(rl.KEY_DOWN) or rl.IsKeyDown(rl.KEY_SPACE)) axes[1] += 1;
-        if (rl.IsKeyDown(rl.KEY_UP) or rl.IsKeyDown(rl.KEY_LEFT_CONTROL)) axes[1] -= 1;
+        if (binds.down(.keys, .jet_gas)) gas = 1;
+        if (binds.down(.keys, .jet_brake)) brake = 1;
+
+        barrel = binds.axis(.keys, .jet_roll_left, .jet_roll_right);
+        axes = .{ binds.axis(.keys, .jet_left, .jet_right), binds.axis(.keys, .jet_down, .jet_up) };
+
         if (axes[0] != 0 or axes[1] != 0) scheme = .stick;
 
         by_keys = scheme == .stick;
 
-        order.gun = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
-        order.missile = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT) or rl.IsKeyPressed(rl.KEY_F);
-        order.flare = rl.IsKeyPressed(rl.KEY_X) or rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_MIDDLE);
-        order.next = rl.IsKeyPressed(rl.KEY_R) or rl.IsKeyPressed(rl.KEY_TAB);
+        order.gun = binds.down(.keys, .jet_gun);
+        order.missile = binds.pressed(.keys, .jet_missile);
+        order.flare = binds.pressed(.keys, .jet_flare);
+        order.next = binds.pressed(.keys, .jet_target);
         watching = c_down and !settings.mouse_jet;
     }
 
@@ -323,13 +322,22 @@ pub fn read(g: *Game, c: Controls, captured: bool, pad: ?c_int, dt: f32) void {
             axes = .{ x, y * flip };
         }
 
-        gas = @max(gas, trigger(id, rl.GAMEPAD_AXIS_RIGHT_TRIGGER));
-        brake = @max(brake, trigger(id, rl.GAMEPAD_AXIS_LEFT_TRIGGER));
-        order.gun = order.gun or rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1);
-        order.missile = order.missile or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1);
-        order.flare = order.flare or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT);
-        order.next = order.next or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_UP);
-        watching = watching or rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
+        for ([_]binds.Action{ .jet_left, .jet_right, .jet_up, .jet_down }, [_]usize{ 0, 0, 1, 1 }, [_]f32{ -1, 1, 1, -1 }) |a, i, way| {
+            if (!binds.down(.pad, a)) continue;
+
+            scheme = .stick;
+            by_keys = false;
+            axes[i] = way;
+        }
+
+        barrel = std.math.clamp(barrel + binds.axis(.pad, .jet_roll_left, .jet_roll_right), -1, 1);
+        gas = @max(gas, binds.level(.jet_gas));
+        brake = @max(brake, binds.level(.jet_brake));
+        order.gun = order.gun or binds.down(.pad, .jet_gun);
+        order.missile = order.missile or binds.pressed(.pad, .jet_missile);
+        order.flare = order.flare or binds.pressed(.pad, .jet_flare);
+        order.next = order.next or binds.pressed(.pad, .jet_target);
+        watching = watching or binds.down(.pad, .jet_look);
     }
 
     if (touch.active()) {
@@ -439,12 +447,6 @@ fn deadened(v: f32) f32 {
     const a = @abs(v);
 
     return if (a < 0.12) 0 else std.math.sign(v) * std.math.pow(f32, @min(1, (a - 0.12) / 0.86), 1.35);
-}
-
-fn trigger(id: c_int, axis: c_int) f32 {
-    const v = (rl.GetGamepadAxisMovement(id, axis) + 1) / 2;
-
-    return if (v < 0.08) 0 else v;
 }
 
 pub fn tick(g: *Game) void {
