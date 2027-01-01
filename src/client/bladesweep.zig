@@ -1226,12 +1226,16 @@ test "sweep: a normal cut leaves a brief luminous edge then returns to unlit ste
         clear(0);
         const dt = 1 / @as(f32, @floatFromInt(fps));
         h.sample(testEdge(0), .{}, dt, 0, false, 1, false, .plasma);
-        h.sample(testEdge(dt), .{}, dt, 1, false, 1, false, .abyss);
+        const steps = @max(1, fps / 15);
+        const end = dt * @as(f32, @floatFromInt(steps));
+
+        for (1..steps + 1) |i| h.sample(testEdge(dt * @as(f32, @floatFromInt(i))), .{}, dt, 1, false, 1, false, .abyss);
+
         try std.testing.expect(h.edge_light > 0.9);
-        h.sample(testEdge(dt), .{}, dt, 0, false, 1, false, .plasma);
+        h.sample(testEdge(end), .{}, dt, 0, false, 1, false, .plasma);
         try std.testing.expect(h.edge_light > 0.5);
         try std.testing.expectEqual(Tone.abyss, h.current.?.tone);
-        for (0..fps) |_| h.sample(testEdge(dt), .{}, dt, 0, false, 1, false, .plasma);
+        for (0..fps) |_| h.sample(testEdge(end), .{}, dt, 0, false, 1, false, .plasma);
         try std.testing.expectEqual(@as(f32, 0), h.edge_light);
         used = 0;
         build(h, .{ .z = 3 }, .{ 0, 0 });

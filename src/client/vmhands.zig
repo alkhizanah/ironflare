@@ -78,6 +78,24 @@ pub fn wristAxis(pose: Pose) Vec3 {
     return binds[@backingInt(pose)].axis;
 }
 
+pub fn wristJoint(pose: Pose) Vec3 {
+    return binds[@backingInt(pose)].joint;
+}
+
+pub const Matrix = rl.Matrix;
+
+pub fn reached(pose: Pose, fore: Vec3, shoulder: Vec3) [3]Matrix {
+    const bind = binds[@backingInt(pose)];
+    const bent = bind.joint.add(fore.scale(forearm));
+    const upper = shoulder.sub(bent);
+
+    return .{
+        mesh.identity,
+        segment(bind.joint, bind.joint, bind.axis, fore, bind.seam, 1),
+        segment(bind.joint.add(bind.axis.scale(forearm)), bent, bind.axis, upper.normalize(), null, 1),
+    };
+}
+
 pub fn guard(h: Hold) Pose {
     return if (h.slim) .guard_liner else .guard_l;
 }
@@ -88,6 +106,17 @@ pub fn grip(h: Hold) Pose {
 
 pub fn hilt(weapon: usize) Vec3 {
     return if (std.mem.eql(u8, weapons.specs[weapon].name, "Scimitar")) .{ .y = 0.215 } else .{};
+}
+
+pub const Haft = struct { at: Vec3, along: Vec3, seat: Vec3 };
+
+pub fn haft(weapon: usize) ?Haft {
+    const name = weapons.specs[weapon].name;
+
+    if (std.mem.eql(u8, name, "Scimitar")) return .{ .at = .{ .y = 0.214, .z = 0.082 }, .along = .{ .y = -0.347, .z = -0.938 }, .seat = .{ .x = -0.004, .y = 0.0085, .z = -0.0031 } };
+    if (std.mem.eql(u8, name, "Machete")) return .{ .at = .{ .y = -0.019, .z = 0.033 }, .along = .{ .y = 0.177, .z = -0.984 }, .seat = .{ .x = -0.004, .y = 0.0019, .z = -0.0007 } };
+
+    return null;
 }
 
 pub const model_rake: f32 = 16.0 * std.math.pi / 180.0;
@@ -168,6 +197,8 @@ const rims = [pose_count]Rim{
 
 const forearm: f32 = 0.255;
 const upper_arm: f32 = 0.315;
+pub const fore_length = forearm;
+pub const upper_length = upper_arm;
 pub const rim_radius: f32 = 0.044;
 pub const swing: f32 = 0.22;
 pub const fist_swing: f32 = 0.6;
@@ -405,25 +436,37 @@ fn dress() void {
 pub fn draw(r: *gfx.Renderer, pose: Pose, transform: rl.Matrix, shoulder: Vec3, pole: Vec3, stocked: f32, follow: f32) bool {
     if (!load()) return false;
 
+    show(r, pose, transform, bend(binds[@backingInt(pose)], shoulder, pole, stocked, follow));
+
+    return true;
+}
+
+pub fn drawReached(r: *gfx.Renderer, pose: Pose, transform: rl.Matrix, chain: [3]Matrix) bool {
+    if (!load()) return false;
+
+    show(r, pose, transform, chain);
+
+    return true;
+}
+
+fn show(r: *gfx.Renderer, pose: Pose, transform: rl.Matrix, bones: [3]Matrix) void {
     const tinted = texture != null and mask != null and r.phase != .shadow;
     if (tinted) r.setParts(r.lit_open, mask, tints(settings.outfit()), mean);
     defer if (tinted) soldier.undress(r);
 
     const i = @backingInt(pose);
     var model = models[i];
-    var bones: [3]rl.Matrix = undefined;
-    if (rigs[i]) |bind| {
-        bones = bend(bind, shoulder, pole, stocked, follow);
-        if (r.drawHands(model, transform, &bones)) return true;
-        model.skeleton.boneCount = bones.len;
-        model.boneMatrices = &bones;
+    var chain = bones;
+
+    if (rigs[i] != null) {
+        if (r.drawHands(model, transform, &chain)) return;
+        model.skeleton.boneCount = chain.len;
+        model.boneMatrices = &chain;
     }
 
     r.gloveLight(true);
     defer r.gloveLight(false);
     r.drawModel(model, transform);
-
-    return true;
 }
 
 const slices = 96;

@@ -13,6 +13,7 @@ const gl = @import("skygl.zig");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
 const gunart = @import("gunart.zig");
+const swordgrip = @import("swordgrip.zig");
 const swordanim = @import("swordanim.zig");
 const swordmode = @import("swordmode.zig");
 
@@ -1636,6 +1637,8 @@ fn lampPower(b: Glow) f32 {
 
 pub fn update(g: *Game, dt: f32) void {
     const real = @min(dt, 0.05);
+
+    holding(g, real);
     if (disabled) return;
     clock += real;
     const step = real;
@@ -1765,73 +1768,33 @@ pub fn clearSweep(slot: u8) void {
 
 // Local camera coordinates. The server and both fighters' contact poses
 // keep using the full skeleton. Use the same attack windows for the wrists.
-const Grip = struct {
-    at: Vec3 = .{ .x = 0.268, .y = -0.256, .z = 0.515 },
-    axis: Vec3 = .{ .x = -0.105, .y = 0.975, .z = 0.18 },
-    shield: f32 = 0,
+pub var grasp: swordgrip.Hold = .{};
 
-    fn blend(a: Grip, b: Grip, t: f32) Grip {
-        return .{ .at = a.at.lerp(b.at, t), .axis = a.axis.lerp(b.axis, t), .shield = std.math.lerp(a.shield, b.shield, t) };
-    }
-};
+fn holding(g: *const Game, dt: f32) void {
+    const v = if (swordmode.firstPerson()) swordmode.view(swordmode.you) else null;
+    const me = v orelse {
+        grasp.live = false;
 
-fn gripAt(kit: room.Kit, act: room.Act, t: f32) Grip {
-    const rest: Grip = .{};
-    if (act.guards() or act == .bash) {
-        const lunge: f32 = if (act == .bash) @sin(math.clamp01(t / 0.36) * std.math.pi) else 0;
-        if (kit == .shield) return .{ .at = vec(0.29, -0.18, 0.51), .shield = 1 + 0.39 * lunge };
-        return .{ .at = vec(0.225, -0.084, 0.54 + 0.1 * lunge), .axis = vec(-0.94, 0.225, 0.235) };
-    }
-    const overhead = act == .heavy or act == .jumpcut or act == .charge;
-    const raised: Grip = .{ .at = vec(0.305, 0.135, 0.48), .axis = vec(0.32, 0.9, 0.34) };
-    if (act == .charge) return raised;
-    if (!act.cuts()) return rest;
-    const spec = room.spec(kit, act);
-    const swing = smooth(spec.open - 0.079, spec.close + 0.043, t);
-    const through = 4 * swing * (1 - swing);
-    const back = smooth(spec.close + 0.045, spec.end, t);
-    if (act == .thrust) {
-        const point: Grip = .{ .at = vec(0.115, -0.155, 0.39 + 0.28 * swing), .axis = vec(-0.115, -0.04, 0.99) };
-        return point.blend(rest, back);
-    }
-    if (overhead) {
-        const down: Grip = .{ .at = vec(0.09, -0.255, 0.61), .axis = vec(-0.22, -0.52, 0.82) };
-        var pose = raised.blend(down, swing);
-        pose.axis.z += 0.45 * through;
-        return pose.blend(rest, back);
-    }
-    const side: f32 = if (act == .light2 or act == .counter) -1 else 1;
-    const rise: f32 = if (act == .light3) -0.36 else if (act == .light4) 0.52 else 0.23;
-    const across = 1 - 2 * swing;
-    const dir = across * side;
-    const arc_lift: f32 = if (act == .light3) -0.144 else 0.155;
-    const slice_pose: Grip = .{
-        .at = vec(0.077 + 0.239 * dir, -0.131 + 0.24 * rise * across, 0.49 + 0.142 * through),
-        .axis = vec(0.92 * dir - 0.095, rise * across + 0.04 + arc_lift * through, 0.38 + 0.62 * through),
+        return;
     };
-    return slice_pose.blend(rest, back);
+    const stride = if (me.grounded) math.clamp01(me.speed * 0.22) else 0;
+    const ahead = math.flatDir(me.yaw);
+    const lagging = vec(me.side * 0.006, std.math.clamp(me.y_vel, -7, 7) * 0.006, me.vel.dot(ahead) * 0.004);
+
+    grasp.step(me.kit, me.act, me.serial, me.t, lagging, stride, g.bob, if (me.frozen) dt * 0.15 else dt);
 }
 
 pub fn displayBlade(g: *const Game, slot: u8) ?swordanim.Blade {
     const b = swordanim.blade(slot) orelse return null;
-    if (slot != swordmode.you or !swordmode.firstPerson()) return b;
-    const v = swordmode.view(slot) orelse return b;
+    if (slot != swordmode.you or !swordmode.firstPerson() or !grasp.live) return b;
     const cam = swordmode.camera(g) orelse return b;
-    const x = cam.right;
-    const y = cam.up;
-    const z = cam.forward;
-    const blend = smooth(0, if (v.act.cuts()) @as(f32, 0.105) else 0.145, v.since);
-    const now = gripAt(v.kit, v.act, v.t);
-    const pose = if (blend < 1) gripAt(v.kit, v.prev, v.prev_t).blend(now, blend) else now;
-    const stride = math.clamp01(v.speed * 0.22);
-    const float_y = 0.006 * @sin(g.time * 2.6) + 0.012 * stride * @sin(g.bob);
-    const hilt = cam.eye.add(x.scale(pose.at.x + 0.01 * stride * @cos(g.bob))).add(y.scale(pose.at.y + float_y)).add(z.scale(pose.at.z));
-    const direction = x.scale(pose.axis.x).add(y.scale(pose.axis.y)).add(z.scale(pose.axis.z)).normalize();
-    // Rotate the cutting edge with the blade, including through a thrust.
-    const edge = z.sub(x.scale(0.4));
-    const rotated = edge.sub(direction.add(y).scale(edge.dot(direction) / (1 + y.dot(direction))));
-    const lift = pose.shield;
-    return .{ .hilt = hilt, .tip = hilt.add(direction.scale(room.Arsenal.reach(swordmode.steelOf(slot)))), .edge = rotated, .shield = if (b.shield != null) .{ .at = cam.eye.sub(x.scale(0.39 - 0.20 * lift)).sub(y.scale(0.35 - 0.21 * lift)).add(z.scale(0.54 + 0.16 * lift)), .face = z.add(x.scale(-0.28)).normalize(), .up = y } else null };
+    const frame = swordgrip.Frame.of(cam);
+    const hilt = frame.at(grasp.shown.at);
+    const direction = frame.out(grasp.shown.axis);
+    const arm = swordgrip.leading(frame, hilt, direction, swordmode.steelOf(slot));
+    const lift = grasp.shown.shield;
+
+    return .{ .hilt = hilt, .tip = hilt.add(direction.scale(room.Arsenal.reach(swordmode.steelOf(slot)))), .edge = swordgrip.knuckles(&arm, direction), .shield = if (b.shield != null) .{ .at = frame.at(vec(-0.39 + 0.20 * lift, -0.35 + 0.21 * lift, 0.54 + 0.16 * lift)), .face = cam.forward.add(cam.right.scale(-0.28)).normalize(), .up = cam.up } else null };
 }
 
 // Local steel endpoints measured from the seven authored GLBs. Heads and
