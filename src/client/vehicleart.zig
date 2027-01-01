@@ -1,3 +1,4 @@
+const strain = @import("strain.zig");
 const std = @import("std");
 const ahead = @import("ahead.zig");
 
@@ -1966,7 +1967,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     defer gfx.race_car_distant = false;
     const chased = !assets.mobile and v.racing and draw_slot != shared.race.player_slot;
     const full_px = if (small_rival) car_full_px * 1.35 else if (chased) @max(car_full_px, rival_full_px) else car_full_px;
-    const mid_px = if (small_rival) car_mid_px * 1.35 else car_mid_px;
+    const mid_px = if (small_rival) car_mid_px * 1.35 else if (chased and strain.modest) car_mid_px * 1.8 else car_mid_px;
     const wanted: u8 = if (shadow) (if (!assets.mobile and far2 < shadow_mid * shadow_mid) 1 else 2) else if (forcedLod()) |f| @min(f, 2) else if (@import("killcam.zig").starring(v.pos)) 0 else capped(sizeLevel(&car_level[draw_slot % car_level.len], px, full_px, mid_px));
     const deployed = art.marine != null and @max(v.marine.hull, v.marine.front, v.marine.rear) > 0;
     const choice = (if (deployed) ha.marine_lods[wanted] else null) orelse ha.lodAt(wanted) orelse return;
@@ -2005,7 +2006,9 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
         }
     }
 
+    gfx.car_close = !shadow and px > 160;
     drawSkin(r, v, if (shadow) ha.shadowBody(body) else body, mesh.transform(shell, tilt, h.scale), &ha.shine);
+    gfx.car_close = false;
 
     if (r.phase == .main and v.occupied) {
         lampGlow(r, ha, shell, tilt, h.scale);

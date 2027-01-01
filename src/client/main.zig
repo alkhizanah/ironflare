@@ -1688,7 +1688,14 @@ fn bufferNativeScene() bool {
     return assets.mobile and galaxy_a21s and gfx.combatMap() and sceneScale() == 1;
 }
 
-fn sceneTarget() ?rl.RenderTexture2D {
+fn finished(game: *const game_mod.Game, post: bool) bool {
+    return !assets.mobile and post and settings.surface_detail and
+        shared.terrain.current != .prism and !fpvcam.wanted() and !dronereplay.split() and
+        !hud.scopeFilled(game);
+}
+
+fn sceneTarget(game: *const game_mod.Game, post: bool) ?rl.RenderTexture2D {
+    if (finished(game, post) and !nitroview.racing and !bufferNativeScene()) return null;
     if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing and !bufferNativeScene() and !fpvcam.wanted() and !dronereplay.split()) return null;
 
     const width = if (assets.mobile) rl.GetScreenWidth() else rl.GetRenderWidth();
@@ -3501,13 +3508,14 @@ fn session(ui_dir: []const u8) bool {
         renderer.render_scale = sceneScale();
         // The desktop composite precedes the race lens, replay and HUD passes.
         // Keep low-detail, scope and split-screen views on the direct path.
-        const target = sceneTarget();
-        renderer.post = !assets.mobile and pristine.post and settings.surface_detail and
-            shared.terrain.current != .prism and !fpvcam.wanted() and !dronereplay.split() and
-            !hud.scopeFilled(&game) and sceneScale() >= 0.99;
+        const target = sceneTarget(&game, pristine.post);
+        const raced = nitroview.racing and target != null and finished(&game, pristine.post);
+
+        renderer.post = finished(&game, pristine.post) and (sceneScale() >= 0.99 or target == null or raced);
+        renderer.fx.size = if (raced) .{ target.?.texture.width, target.?.texture.height } else null;
         renderer.ssao = renderer.post and pristine.ssao;
         renderer.fx.destination = if (target) |rt| rt.id else 0;
-        renderer.fxaa = false;
+        renderer.fxaa = renderer.post and !settings.msaa;
         renderer.fx.samples = if (settings.msaa and std.c.getenv("DF_NOMSAA") == null) 4 else 0;
 
         render.headlights(&renderer, &game, .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z });
@@ -3520,7 +3528,7 @@ fn session(ui_dir: []const u8) bool {
             const scene_start = rl.GetTime();
 
             gputime.mark(0);
-            nitrofx.pass = if (!assets.mobile and rt.texture.width < rl.GetRenderWidth() and game.racing and nitroview.heroWanted() and nitro.skip & 8192 == 0 and render.skip & 512 == 0 and !(driving.camera == .hood and driving.place == 0) and driving.seat != null and !game.vehicles[driving.seat.?].rush.wrecked()) .world else .all;
+            nitrofx.pass = if (!assets.mobile and !raced and rt.texture.width < rl.GetRenderWidth() and game.racing and nitroview.heroWanted() and nitro.skip & 8192 == 0 and render.skip & 512 == 0 and !(driving.camera == .hood and driving.place == 0) and driving.seat != null and !game.vehicles[driving.seat.?].rush.wrecked()) .world else .all;
             rl.BeginTextureMode(rt);
             renderer.begin(cam, game.time);
             if (boxed) scopeBox(rt.texture.width, rt.texture.height);
@@ -3552,7 +3560,7 @@ fn session(ui_dir: []const u8) bool {
                 rl.EndTextureMode();
             }
 
-            nitroview.process(rt.texture, cam, &game, renderer.sun_dir, render.skip & 512 == 0);
+            nitroview.process(rt.texture, cam, &game, renderer.sun_dir, render.skip & 512 == 0, raced);
         }
 
         rl.BeginDrawing();

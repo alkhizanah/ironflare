@@ -1068,7 +1068,7 @@ fn postTarget(w: c_int, h: c_int) rl.RenderTexture2D {
     return rt;
 }
 
-pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, on: bool) void {
+pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, on: bool, whole: bool) void {
     posted = null;
     pending = null;
 
@@ -1088,7 +1088,7 @@ pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: share
         _ = passer(kind, .late, .none);
     }
 
-    if (!fieldMoving(field) or scene.width >= rl.GetRenderWidth()) {
+    if (whole or !fieldMoving(field) or scene.width >= rl.GetRenderWidth()) {
         pending = field;
 
         return;

@@ -14,6 +14,9 @@ uniform vec4 fog;
 uniform vec4 gain;
 uniform float wet;
 uniform highp float clock;
+#ifndef PHONE
+uniform float thrift;
+#endif
 
 vec4 lampsAt(highp vec3 p) {
     vec4 v = textureLod(lamps, (p - vec3(-64.0, -3.0, -64.0)) / vec3(128.0, 32.0, 128.0), 0.0);
@@ -79,18 +82,21 @@ vec4 graded(vec3 c) {
 }
 
 #ifdef PHONE
+#define SPARE 0.0
 const float coarse = 1.0;
 const float lift = 2.3;
 const int marks = 8;
 const float first = 0.8;
 const float pace = 0.72;
 #elif defined(WEAK_CARD)
+#define SPARE 0.0
 const float coarse = 0.0;
 const float lift = 1.4;
 const int marks = 10;
 const float first = 0.6;
 const float pace = 0.55;
 #else
+#define SPARE thrift
 const float coarse = 0.0;
 const float lift = 1.0;
 const int marks = 10;
@@ -107,10 +113,10 @@ vec3 trace(highp vec3 p, vec3 m, float spread) {
     float hit = 0.0;
 
     for (int i = 0; i < marks; i++) {
-        float go = max(first, t * pace);
+        float go = max(first, t * (pace + 0.25 * SPARE));
         highp vec3 at = (p + m * t - vec3(-64.0, -2.5, -64.0)) / vec3(128.0, 16.0, 128.0);
 
-        if (at.y > 1.0) break;
+        if (at.y > 1.0 || t > 60.0 + 1000.0 * (1.0 - SPARE)) break;
 
         vec4 s = textureLod(mirror, at, max(0.0, log2(max(t * spread, go * 0.6) * 2.0) - coarse));
         float k = 1.0 - gone;

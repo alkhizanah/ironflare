@@ -12,6 +12,7 @@ const tennis = @import("tennis.zig");
 
 const beds = shared.maps.battle_plants;
 const Vec3 = shared.math.Vec3;
+const settings = @import("settings.zig");
 const terrain = shared.terrain;
 const pvs = @import("pvs.zig");
 const gpa = std.heap.page_allocator;
@@ -34,6 +35,7 @@ const floor_reach: f32 = 34;
 const Rig = struct { blades: usize, keep: f32, fall: f32, reach: f32, widen: f32 };
 
 const rich: Rig = .{ .blades = 1420, .keep = 2.45, .fall = 1.56, .reach = 46, .widen = 0.61 };
+const medium: Rig = .{ .blades = 900, .keep = 2.5, .fall = 1.5, .reach = 40, .widen = 0.72 };
 const lean: Rig = .{ .blades = 520, .keep = 2.6, .fall = 1.42, .reach = 30, .widen = 0.78 };
 
 var rig: Rig = rich;
@@ -641,7 +643,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     }
 
     if (vbo == 0) {
-        rig = if (strain.weak) lean else rich;
+        rig = if (strain.weak) lean else if (settings.map_detail < settings.max_map_detail) medium else rich;
         tune();
         if (!bigground.active()) pave();
         vbo = rlgl.rlLoadVertexBuffer(null, ring * ring * per_tile * 64, true);

@@ -6,17 +6,18 @@ const assets = @import("assets.zig");
 const glproc = @import("glproc.zig");
 const gfx = @import("gfx.zig");
 const models_mod = @import("models.zig");
+const settings = @import("settings.zig");
 
 const Vec3 = shared.math.Vec3;
 
-pub const levels = 5;
-const side = 3584;
+pub const levels = 7;
+var side: i32 = 3584;
 const unit: c_int = 22;
 const array: c_uint = 0x8C1A;
-const finest: f32 = 0.0024;
+var finest: f32 = 0.0024;
 const pixel: f32 = 0.00178;
 const stride = 32;
-const half: i32 = side / 2;
+var half: i32 = 1792;
 const refill: i64 = 240 * 1024;
 const top: f32 = 600;
 
@@ -172,10 +173,10 @@ pub fn send(sh: rl.Shader) void {
 
     if (at < 0) return;
 
-    const whole: f32 = half - stride * 4;
+    const whole: f32 = @floatFromInt(half - stride * 4);
     var centres: [levels][4]f32 = undefined;
     var first: f32 = levels;
-    var room: f32 = half;
+    var room: f32 = @floatFromInt(half);
     var near: f32 = 1e6;
 
     for (0..levels) |i| {
@@ -198,7 +199,7 @@ pub fn send(sh: rl.Shader) void {
     for (&centres, 0..) |*c, k| {
         const t = texel(k);
 
-        c.* = .{ seen.x, seen.z, (room - 8) * t, 1 / (side * t) };
+        c.* = .{ seen.x, seen.z, (room - 8) * t, 1 / (@as(f32, @floatFromInt(side)) * t) };
     }
 
     if (first >= levels) centres[0][2] = 1e-6;
@@ -232,7 +233,7 @@ fn paint(r: *gfx.Renderer, k: usize, rect: Rect) void {
 
 fn tile(r: *gfx.Renderer, k: usize, at: [2]i32, rect: Rect) void {
     const t = texel(k);
-    const wide = t * side;
+    const wide = t * @as(f32, @floatFromInt(side));
     const x = @as(f32, @floatFromInt(at[0])) * wide;
     const z = @as(f32, @floatFromInt(at[1])) * wide;
 
@@ -271,12 +272,25 @@ fn snap(v: f32, t: f32) i32 {
     return @as(i32, @intFromFloat(@round(v / (t * stride)))) * stride;
 }
 
+fn suit(fine: bool) void {
+    const want: i32 = if (fine) 3584 else 2560;
+
+    if (side == want) return;
+
+    release();
+    side = want;
+    half = @divExact(want, 2);
+    finest = if (fine) 0.0024 else 0.00336;
+}
+
 pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
     if (!wanted() or !r.canPage()) {
         usable = false;
 
         return;
     }
+
+    suit(settings.map_detail >= settings.max_map_detail);
 
     if (!make()) return;
 
@@ -326,7 +340,8 @@ pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
         if (usable and !l.full) {
             close = @divFloor(close, stride) * stride;
 
-            const grow: i32 = @intCast(@max(@divFloor(@divFloor(refill, @max(close, stride * 4) * 8), stride), 1) * stride);
+            const ahead: i64 = @as(i64, @intFromFloat(@ceil(pace / (t * stride)))) * stride;
+            const grow: i32 = @intCast(@max(@divFloor(@divFloor(refill, @max(close, stride * 4) * 8), stride), 1) * stride + ahead);
             const h = close + grow;
 
             goal = (Rect{ .x0 = @min(kept.x0, at[0] - h), .y0 = @min(kept.y0, at[1] - h), .x1 = @max(kept.x1, at[0] + h), .y1 = @max(kept.y1, at[1] + h) }).within(window);

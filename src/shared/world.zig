@@ -1007,6 +1007,68 @@ pub fn reset(gpa: std.mem.Allocator) void {
     floor.reset(gpa);
 }
 
+fn misplaced(pl: Placement) bool {
+    const info = props.info(pl.kind);
+    const steepest: f32 = switch (terrain.current) {
+        .battle_island, .battle_volcano => 0.74,
+        .forest_race, .desert_race, .neon_race => 0.78,
+        else => 0.82,
+    };
+
+    if (info.group == .tree) return terrain.normal(pl.pos.x, pl.pos.z).y < steepest;
+    if (info.group != .rock and info.group != .ground and info.group != .bush) return false;
+
+    const top = pl.pos.y + info.max[1] * pl.scale;
+
+    if (terrain.height(pl.pos.x, pl.pos.z) - top < 0.02) return false;
+
+    const c = @cos(pl.yaw) * pl.scale;
+    const s = @sin(pl.yaw) * pl.scale;
+
+    for (0..5) |i| for (0..5) |j| {
+        const x = info.min[0] + (info.max[0] - info.min[0]) * @as(f32, @floatFromInt(i)) / 4;
+        const z = info.min[2] + (info.max[2] - info.min[2]) * @as(f32, @floatFromInt(j)) / 4;
+
+        if (terrain.height(pl.pos.x + x * c + z * s, pl.pos.z - x * s + z * c) - top < 0.02) return false;
+    };
+
+    return true;
+}
+
+fn tidy(b: *Builder) void {
+    for ([_]*std.ArrayList(Placement){ &b.placed, &b.scenery }) |list| {
+        var kept: usize = 0;
+
+        for (list.items) |pl| {
+            if (misplaced(pl)) {
+                unblock(b, pl.pos);
+
+                continue;
+            }
+
+            list.items[kept] = pl;
+            kept += 1;
+        }
+
+        list.items.len = kept;
+    }
+}
+
+fn unblock(b: *Builder, pos: Vec3) void {
+    for (b.solids.items, 0..) |piece, i| {
+        const at = switch (piece.shape) {
+            .cylinder => |c| c.base,
+            else => continue,
+        };
+
+        if (@abs(at.x - pos.x) > 0.01 or @abs(at.z - pos.z) > 0.01) continue;
+
+        _ = b.solids.orderedRemove(i);
+
+        return;
+    }
+}
+
 pub fn build(gpa: std.mem.Allocator) void {
     var b: Builder = .{ .gpa = gpa };
 
@@ -1029,6 +1091,8 @@ pub fn build(gpa: std.mem.Allocator) void {
     }
 
     walls(&b);
+
+    tidy(&b);
 
     placements = b.placed.toOwnedSlice(gpa) catch &.{};
     scenery = b.scenery.toOwnedSlice(gpa) catch &.{};

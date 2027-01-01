@@ -7,7 +7,7 @@ const shared = @import("shared");
 pub const Preset = enum { low, medium, high, custom };
 
 const tuning_level: u8 = 3;
-const max_map_detail: u8 = map_detail_names.len - 1;
+pub const max_map_detail: u8 = map_detail_names.len - 1;
 const initial_map_detail: u8 = if (assets.mobile) 0 else max_map_detail;
 
 pub var environment: u8 = 0;
@@ -148,7 +148,7 @@ pub fn applyPreset(p: Preset) void {
             .custom => unreachable,
         };
         surface_detail = p != .low;
-        msaa = p != .low;
+        msaa = p == .high;
     }
 
     switch (p) {
@@ -473,7 +473,7 @@ pub fn load() void {
         // Custom. Retain an explicit opt-out on existing Medium/High installs.
         const aa = msaa;
         applyPreset(preset);
-        if (preset != .low) msaa = aa;
+        if (preset == .high) msaa = aa;
     } else if (preset != .custom) soft_shadows = preset == .high;
     environment = @backingInt(shared.environment.Id.fromByte(environment));
     if (tuning < tuning_level) retune();

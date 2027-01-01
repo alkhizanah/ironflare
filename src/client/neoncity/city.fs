@@ -367,7 +367,9 @@ void main() {
         float peak = max(glint.r, max(glint.g, glint.b));
 
         film *= 0.13 + 0.95 * filmDepth;
-        seen = trace(world + flatN * 0.12, m, spread) * mix(0.43, 0.64, pool);
+        float share = film * (0.065 + 1.55 * graze) * gain.z;
+
+        seen = share > 0.02 * thrift ? trace(world + flatN * 0.12, m, spread) * mix(0.43, 0.64, pool) : skyLow * 0.1;
         seen += glint * mix(1.18, 0.65, pool) / (1.0 + 0.34 * peak);
 #else
         // On tile GPUs, take two radiance samples along the ground

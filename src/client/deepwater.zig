@@ -51,6 +51,52 @@ var picked: [2]?usize = .{ null, null };
 var refused = false;
 var fresh = false;
 
+const unseen_limit = 8;
+
+var queries: [3]c_uint = @splat(0);
+var asked: [3]bool = @splat(false);
+var turn: usize = 0;
+var watching = false;
+var unseen: u32 = 0;
+
+fn learn() void {
+    for (&queries, &asked) |id, *waiting| {
+        if (!waiting.*) continue;
+
+        var ready: c_uint = 0;
+        var seen: c_uint = 0;
+
+        glproc.getQueryObjectuiv(id, 0x8867, &ready);
+
+        if (ready == 0) continue;
+
+        glproc.getQueryObjectuiv(id, 0x8866, &seen);
+        waiting.* = false;
+        unseen = if (seen != 0) 0 else unseen + 1;
+    }
+}
+
+pub fn watch() void {
+    if (!strain.modest) return;
+    if (queries[0] == 0) glproc.genQueries(queries.len, &queries);
+
+    learn();
+
+    if (asked[turn]) return;
+
+    glproc.beginQuery(0x8C2F, queries[turn]);
+    watching = true;
+}
+
+pub fn rest() void {
+    if (!watching) return;
+
+    glproc.endQuery(0x8C2F);
+    asked[turn] = true;
+    turn = (turn + 1) % queries.len;
+    watching = false;
+}
+
 pub fn on() bool {
     return !assets.mobile and !strain.weak and shared.terrain.sea() != null;
 }
@@ -144,6 +190,7 @@ pub fn capture() void {
     fresh = false;
 
     if (!on() or refused or !inView()) return;
+    if (strain.modest and unseen >= unseen_limit) return;
 
     rlgl.rlDrawRenderBatchActive();
 

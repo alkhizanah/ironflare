@@ -48,6 +48,8 @@ const level_count = grove_level + 1;
 const Slot = struct {
     model: ?rl.Model = null,
     lod: ?rl.Model = null,
+    lighter: [8]bool = @splat(false),
+    taut: bool = false,
     distant: ?rl.Model = null,
     grove: ?rl.Model = null,
     borrowed_grove: bool = false,
@@ -497,6 +499,7 @@ pub var lod_tolerance: f32 = 1;
 pub var far_tolerance: f32 = 8;
 pub var chain_min_pixels: f32 = if (assets.mobile) 24 else 8;
 pub var lod_ref = false;
+var light_far = !assets.mobile;
 const forest_tree_lod_start: f32 = 0.45;
 pub const default_race_foliage_lod: f32 = 2.4;
 pub const default_race_detail_radius: f32 = 8;
@@ -1285,13 +1288,15 @@ fn farDistance(slot: *const Slot) f32 {
 }
 
 fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
-    if (lod_ref) return 0;
+    if (lod_ref or (slot.taut and !settings.msaa)) return 0;
 
     const bias = raceFoliageScale(slot);
     const near_band = bias > 1 and flat < race_detail_radius;
     const far_at = if (near_band) lod_from * bias else lod_from;
 
-    if ((!slot.chain or slot.impostor_pixels > 0) and flat >= far_at) return far_level;
+    const far = (!slot.chain or slot.impostor_pixels > 0) and flat >= far_at;
+
+    if (far and !slot.lighter[0]) return far_level;
 
     const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat) * closer(slot) * (if (near_band) @as(f32, 1) else bias);
     const forest_race_foliage = assets.mobile and shared.terrain.current == .forest_race and slot.leafy and slot.impostor_pixels > 0;
@@ -1300,6 +1305,8 @@ fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32, scale: f32) usize {
     for (slot.steps[0..steps_allowed], slot.step_err[0..steps_allowed], 0..) |step, err, k| {
         if (step != 0 and err * scale <= allowed) level = k + 1;
     }
+
+    if (far and (level == 0 or !slot.lighter[level])) return far_level;
 
     return level;
 }
@@ -1372,6 +1379,7 @@ fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
         const detail = nearDetail();
 
         if (denseStem(buf, dir, plain)) |dense| return dense;
+        if (roundSpan(plain)) |span| return span;
         if (paintedStem(buf, dir, plain)) |painted| return painted;
 
         if (detail > 0 and shared.terrain.current == .battle_volcano) {
@@ -1392,6 +1400,16 @@ fn modelStem(buf: []u8, dir: []const u8, name: []const u8) ?[]const u8 {
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, dense }, 0) catch return plain;
 
     return if (assets.exists(path)) dense else plain;
+}
+
+fn roundSpan(plain: []const u8) ?[]const u8 {
+    if (assets.mobile or std.c.getenv("DF_PHONEMODELS") != null) return null;
+
+    inline for (.{ "japan/span", "japan/longspan" }) |name| {
+        if (std.mem.eql(u8, plain, name)) return name ++ ".hd.lod";
+    }
+
+    return null;
 }
 
 fn authored(gpa: std.mem.Allocator, dir: []const u8, stem: []const u8) ?[]occlude.Box {
@@ -1613,7 +1631,7 @@ fn dressing() []const world.Placement {
 var load_counts: [kind_count]usize = @splat(0);
 var load_next: usize = 0;
 
-const solid_tris = 2500;
+const solid_tris = 8000;
 
 pub const Props = struct {
     slots: [kind_count]Slot = @splat(.{}),
@@ -1685,6 +1703,7 @@ pub const Props = struct {
         if (std.c.getenv("DF_FTOL")) |t| far_tolerance = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch far_tolerance;
 
         lod_ref = std.c.getenv("DF_LODREF") != null;
+        light_far = !assets.mobile;
 
         if (std.c.getenv("DF_MINPX")) |t| chain_min_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch chain_min_pixels;
 
@@ -1735,6 +1754,15 @@ pub const Props = struct {
 
         const info = props.info(@fromBackingInt(@intCast(i)));
         const file = info.file;
+
+        slot.taut = !assets.mobile and streetCable(file);
+
+        if (slot.taut and std.mem.indexOf(u8, path, ".ph.") != null) mesh.smoothModel(model, 180);
+
+        if (slot.taut and std.mem.indexOf(u8, path, ".hd.lod.") != null) {
+            for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 34, .g = 35, .b = 38, .a = 255 };
+        }
+
         var own: ?[]occlude.Box = null;
         var ao = propao.source(model, path);
 
@@ -1784,6 +1812,14 @@ pub const Props = struct {
                     widen(&bounds[i], far_level, lod);
                     mesh.dropCpu(lod);
                     slot.lod = lod;
+
+                    if (light_far and !slot.leafy and slot.impostor_pixels == 0) {
+                        for (slot.steps, 0..) |step, k| {
+                            if (step != 0 and modelTris(step_pool[step - 1]) <= modelTris(lod)) slot.lighter[k + 1] = true;
+                        }
+
+                        slot.lighter[0] = std.mem.indexOfScalar(bool, slot.lighter[1..], true) != null;
+                    }
 
                     // A transition may borrow a cheaper mesh only if that mesh
                     // plus the billboard fits the original single-mesh budget.
@@ -2860,7 +2896,7 @@ pub const Props = struct {
             const model = slot.model orelse continue;
             const m = levelModel(slot, model, b.level) orelse continue;
 
-            if (modelTris(m) > solid_tris) continue;
+            if (slot.taut or modelTris(m) > solid_tris) continue;
 
             const sway: f32 = switch (props.info(@fromBackingInt(@intCast(b.kind))).group) {
                 .tree => 1.0,
@@ -2896,6 +2932,7 @@ pub const Props = struct {
     }
 
     fn drawBatchColors(p: *Props, r: *gfx.Renderer, list: []const Batch, vbo: c_uint, early: bool, filter: gfx.Renderer.PropSurface) void {
+        const cable: f32 = if (assets.mobile or r.fx.samples > 1) 0 else -0.95 * gfx.pixelAngle() / r.render_scale;
         const audit = if (assets.mobile or filter == .cutout) null else @import("walkcam.zig").stillCapture();
         var last: usize = kind_count;
         var last_sway: f32 = -1;
@@ -2915,7 +2952,7 @@ pub const Props = struct {
                 last = b.kind;
                 // Different models often share all three uniforms. The
                 // prepass pins wind time across both colour passes.
-                const sway: f32 = switch (info.group) {
+                const sway: f32 = if (streetCable(info.file)) cable else switch (info.group) {
                     .tree => 1.0,
                     .bush => 0.8,
                     .ground => 0.6,

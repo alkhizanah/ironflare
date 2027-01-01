@@ -12,6 +12,8 @@ out mediump vec3 normal;
 out mediump vec4 tint;
 flat out mediump float layer;
 
+invariant gl_Position;
+
 void main() {
     vec3 p = spot + shift;
 

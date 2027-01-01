@@ -92,6 +92,7 @@ var pools_tex: gl.Id = 0;
 var fine_tex: [2]gl.Id = .{ 0, 0 };
 var city: Program = .{};
 var pond: Program = .{};
+var outline: Program = .{};
 var heavens: Program = .{};
 var water: Part = .{};
 var dome: Part = .{};
@@ -101,6 +102,8 @@ var halo: Part = .{};
 var walls: std.ArrayList(occlude.Box) = .empty;
 pub var drawn: u32 = 0;
 pub var triangles: u64 = 0;
+
+extern fn glColorMask(r: u8, g: u8, b: u8, a: u8) callconv(.c) void;
 
 pub fn active() bool {
     return shared.terrain.current == .neon;
@@ -487,6 +490,11 @@ fn build(vs: []const u8, fs: []const u8) Program {
 }
 
 fn compile() void {
+    if (!phone) {
+        outline = .{ .id = gl.program(&.{@embedFile("neoncity/city.vs")}, &.{"void main() {}\n"}) };
+        inline for (fields, 0..) |f, i| outline.at[i] = gl.locate(outline.id, f);
+    }
+
     city = build(@embedFile("neoncity/city.vs"), @embedFile("neoncity/city.fs"));
     pond = build(@embedFile("neoncity/water.vs"), @embedFile("neoncity/water.fs"));
     heavens = build(@embedFile("neoncity/sky.vs"), @embedFile("neoncity/sky.fs"));
@@ -629,7 +637,7 @@ pub fn unload() void {
     gpa.free(volume);
     volume = &.{};
 
-    for ([_]*Program{ &city, &pond, &heavens }) |p| {
+    for ([_]*Program{ &city, &pond, &heavens, &outline }) |p| {
         gl.dropProgram(&p.id);
         p.* = .{};
     }
@@ -875,9 +883,32 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     }
 
     std.mem.sort(Entry, order[0..n], {}, Entry.less);
+    const close: f32 = if (!phone and strain.weak) 12 else near_reach;
+    const middle: f32 = if (phone) 21 else 47;
+
+    if (!phone and outline.id != 0) {
+        gl.use(outline.id);
+        gl.setMatrix(outline.spot("mvp"), &matrix());
+        set3(outline.spot("shift"), .{ 0, 0, 0 });
+        glColorMask(0, 0, 0, 0);
+
+        for (order[0..n]) |o| {
+            const b = blocks[o.index];
+
+            emit(if (o.gap < close) b.near else if (o.gap < middle) b.mid else b.far);
+        }
+
+        glColorMask(1, 1, 1, 1);
+    }
+
     lay(&city, r, eye, .{ 0, 0, 0 });
 
     if (!phone) {
+        const thrift: f32 = if (strain.modest) 1 else 0;
+        const at_thrift = gl.locate(city.id, "thrift");
+
+        if (at_thrift >= 0) rlgl.rlSetUniform(at_thrift, &thrift, rl.SHADER_UNIFORM_FLOAT, 1);
+
         const m = matrix();
         const room: usize = if (strain.weak) 8 else streak.most;
         const rows = streak.gather(eye, .{ m[3], m[7], m[11], m[15] }, @min(rl.GetFrameTime(), 0.1), 3.3, room);
@@ -889,9 +920,6 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
     if (!phone) gl.bind(Slot.store, gl.flat, store_tex);
     textures(true);
-
-    const close: f32 = if (!phone and strain.weak) 12 else near_reach;
-    const middle: f32 = if (phone) 21 else 47;
 
     for (order[0..n]) |o| {
         const b = blocks[o.index];

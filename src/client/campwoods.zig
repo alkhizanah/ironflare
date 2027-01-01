@@ -71,12 +71,35 @@ pub fn settle(x: f32, z: f32, scale: f32) ?[2]f32 {
     return null;
 }
 
+fn cliff(x: f32, z: f32, scale: f32) bool {
+    if (terrain.normal(x, z).y < 0.82) return true;
+
+    const h = terrain.height(x, z);
+    const r = 1.7 * scale;
+
+    for ([_][2]f32{ .{ 1, 0 }, .{ 0, 1 }, .{ -1, 0 }, .{ 0, -1 } }) |d| {
+        if (@abs(terrain.height(x + d[0] * r, z + d[1] * r) - h) > 1.5 * scale) return true;
+    }
+
+    return false;
+}
+
 pub fn gather(gpa: std.mem.Allocator) []Plant {
     var g: Grower = .{ .gpa = gpa };
 
     g.elders();
     g.belt();
     g.saplings();
+    var kept: usize = 0;
+
+    for (g.list.items) |tree| {
+        if (cliff(tree.x, tree.z, tree.scale)) continue;
+
+        g.list.items[kept] = tree;
+        kept += 1;
+    }
+
+    g.list.items.len = kept;
     g.hills();
 
     return g.list.toOwnedSlice(gpa) catch &.{};
