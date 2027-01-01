@@ -21,6 +21,8 @@ const none = std.math.maxInt(usize);
 const stance_feet = [2]Vec3{ .{ .x = 0.125, .z = 0.225 }, .{ .x = -0.14, .z = -0.25 } };
 const drag: f32 = 0.4;
 const stance_toes = [2]f32{ 0.078, -0.49 };
+const rest_feet = [2]Vec3{ .{ .x = 0.118, .z = 0.03 }, .{ .x = -0.118, .z = -0.03 } };
+const rest_toes = [2]f32{ 0.2, -0.26 };
 const sole: f32 = 0.17;
 const win_wait: f32 = 0.4;
 const torso: f32 = 0.16;
@@ -1009,6 +1011,27 @@ fn alive(s: *Slot, v: swordmode.View, speed: f32, flow: f32) void {
     if (v.kit == .shield) ride.turn(sk, joints, sk.arms[0].root, spin(.{ .x = 1 }, (0.035 * @sin(t * 2.2 - 1.3)) * w));
 }
 
+fn airborne(f: *const Foot) f32 {
+    return if (f.t < 1) @sin(std.math.pi * f.t) else 0;
+}
+
+fn sunk(s: *const Slot, hip: Vec3) f32 {
+    const long = body.leg * 0.99;
+    var low: f32 = -0.16;
+
+    for (&s.feet, body.sk.legs) |*f, leg| {
+        const at = inside(s, f.at);
+        const dx = at.x - hip.x;
+        const dz = at.z - hip.z;
+        const reach = @sqrt(@max(0.05, long * long - dx * dx - dz * dz));
+        const root = hip.y + vec(s.joints[leg.root].translation).y - vec(s.joints[body.sk.hips].translation).y;
+
+        low = @max(low, root - reach - body.bind[leg.end].translation.y - airborne(f) * 0.06);
+    }
+
+    return @min(low, 0.4);
+}
+
 fn weigh(s: *Slot, v: swordmode.View, waits: bool, flow: f32) void {
     const joints = s.joints[0..body.total];
     const sk = &body.sk;
@@ -1072,14 +1095,21 @@ fn weigh(s: *Slot, v: swordmode.View, waits: bool, flow: f32) void {
     s.tall = toward(s.tall, if (v.act == .win) 1 else 0, if (v.act == .win) 4 else 12, flow);
     s.low = s.ready * (crouch * (1 - 0.8 * s.tall) + 0.03 * pace - 0.036 * s.gait.y * pace) + dip * gives;
 
-    var by: Vec3 = .{ .x = s.gait.x * 0.034 * pace * s.ready, .y = -s.low };
+    var by: Vec3 = .{ .x = s.gait.x * 0.034 * pace * s.ready };
 
     if (s.tall > 0.01) {
-        const mid = inside(s, s.feet[0].at.lerp(s.feet[1].at, 0.5)).sub(vec(joints[sk.hips].translation));
+        const hip = vec(joints[sk.hips].translation);
+        const mid = inside(s, s.feet[0].at.lerp(s.feet[1].at, 0.5 + 0.2 * (airborne(&s.feet[0]) - airborne(&s.feet[1])))).sub(hip);
 
         by.x += mid.x * 0.85 * s.tall;
         by.z += mid.z * 0.85 * s.tall;
+
+        const due = sunk(s, hip.add(by));
+
+        s.low = if (due > s.low) std.math.lerp(s.low, due, smooth(s.tall * 3)) else std.math.lerp(s.low, due, smooth(s.tall));
     }
+
+    by.y = -s.low;
 
     for (joints) |*j| j.translation = xyz(vec(j.translation).add(by));
 
@@ -1153,13 +1183,15 @@ fn footwork(s: *Slot, v: swordmode.View, flow: f32, speed: f32, on: bool, switch
 
     const pace = clamp01(speed / 3.3);
     const near = clamp01(speed / 1.6);
-    const span = 0.24 - 0.045 * near;
+    const won = v.act == .win;
+    const span: f32 = if (won) 0.36 else 0.24 - 0.045 * near;
     const travel: Vec3 = .{ .x = s.vel.x, .z = s.vel.z };
     var late: [2]f32 = undefined;
 
     for (&s.feet, stance_feet, stance_toes, &late) |*f, home, toe, *over| {
-        const rest = place(s.pos, v.yaw + s.hips, home.add(s.shuffle).scale(scale * (1 - 0.5 * near) * (1 - 0.3 * s.tall)));
-        const facing = v.yaw + s.hips + toe * (1 - 0.5 * near);
+        const side: usize = if (toe > 0) 0 else 1;
+        const rest = if (won) place(s.pos, v.yaw, rest_feet[side].scale(scale)) else place(s.pos, v.yaw + s.hips, home.add(s.shuffle).scale(scale * (1 - 0.5 * near)));
+        const facing = if (won) v.yaw + rest_toes[side] else v.yaw + s.hips + toe * (1 - 0.5 * near);
 
         f.rest += flow;
 
@@ -1183,7 +1215,7 @@ fn footwork(s: *Slot, v: swordmode.View, flow: f32, speed: f32, on: bool, switch
 
         const lag: Vec3 = .{ .x = f.at.x - rest.x, .z = f.at.z - rest.z };
 
-        if (lag.length() > drag) {
+        if (lag.length() > drag and !won) {
             const held_at = rest.add(lag.scale(drag / lag.length()));
 
             f.at.x = held_at.x;
@@ -1216,7 +1248,7 @@ fn footwork(s: *Slot, v: swordmode.View, flow: f32, speed: f32, on: bool, switch
     const f = &s.feet[first];
     const other = &s.feet[1 - first];
 
-    if (other.t < 0.92 and late[first] < 1.7) return;
+    if (other.t < (if (won) @as(f32, 1) else 0.92) and (won or late[first] < 1.7)) return;
 
     f.from = f.at;
     f.from_yaw = f.yaw;
@@ -1353,7 +1385,7 @@ fn legs(s: *Slot, v: swordmode.View, pose: *const clips.Pose, flow: f32) void {
             ankle = ankle.lerp(at, w);
             ankle.y += hop;
             turn = clips.between(turn, settle.mul(spin(.{ .y = 1 }, yaw), settle.mul(spin(.{ .x = 1 }, heel), bind.rotation)), f.sole);
-            knee = knee.lerp(.{ .x = @sin(yaw * 0.6) + (if (i == 0) @as(f32, 0.02) else -0.02), .y = 0.15, .z = @cos(yaw * 0.6) }, f.sole * 0.65);
+            knee = knee.lerp(.{ .x = 0.6 * @sin(yaw) + (if (i == 0) @as(f32, 0.02) else -0.02), .y = 0.15, .z = 0.6 + 0.4 * @cos(yaw) }, f.sole * 0.65);
         }
 
         const strain = clamp01(f.slip.flatLength() / 0.15) * (1 - w);

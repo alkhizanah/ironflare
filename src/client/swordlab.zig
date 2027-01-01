@@ -20,6 +20,7 @@ const chest = 3;
 const head = 5;
 const ankles = [2]usize{ 12, 20 };
 const toes = [2]usize{ 13, 21 };
+const knees = [2]usize{ 11, 19 };
 
 pub const Frame = struct {
     joints: [clips.count]Vec3,
@@ -128,6 +129,19 @@ fn way(slot: u8, bone: usize) f32 {
     return std.math.atan2(front.x, front.z);
 }
 
+fn kneeling(f: *const Frame) f32 {
+    const ahead: Vec3 = .{ .x = @sin(f.yaw), .z = @cos(f.yaw) };
+    var least: f32 = 9;
+
+    for (knees, ankles) |knee, ankle| {
+        const leg = f.joints[knee - 1].lerp(f.joints[ankle], 0.5);
+
+        least = @min(least, f.joints[knee].sub(leg).dot(ahead));
+    }
+
+    return least;
+}
+
 fn shot(slot: u8) Frame {
     const at = swordanim.stand(slot);
     const feet = swordanim.feet(slot).?;
@@ -138,7 +152,7 @@ fn shot(slot: u8) Frame {
     return f;
 }
 
-pub const Tilt = struct { lean: f32, spine: f32, low: f32, wide: f32, toe: f32 = 0 };
+pub const Tilt = struct { lean: f32, spine: f32, low: f32, wide: f32, toe: f32 = 0, knee: f32 = 9, apart: f32 = 9 };
 
 pub fn tilt(f: *const Frame) Tilt {
     const a = f.joints[ankles[0]];
@@ -445,6 +459,8 @@ test "sword contact: the winner of a round stands upright on both feet" {
                     try r.frames.append(gpa, f);
 
                     if (i > 300 and i < 430) {
+                        steady.apart = @min(steady.apart, f.joints[ankles[0]].sub(f.joints[ankles[1]]).dot(.{ .x = @cos(f.yaw), .z = -@sin(f.yaw) }));
+                        steady.knee = @min(steady.knee, kneeling(&f));
                         steady.lean = @max(steady.lean, t.lean);
                         steady.spine = @max(steady.spine, t.spine);
                         steady.low = @min(steady.low, t.low);
@@ -455,13 +471,13 @@ test "sword contact: the winner of a round stands upright on both feet" {
                     }
 
                     if (only) |want| {
-                        if ((std.fmt.parseInt(usize, std.mem.sliceTo(want, 0), 10) catch 99) == tone and winner == 0 and i % 6 == 0) std.debug.print("{d:>4} {s:<8} lean {d:.1} spine {d:.1} low {d:.3} wide {d:.3} L {d:.3} R {d:.3}\n", .{ i, @tagName(f.act), t.lean, t.spine, t.low, t.wide, f.joints[toes[0]].y - f.pos.y, f.joints[toes[1]].y - f.pos.y });
+                        if ((std.fmt.parseInt(usize, std.mem.sliceTo(want, 0), 10) catch 99) == tone and winner == 0 and i % 6 == 0) std.debug.print("{d:>4} {s:<8} knee {d:.3} lean {d:.1} spine {d:.1} low {d:.3} wide {d:.3} L {d:.3} R {d:.3}\n", .{ i, @tagName(f.act), kneeling(&f), t.lean, t.spine, t.low, t.wide, f.joints[toes[0]].y - f.pos.y, f.joints[toes[1]].y - f.pos.y });
                     }
                 }
 
                 const sum = measure(r.frames.items[240..], swordmode.match.arena.at.y, swordanim.toeRest());
 
-                if (only != null) std.debug.print("{s:<7} {s:<8} winner {d}: hips off feet {d:>5.1} deg, spine {d:>5.1} deg, hip height {d:.2}, feet apart {d:.2}, worst {d:.0} at {d}\n", .{ @tagName(kit), @tagName(swordmode.toneOf(hero)), winner, steady.lean, steady.spine, steady.low, steady.wide, sum.worst, sum.at + 240 });
+                if (only != null) std.debug.print("{s:<7} {s:<8} winner {d}: hips off feet {d:>5.1} deg, spine {d:>5.1} deg, hip height {d:.2}, feet apart {d:.2}, side by side {d:.2}, knee {d:.3}, worst {d:.0} at {d}\n", .{ @tagName(kit), @tagName(swordmode.toneOf(hero)), winner, steady.lean, steady.spine, steady.low, steady.wide, steady.apart, steady.knee, sum.worst, sum.at + 240 });
 
                 errdefer std.debug.print("{s} tone {d} winner {d}: lean {d:.1}, spine {d:.1}, low {d:.2}, wide {d:.2}, toe {d:.3}\n", .{ @tagName(kit), tone, winner, steady.lean, steady.spine, steady.low, steady.wide, steady.toe });
 
@@ -470,6 +486,8 @@ test "sword contact: the winner of a round stands upright on both feet" {
                 try std.testing.expect(steady.low > 0.52);
                 try std.testing.expect(steady.wide < 0.52);
                 try std.testing.expect(steady.toe < 0.03);
+                try std.testing.expect(steady.apart > 0.1);
+                try std.testing.expect(steady.knee > 0);
             }
         }
     }
