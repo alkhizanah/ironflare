@@ -11,7 +11,9 @@ const Player = move.Player;
 const Input = move.Input;
 const dt = move.dt;
 const speed = 7.0;
-const limit = speed + 1.7;
+pub const sprint_speed = 8.8;
+const slide_gain = 1.7;
+const limit = speed + slide_gain;
 const jump_speed = 5.3;
 const pull_duration = 0.32;
 const window = 0.4;
@@ -180,7 +182,7 @@ fn accelerate(p: *Player, dir: Vec, cap: f32, amount: f32) void {
     const room = cap - v.dot(dir);
     if (room <= 0) return;
     const next = v.add(dir.scale(@min(room, amount)));
-    const max_speed = @max(limit, v.length());
+    const max_speed = @max(limit, cap, v.length());
     horizontal(p, next.scale(@min(1, max_speed / @max(0.0001, next.length()))));
 }
 
@@ -258,6 +260,8 @@ fn redirect(p: *Player, q: *const Taps, first: u8) void {
 fn ground(p: *Player, input: Input, wish: Vec, landed: bool, jump: bool) void {
     const s = &p.parkour;
     const top = speed * move.backing(input);
+    const sprinting = input.sprint and input.forward > 0.3 and !input.aiming;
+    const fastest: f32 = if (sprinting) sprint_speed + slide_gain else limit;
     var pace = p.vel.flatLength();
     const threshold: f32 = if (landed) speed * 0.46 else top * 0.90;
     if (landed and p.low and s.contact.dot(s.contact) == 0 and pace < threshold and s.takeoff >= threshold and wish.length() > 0) {
@@ -273,7 +277,7 @@ fn ground(p: *Player, input: Input, wish: Vec, landed: bool, jump: bool) void {
     if (!already and p.slide and !s.boost_used) {
         s.boost_used = true;
         if (p.slide_wait <= 0 and (landed or s.crouch_age < 0.32)) {
-            horizontal(p, flat(p.vel).scale(1 + std.math.clamp(limit - pace, 0, 1.7) / pace));
+            horizontal(p, flat(p.vel).scale(1 + std.math.clamp(fastest - pace, 0, slide_gain) / pace));
             p.slide_wait = 1.15;
         }
     }
@@ -290,7 +294,7 @@ fn ground(p: *Player, input: Input, wish: Vec, landed: bool, jump: bool) void {
         accelerate(p, wish, 2, 3 * dt);
         return;
     }
-    const base: f32 = if (p.low) 2.6 else if (input.aiming or input.walk) 4.6 else speed;
+    const base: f32 = if (p.low) 2.6 else if (input.aiming or input.walk) 4.6 else if (sprinting) sprint_speed else speed;
     const target = base * move.backing(input) * @min(1, wish.length());
     horizontal(p, flat(p.vel).scale(@max(0, 1 - @max(2, pace) * 6 * dt / @max(0.001, pace))));
     accelerate(p, wish.normalize(), target, target * 14 * dt);

@@ -1672,7 +1672,6 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
 
     frame.text(theme.bold, controlHeading(), area.x + 10 * s, area.y + 12 * s, 14 * s, area.width, kit.muted);
 
-    const parkour = g.parkourEnabled();
     for (listed, 0..) |b, i| {
         const col = i % cols;
         const row = i / cols;
@@ -1684,8 +1683,7 @@ fn pause(g: *const Game, pad: bool, ride: Ride) void {
         if (row % 2 == 0) frame.stripe(cell, s, 1);
 
         cutKey(chip_x, mid, chips[col], s, b.k);
-        const action = if (parkour and (std.mem.eql(u8, b.a, "Run") or std.mem.eql(u8, b.a, "Sprint"))) "Walk" else b.a;
-        frame.text(theme.bold, action, label_x, mid, 16 * s, cell.x + col_w - label_x - 8 * s, kit.cream);
+        frame.text(theme.bold, b.a, label_x, mid, 16 * s, cell.x + col_w - label_x - 8 * s, kit.cream);
     }
 }
 

@@ -1403,6 +1403,36 @@ test "parkour: backing up is slower on foot and never in the air" {
     }
 }
 
+test "parkour: sprint is faster than running, and only forwards" {
+    const course = [_]map.Piece{test_floor};
+    const cases = [_]struct { in: Input, pace: f32 }{
+        .{ .in = .{ .forward = 1 }, .pace = 7 },
+        .{ .in = .{ .forward = 1, .sprint = true }, .pace = parkour.sprint_speed },
+        .{ .in = .{ .forward = 1, .sprint = true, .aiming = true }, .pace = 4.6 },
+        .{ .in = .{ .right = 1, .sprint = true }, .pace = 7 },
+        .{ .in = .{ .forward = -1, .sprint = true }, .pace = 7 * backward_speed },
+    };
+
+    for (cases) |case| {
+        var p = onFloor(0);
+        var in = case.in;
+
+        p.pos.x = 0;
+        in.agile = true;
+        in.traversal = true;
+
+        for (0..90) |_| step(&p, in, &course);
+
+        try std.testing.expectApproxEqAbs(case.pace, p.vel.flatLength(), 0.01);
+
+        if (!case.in.sprint or case.in.forward <= 0 or case.in.aiming) continue;
+
+        in.crouch = true;
+        step(&p, in, &course);
+        try std.testing.expect(p.slide and p.vel.flatLength() > parkour.sprint_speed + 1.4);
+    }
+}
+
 test "parkour: landing slides carry speed, cooldown and held bunny hops respect fatigue" {
     const course = [_]map.Piece{test_floor};
     var p = onFloor(0);
