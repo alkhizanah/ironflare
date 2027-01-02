@@ -313,6 +313,7 @@ pub fn steam(clock: f32) void {
     for (cones, 0..) |c, n| {
         if (!assets.mobile and n == ash) continue;
         const origin = steamOrigin(c, n);
+        const floor = if (n < flow.arms.len) shared.maps.battle_volcano.sea_level else fx.nowhere;
 
         for (0..c.puffs) |i| {
             const seed: f32 = @floatFromInt(n * 17 + i * 5);
@@ -327,7 +328,7 @@ pub fn steam(clock: f32) void {
             };
             const alpha = c.alpha * smooth(0, 0.14, k) * (1 - smooth(0.38, 1, k));
 
-            fx.put(at, c.from + (c.to - c.from) * @sqrt(k), .{}, seed + k * 0.5, .{ c.tint[0], c.tint[1], c.tint[2], alpha }, @fromBackingInt(@as(u8, @intCast((n + i) % 4))), 0, 0.85, 0);
+            fx.putOver(at, c.from + (c.to - c.from) * @sqrt(k), seed + k * 0.5, .{ c.tint[0], c.tint[1], c.tint[2], alpha }, @fromBackingInt(@as(u8, @intCast((n + i) % 4))), 0.85, floor);
         }
     }
 }

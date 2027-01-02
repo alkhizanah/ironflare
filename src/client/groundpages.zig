@@ -272,15 +272,15 @@ fn snap(v: f32, t: f32) i32 {
     return @as(i32, @intFromFloat(@round(v / (t * stride)))) * stride;
 }
 
-fn suit(fine: bool) void {
-    const want: i32 = if (fine) 3584 else 2560;
+fn suit(detail: i32) void {
+    const want: i32 = if (detail >= settings.max_map_detail) 3584 else if (detail > 0) 2560 else 1792;
 
     if (side == want) return;
 
     release();
     side = want;
     half = @divExact(want, 2);
-    finest = if (fine) 0.0024 else 0.00336;
+    finest = 0.0024 * 3584 / @as(f32, @floatFromInt(want));
 }
 
 pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
@@ -290,7 +290,7 @@ pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
         return;
     }
 
-    suit(settings.map_detail >= settings.max_map_detail);
+    suit(@intCast(settings.map_detail));
 
     if (!make()) return;
 

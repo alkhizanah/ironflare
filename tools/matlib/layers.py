@@ -443,16 +443,9 @@ def adobe(base):
 
 
 def corrugated(base):
-    sheet = unit(cloud(191, 5, 4)) * 0.6 + unit(smooth(193, 60, 3)) * 0.25
-    rib = np.sin(U * 12 * 2 * np.pi)
-    lap = 1 - soft(0.004, 0.012, np.minimum(U, 1 - U))
-    screw = np.zeros((N, N))
-    for y in (0.08, 0.92):
-        gx = ((U * 6 - 0.125 + 0.5) % 1 - 0.5) / 6
-        screw += 1 - soft(0.005, 0.009, np.hypot(gx, V - y))
-    x = rib * 1.3 + sheet * 0.5 - runs(193, 48, 1, 0.8) * 0.35 - lap * 0.9 - screw * 0.7
+    import drawn
 
-    return shape(x, 0.5, 0.046)
+    return drawn.corrugated()
 
 
 def strata(base):
@@ -466,10 +459,9 @@ def snow(base):
 
 
 def shingle(base):
-    slate = tile(photo("rock_08", 1.5, 0.05), 1)
-    x, fy = cells(8, 4, 0.5, unit(slate) * 0.75, 221, 0.0045, 1.7)
+    import drawn
 
-    return shape(x - (1 - soft(0, 0.14, fy)) * 1.5, 0.5, 0.082)
+    return drawn.shingle()
 
 
 def canvas(base):
@@ -485,10 +477,9 @@ def rock(base):
 
 
 def cinder(base):
-    face = tile(photo("rough_concrete", 1.2, 0.04), 1) + 0.6 * tile(photo("concrete_wall_006", 2, 0.05), 1)
-    x, fy = cells(6, 3, 0.5, unit(face) * 0.9, 251, 0.0055, 1.0)
+    import drawn
 
-    return shape(x, 0.5, 0.066)
+    return drawn.cinder()
 
 
 def osb(base):
@@ -535,15 +526,9 @@ def stucco(base):
 
 
 def flagstone(base):
-    d1, d2, owner, tone = voronoi(5, 311)
-    face = unit(tile(photo("rock_08", 1.5, 0.08), 1))
-    move = np.random.default_rng(313).integers(0, N, (25, 2))
-    yy, xx = np.mgrid[0:N, 0:N]
-    x = face[(yy + move[owner, 0]) % N, (xx + move[owner, 1]) % N] * 0.7 + (tone - 0.5) * 1.6
-    edge = d2 - d1 - (smooth(315, 48) - 0.5) * 0.04
-    gap = 1 - soft(0.045, 0.085, edge)
+    import drawn
 
-    return shape(x * (1 - gap) - gap * 2.8 + gap * face * 0.4 - np.exp(-np.maximum(edge, 0) / 0.1) * 0.8, 0.5, 0.086)
+    return drawn.flagstone()
 
 
 QUIET = "storey shutter fabric endgrain panel snow canvas barrel shopglass winglass".split()

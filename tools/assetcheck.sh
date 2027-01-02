@@ -146,7 +146,7 @@ def prop(stem, name):
 
         level = 0
         for token in tokens:
-            if token in ("foliage", "mobile"):
+            if token in ("foliage", "mobile", "lean", "exact"):
                 continue
             if token in ("impostor", "distant"):
                 next(tokens, None)
@@ -155,7 +155,7 @@ def prop(stem, name):
                     card = f"{plain}.{token}.glb"
                 model(card, name)
                 continue
-            if token in ("chain", "exact"):
+            if token == "chain":
                 break
 
             level += 1

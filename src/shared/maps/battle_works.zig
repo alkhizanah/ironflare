@@ -186,11 +186,12 @@ pub fn Works(comptime land: type, comptime look: type, comptime houses: type) ty
         }
 
         pub fn sandbags(x0: f32, z0: f32, x1: f32, z1: f32) void {
-            const f = Frame{ .x = 0, .z = 0, .y = @min(land.height(x0, z0), land.height(x1, z1)) };
+            const course: f32 = 0.17;
+            const f = Frame{ .x = 0, .z = 0, .y = @ceil(@min(land.height(x0, z0), land.height(x1, z1)) / course) * course };
 
             parts.owner += 1;
-            f.put(.{ x0, -0.4, z0 }, .{ x1, 0.75, z1 }, .sandbag, look.sack, .{});
-            f.put(.{ x0 + 0.12, 0.75, z0 + 0.12 }, .{ x1 - 0.12, 1.1, z1 - 0.12 }, .sandbag, look.sack, .{});
+            f.put(.{ x0, -0.6, z0 }, .{ x1, course * 4, z1 }, .sandbag, look.sack, .{});
+            f.put(.{ x0 + 0.12, course * 4, z0 + 0.12 }, .{ x1 - 0.12, course * 6, z1 - 0.12 }, .sandbag, look.sack, .{});
         }
 
         pub fn stairs(f: Frame, x: f32, z0: f32, run: f32, wide: f32, high: f32, up_z: bool, mat: Mat, color: [3]f32) void {

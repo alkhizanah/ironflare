@@ -98,7 +98,7 @@ pub fn tint(model: rl.Model, info: props.Info) bool {
             .{ 220, 202, 176 }
         else
             stem,
-        .forest => .{ 147, 142, 141 },
+        .forest => .{ 128, 116, 104 },
         .forest_race => if (std.mem.startsWith(u8, plant, "undergrowth/cogon_"))
             .{ 143, 132, 114 }
         else if (std.mem.startsWith(u8, plant, "undergrowth/hazel_"))
@@ -116,6 +116,7 @@ pub fn tint(model: rl.Model, info: props.Info) bool {
     const root: f32 = if (terrain.current == .desert_race)
         (if (tuft) 0.52 else 0.70)
     else if (tuft) 0.39 else 0.64;
+    const lift: f32 = if (terrain.current == .forest and settings.map_detail < settings.max_map_detail) 153 else 0;
 
     for (model.meshes[0..@intCast(model.meshCount)], 0..) |part, i| {
         if (model.meshMaterial[i] != 2 or part.colors == null or part.vertexCount <= 4) continue;
@@ -134,7 +135,9 @@ pub fn tint(model: rl.Model, info: props.Info) bool {
             const open = std.math.lerp(root, 1, rise);
 
             for (rgb, [3]f32{ 1.08, 1.14, 1.36 }) |*channel, bounce| {
-                const light: f32 = @floatFromInt(channel.*);
+                const painted: f32 = @floatFromInt(channel.*);
+                const dark = 1 - painted / 255;
+                const light = painted + lift * dark * dark * dark;
                 const shade = 1 - light / 255;
 
                 channel.* = @intFromFloat(light * open * (1 + bounce * shade * shade) + 0.5);
@@ -776,6 +779,17 @@ const Grower = struct {
         if (terrain.sea()) |sea| {
             if (sea.offshore(x, z) > 0 and y < sea.level + g.garden.dry) return false;
         }
+
+        if (terrain.current == .forest and size * info.max[1] > 0.7) {
+            const inward = 1 - 3 / @max(@sqrt(x * x + z * z), 3);
+
+            if (y - terrain.height(x * inward, z * inward) > 2.2) return false;
+        }
+
+        const tuft = p.e == .cogon_a or p.e == .straw_a or p.e == .straw_b;
+        const spread = @max(@max(-info.min[0], info.max[0]), @max(-info.min[2], info.max[2]));
+
+        if (racing() and !tuft and terrain.roadDistance(x, z) < 8.64 + size * spread) return false;
 
         const laid = potted(p.e);
 

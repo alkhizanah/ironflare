@@ -665,7 +665,7 @@ const Crags = struct {
 
         const detail = @import("propart.zig").nearDetail();
 
-        if (detail == 0 or @max(@abs(x0 + 14 * t.facet), @abs(z0 + 14 * t.facet)) + 14 * t.facet < t.play * 0.64) return null;
+        if (assets.mobile or @max(@abs(x0 + 14 * t.facet), @abs(z0 + 14 * t.facet)) + 14 * t.facet < t.play * 0.64) return null;
 
         const parts: usize = if (detail > 1) most else 2;
         const side = 28 * parts + 3;
@@ -1972,7 +1972,7 @@ const PoleLine = struct {
 
 fn poleLine(map_tag: shared.terrain.Map) PoleLine {
     return switch (map_tag) {
-        .forest_race => .{ .side = 1, .span = 23, .skip = &.{ .town, .cut, .open }, .wood = if (shared.maps.forest_race.noon) .{ 84, 67, 50 } else .{ 66, 58, 50 } },
+        .forest_race => .{ .side = 1, .span = 23, .skip = &.{ .town, .cut, .open }, .wood = if (shared.maps.forest_race.noon) .{ 70, 64, 57 } else .{ 66, 58, 50 } },
         else => .{},
     };
 }
@@ -2028,7 +2028,7 @@ fn racePole(b: *Builder, route: *const shared.maps.api.Route, i: usize, line: Po
     b.style = .{ .color = .{ 58, 58, 54 }, .layer = 3 };
     b.box(base.add(across.scale(0.17)).add(.{ .y = h - 2.1 }), basis, vec(0.06, 0.05, 0.05));
 
-    if ((i / line.span) % 4 == 1 or !assets.mobile and settings.map_detail == 2 and shared.terrain.current == .forest_race and (i / line.span) % 4 == 3) {
+    if ((i / line.span) % 4 == 1 or !assets.mobile and shared.terrain.current == .forest_race and (i / line.span) % 4 == 3) {
         utility.transformer(b, base.add(across.scale(-0.38)).add(.{ .y = h - 2.15 }), 1.05, 8);
     }
 
@@ -4031,6 +4031,7 @@ fn runRows(g: *GroundGrid, rows: usize, comptime f: fn (*GroundGrid, usize, usiz
 }
 
 pub var fresh_snow = false;
+pub var low_sun = false;
 
 pub fn configureWeather(selected: shared.environment.Id) void {
     shared.maps.forest_race.noon = selected == .midday;
@@ -4038,6 +4039,7 @@ pub fn configureWeather(selected: shared.environment.Id) void {
     shared.maps.forest_race.dawn = selected == .dawn;
     shared.maps.forest_race.night = selected.definition().night > 0;
     fresh_snow = selected == .aurora;
+    low_sun = selected == .golden_hour;
     shared.maps.construction.noon = selected == .midday;
     shared.maps.islands.noon = selected == .midday;
     shared.maps.japan.noon = selected == .midday;

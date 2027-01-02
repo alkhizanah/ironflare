@@ -57,8 +57,8 @@ const slot_count = kind_count * levels;
 const Scan = struct { file: []const u8, first: Kind, count: usize, tint: [3]u8 = @splat(255) };
 
 const scans = [_]Scan{
-    .{ .file = "forest_rocks", .first = .rock_a, .count = 4, .tint = .{ 139, 166, 193 } },
-    .{ .file = "forest_stones", .first = .stone_a, .count = 4, .tint = .{ 163, 174, 181 } },
+    .{ .file = "forest_rocks", .first = .rock_a, .count = 4 },
+    .{ .file = "forest_stones", .first = .stone_a, .count = 4 },
     .{ .file = "forest_log", .first = .log, .count = 1 },
     .{ .file = "forest_branch", .first = .branch, .count = 1 },
     .{ .file = "forest_stump", .first = .stump, .count = 1 },
@@ -69,6 +69,13 @@ const Item = struct { axis: [3]Vec3, at: Vec3, far: f32, detail: f32, radius: f3
 const Bay = struct { first: u32 = 0, count: u32 = 0, middle: Vec3 = .{}, radius: f32 = 0, far: f32 = 0 };
 const Pick = struct { item: u32, slot: u8, grow: f32 };
 const Span = struct { start: u32 = 0, count: u32 = 0 };
+const Step = struct { began: f32 = 0, drawn: u32 = 0, now: u8 = 0, past: u8 = none };
+const Ghost = struct { item: u32 = 0, at: u32 = 0, slot: u8 = 0, grow: f32 = 1, share: f32 = 0, rising: bool = false };
+
+const none: u8 = 255;
+const melt_time: f32 = 0.5;
+const melt_pixels: f32 = 40;
+const melt_leap: f32 = 12;
 
 var parts: [slot_count]?rl.Model = @splat(null);
 var owned: [scans.len]?rl.Model = @splat(null);
@@ -80,6 +87,11 @@ var flat: [][16]f32 = &.{};
 var vbos: [3]c_uint = @splat(0);
 var vbo_now: usize = 0;
 var spans: [slot_count]Span = @splat(.{});
+var tiers: []Step = &.{};
+var ghosts: [64]Ghost = undefined;
+var ghost_n: usize = 0;
+var step_frame: u32 = 16;
+var step_eye: Vec3 = .{};
 var ready = false;
 
 // The chunk mesh omits its rails when the instanced kit is active. Latch
@@ -427,7 +439,7 @@ fn pileModel(level: usize) rl.Model {
     return rl.LoadModelFromMesh(b.finishIndexed());
 }
 
-fn sandstone(texture: rl.Texture2D) rl.Texture2D {
+fn restain(texture: rl.Texture2D, moss: bool) rl.Texture2D {
     const image = rl.LoadImageFromTexture(texture);
     defer rl.UnloadImage(image);
 
@@ -446,7 +458,17 @@ fn sandstone(texture: rl.Texture2D) rl.Texture2D {
         const pixel = bytes[i * step ..][0..3];
         const level = std.math.pow(f32, luminance(pixel) / mean, 0.8);
 
-        for (pixel, [3]f32{ 158, 104, 78 }) |*channel, base| channel.* = @intFromFloat(@min(255, base * level));
+        if (!moss) {
+            for (pixel, [3]f32{ 158, 104, 78 }) |*channel, base| channel.* = @intFromFloat(@min(255, base * level));
+            continue;
+        }
+
+        const red: f32 = @floatFromInt(pixel[0]);
+        const green: f32 = @floatFromInt(pixel[1]);
+        const blue: f32 = @floatFromInt(pixel[2]);
+        const grown = std.math.clamp((1.9 * green - red - 0.9 * blue) / @max(green, 1) * 2.6 - 0.55, 0, 0.85);
+
+        for (pixel, [3]f32{ 46, 48, 49 }, [3]f32{ 28, 34, 16 }) |*channel, stone, leaf| channel.* = @intFromFloat(@min(255, std.math.lerp(stone, leaf, grown) * level));
     }
 
     const fresh = rl.LoadTextureFromImage(image);
@@ -464,6 +486,7 @@ fn luminance(pixel: *const [3]u8) f32 {
 
 fn loadScan(index: usize) void {
     const scan = scans[index];
+    const stony = terrain.current == .forest_race and (scan.first == .rock_a or scan.first == .stone_a);
     var buf: [512]u8 = undefined;
     var name: [128]u8 = undefined;
     const path = assets.file(&buf, std.fmt.bufPrint(&name, "props/raceside/{s}.pc.glb", .{scan.file}) catch return);
@@ -479,7 +502,7 @@ fn loadScan(index: usize) void {
             const texture = &material.maps[@intCast(slot)].texture;
 
             if (!mips.pictured(texture.id)) continue;
-            if (terrain.current == .desert_race and slot == rl.MATERIAL_MAP_ALBEDO) texture.* = sandstone(texture.*);
+            if (slot == rl.MATERIAL_MAP_ALBEDO and (terrain.current == .desert_race or stony)) texture.* = restain(texture.*, stony);
 
             if (slot == rl.MATERIAL_MAP_ALBEDO and texture.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) mips.cutout(texture, 0.45) else rl.GenTextureMipmaps(texture);
 
@@ -1009,6 +1032,11 @@ fn load() void {
     picks = gpa.alloc(Pick, max_drawn) catch return;
     flat = gpa.alloc([16]f32, max_drawn) catch return;
 
+    if (!assets.mobile) {
+        tiers = gpa.alloc(Step, items.len) catch &.{};
+        @memset(tiers, .{});
+    }
+
     for (&vbos) |*v| v.* = rlgl.rlLoadVertexBuffer(null, max_drawn * 64, true);
 
     std.log.info("raceside: {d} items in {d:.0} ms", .{ items.len, (rl.GetTime() - started) * 1000 });
@@ -1049,10 +1077,12 @@ pub fn unload() void {
     gpa.free(bays);
     gpa.free(picks);
     gpa.free(flat);
+    gpa.free(tiers);
     items = &.{};
     bays = &.{};
     picks = &.{};
     flat = &.{};
+    tiers = &.{};
     parts = @splat(null);
     ready = false;
     use_kit = false;
@@ -1103,9 +1133,63 @@ fn stepFor(it: Item, away: f32) usize {
     return if (d < step_at[0]) 0 else if (d < step_at[1]) 1 else 2;
 }
 
+fn melted(it: Item, index: usize, away: f32, grow: f32, now: f32) usize {
+    const t = &tiers[index];
+    const fresh = step_frame -% t.drawn > 8;
+    const small = it.radius * 2 < melt_pixels * gfx.pixelAngle() * away;
+
+    t.drawn = step_frame;
+
+    if (fresh or small) {
+        t.now = @intCast(stepFor(it, away));
+        t.past = none;
+
+        return t.now;
+    }
+
+    if (t.past != none and (now - t.began >= melt_time or now < t.began)) t.past = none;
+
+    if (t.past == none and ghost_n < ghosts.len) {
+        const closer = stepFor(it, away * 1.06);
+        const farther = stepFor(it, away * 0.94);
+
+        if (closer < t.now or farther > t.now) {
+            t.past = t.now;
+            t.now = @intCast(if (closer < t.now) closer else farther);
+            t.began = now;
+        }
+    }
+
+    if (t.past == none or ghost_n == ghosts.len) return t.now;
+
+    const along = (now - t.began) / melt_time * 2;
+    const rising = along < 1;
+
+    ghosts[ghost_n] = .{
+        .item = @intCast(index),
+        .slot = @intCast(slotOf(it.kind, if (rising) t.now else t.past)),
+        .grow = grow,
+        .share = terrain.smooth(0, 1, if (rising) along else 2 - along),
+        .rising = rising,
+    };
+    ghost_n += 1;
+
+    return if (rising) t.past else t.now;
+}
+
 fn choose(eye: Vec3, casting: bool) usize {
     const view = pvs.fromEye(eye);
+    const now: f32 = gfx.clock orelse @floatCast(rl.GetTime());
     var n: usize = 0;
+
+    ghost_n = 0;
+
+    if (!casting) {
+        const leap = eye.sub(step_eye);
+
+        step_eye = eye;
+        step_frame +%= if (leap.dot(leap) > melt_leap * melt_leap) 16 else 1;
+    }
 
     for (bays) |bay| {
         if (bay.count == 0) continue;
@@ -1129,12 +1213,25 @@ fn choose(eye: Vec3, casting: bool) usize {
 
             if (n == picks.len) return n;
 
-            picks[n] = .{ .item = @intCast(index), .slot = @intCast(slotOf(it.kind, if (casting) 1 else stepFor(it, away))), .grow = if (casting) 1 else 1 - terrain.smooth(it.far * share * 0.74, it.far * share, away) };
+            const grow = if (casting) 1 else 1 - terrain.smooth(it.far * share * 0.74, it.far * share, away);
+            const step = if (casting) 1 else if (tiers.len > 0) melted(it, index, away, grow, now) else stepFor(it, away);
+
+            picks[n] = .{ .item = @intCast(index), .slot = @intCast(slotOf(it.kind, step)), .grow = grow };
             n += 1;
         }
     }
 
     return n;
+}
+
+fn matrixOf(it: Item, grow: f32) [16]f32 {
+    const beam = it.kind == .beam or it.kind == .plank;
+    const k = @max(grow, 0.02);
+    const x = if (beam) it.axis[0] else it.axis[0].scale(k);
+    const y = if (beam) it.axis[1] else it.axis[1].scale(k);
+    const z = if (beam) it.axis[2] else it.axis[2].scale(k);
+
+    return .{ x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, it.at.x, it.at.y, it.at.z, 1 };
 }
 
 fn lay(n: usize) void {
@@ -1151,21 +1248,59 @@ fn lay(n: usize) void {
     }
 
     for (picks[0..n]) |pick| {
-        const it = items[pick.item];
         const span = &spans[pick.slot];
-        const beam = it.kind == .beam or it.kind == .plank;
-        const k = @max(pick.grow, 0.02);
-        const x = if (beam) it.axis[0] else it.axis[0].scale(k);
-        const y = if (beam) it.axis[1] else it.axis[1].scale(k);
-        const z = if (beam) it.axis[2] else it.axis[2].scale(k);
 
-        flat[span.start + span.count] = .{ x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, it.at.x, it.at.y, it.at.z, 1 };
+        flat[span.start + span.count] = matrixOf(items[pick.item], pick.grow);
         span.count += 1;
     }
 
     vbo_now = (vbo_now + 1) % vbos.len;
 
-    if (n > 0) rlgl.rlUpdateVertexBuffer(vbos[vbo_now], flat.ptr, @intCast(n * 64), 0);
+    ghost_n = @min(ghost_n, flat.len - n);
+
+    for (ghosts[0..ghost_n], n..) |*g, k| {
+        g.at = @intCast(k);
+        flat[k] = matrixOf(items[g.item], g.grow);
+    }
+
+    if (n + ghost_n > 0) rlgl.rlUpdateVertexBuffer(vbos[vbo_now], flat.ptr, @intCast((n + ghost_n) * 64), 0);
+}
+
+fn leafyKind(kind: Kind) bool {
+    return @backingInt(kind) >= @backingInt(Kind.fern_a) and @backingInt(kind) <= @backingInt(Kind.straw);
+}
+
+pub fn drawMelts(r: *gfx.Renderer) void {
+    if (ghost_n == 0 or r.phase != .main or r.skip) return;
+
+    const glproc = @import("glproc.zig");
+
+    rlgl.rlDrawRenderBatchActive();
+    r.setDetailMode(0);
+    r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
+    r.setPropDetail(true);
+    r.setMatId(-1);
+    r.blend(true);
+
+    for (ghosts[0..ghost_n]) |g| {
+        const kind = items[g.item].kind;
+        const grass = kind == .lush or kind == .olive or kind == .straw;
+
+        r.setLayered(if (railing(kind)) 2 else 0);
+        r.setSway(if (grass) 2.4 else if (leafyKind(kind)) 1.2 else 0);
+        glproc.blendShare(g.share);
+        glproc.depthLean(if (g.rising) -1 else 1);
+        r.drawStaticRange(parts[g.slot].?, vbos[vbo_now], g.at, 1, leafyKind(kind), .all);
+    }
+
+    glproc.blendShare(null);
+    glproc.depthLean(0);
+    r.blend(false);
+    r.setSway(0);
+    r.setLayered(0);
+    r.setPropDetail(false);
+    r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    ghost_n = 0;
 }
 
 fn emit(r: *gfx.Renderer) void {

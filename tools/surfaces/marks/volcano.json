@@ -1,0 +1,21 @@
+{
+  "bollard": "rust",
+  "cableway": {"is": "painted_metal", "but": {"dim+!vivid": "metal"}},
+  "columns_a": "stone",
+  "columns_b": "stone",
+  "cooling": {"is": "painted_metal", "but": {"dim+!vivid": "metal"}},
+  "dome": "painted_metal",
+  "flow_a": "stone",
+  "flow_b": "stone",
+  "freighter": "painted_metal",
+  "hangardoor": {"is": "metal", "but": {"brown": "rust"}},
+  "pipe_gate": {"is": "painted_metal", "but": {}},
+  "pipe_run": {"is": "painted_metal", "but": {}},
+  "pipe_turn": {"is": "painted_metal", "but": {}},
+  "separators": {"is": "painted_metal", "but": {"dim+!vivid": "metal"}},
+  "silencer": {"is": "painted_metal", "but": {"dim+!vivid": "metal"}},
+  "stack_a": "stone",
+  "stack_b": "stone",
+  "steps": "stone",
+  "well": {"is": "painted_metal", "but": {}}
+}

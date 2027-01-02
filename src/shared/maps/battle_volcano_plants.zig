@@ -462,6 +462,13 @@ fn columns(c: Cell) void {
         }
     }
 
+    for ([_]f32{ -4.8, -2.4, 0, 2.4, 4.8 }) |across| {
+        const px = x + (out[0] * 2.0 + out[1] * across) * scale;
+        const pz = z + (out[1] * 2.0 - out[0] * across) * scale;
+
+        y = @min(y, land.height(px, pz) + 11.2 * scale);
+    }
+
     if (y + 11.4 * scale < 4.5) return;
 
     const room = 4.7 * scale;

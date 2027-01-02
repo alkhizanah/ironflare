@@ -257,7 +257,7 @@ def install(source, target):
     data=bytearray((source/"layers.etc").read_bytes())
     assert struct.unpack("<4sHHBB",data[:10])==(b"DFE2",512,31*512,8,0)
     p=10
-    tiles={i:im.reduce(2) for i,im in pages.items()}
+    tiles={i:Image.merge(im.mode,[c.reduce(2) for c in im.split()]) for i,im in pages.items()}
     for k in range(8):
         n=struct.unpack_from("<I",data,p)[0]
         p+=4
@@ -266,7 +266,7 @@ def install(source, target):
             assert n==31*len(encoded)
             start=p+i*len(encoded)
             data[start:start+len(encoded)]=encoded
-        tiles={i:im.reduce(2) for i,im in tiles.items()}
+        tiles={i:Image.merge(im.mode,[c.reduce(2) for c in im.split()]) for i,im in tiles.items()}
         p+=n
     assert p==len(data)
     (target/"layers.etc").write_bytes(data)

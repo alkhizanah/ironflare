@@ -17,7 +17,7 @@ const up: Vec3 = .{ .y = 1 };
 
 const Tones = struct { foot: [3]f32, body: [3]f32, crest: [3]f32, moss: [3]f32 };
 
-const granite: Tones = .{ .foot = .{ 28, 30, 26 }, .body = .{ 59, 64, 67 }, .crest = .{ 98, 103, 102 }, .moss = .{ 60, 66, 37 } };
+const granite: Tones = .{ .foot = .{ 33, 31, 27 }, .body = .{ 66, 65, 61 }, .crest = .{ 105, 103, 98 }, .moss = .{ 60, 66, 37 } };
 
 fn vec(x: f32, y: f32, z: f32) Vec3 {
     return .{ .x = x, .y = y, .z = z };
@@ -278,19 +278,27 @@ fn woodpile(b: *Builder, s: Spot) void {
     }
 }
 
+const grain_scale = 0.83;
+
+fn grainRow(at: Vec3) f32 {
+    return -9.0 + 6.0 * t.fbm(at.x * 3.1 + at.y, at.z * 2.7);
+}
+
 fn post(b: *Builder, foot: Vec3, s: Spot) void {
     const across = s.along.scale(0.085);
     const deep = s.out.scale(0.085);
     const low = foot.sub(.{ .y = 0.12 });
     const lean = t.fbm(foot.x * 0.77, foot.z * 0.87) - 0.5;
     const high = foot.add(.{ .y = 1.16 + lean * 0.24 }).add(s.along.scale(lean * 0.12));
-    const shade: [3]f32 = .{ 30, 27, 20 };
-    const light = blend(.{ 87, 71, 55 }, .{ 124, 112, 92 }, 0.5 + lean);
+    const shade: [3]f32 = .{ 34, 32, 29 };
+    const light = blend(.{ 84, 79, 72 }, .{ 116, 111, 102 }, 0.5 + lean);
+    const sawn = grainRow(foot);
+    const tall = (high.y - low.y) * grain_scale;
     const front = s.out.neg();
 
     for ([_][3]Vec3{ .{ across.neg().sub(deep), across.sub(deep), front }, .{ across.neg().add(deep), across.neg().sub(deep), s.along.neg() }, .{ across.sub(deep), across.add(deep), s.along } }) |wall| {
-        b.flatBlend(.{ low.add(wall[0]), low.add(wall[1]), high.add(wall[1]) }, .{ rgb(shade, 1), rgb(shade, 1), rgb(light, 1) }, wall[2]);
-        b.flatBlend(.{ low.add(wall[0]), high.add(wall[1]), high.add(wall[0]) }, .{ rgb(shade, 1), rgb(light, 1), rgb(light, 1) }, wall[2]);
+        b.flatUvTri(.{ low.add(wall[0]), low.add(wall[1]), high.add(wall[1]) }, .{ rgb(shade, 1), rgb(shade, 1), rgb(light, 1) }, wall[2], .{ .{ 0, sawn }, .{ 0, sawn + 0.17 * grain_scale }, .{ tall, sawn + 0.17 * grain_scale } });
+        b.flatUvTri(.{ low.add(wall[0]), high.add(wall[1]), high.add(wall[0]) }, .{ rgb(shade, 1), rgb(light, 1), rgb(light, 1) }, wall[2], .{ .{ 0, sawn }, .{ tall, sawn + 0.17 * grain_scale }, .{ tall, sawn } });
     }
 
     if (settings.map_detail >= 1) {
@@ -316,10 +324,14 @@ fn fence(b: *Builder, route: *const Route, index: usize, side: f32, gap: f32) vo
         const c = next.at.add(.{ .y = lift - slack }).sub(next.out.scale(0.10));
         const tall = vec(0, 0.15, 0);
         const lip = here.out.scale(0.09);
-        const face: [3]f32 = if (k == 0) .{ 70, 59, 46 } else .{ 85, 73, 58 };
+        const face: [3]f32 = if (k == 0) .{ 72, 68, 62 } else .{ 86, 82, 75 };
         const low = rgb(face, 0.76 + 7 * slack);
         const high = rgb(face, 1.06 + 7 * slack);
-        b.shadedQuad(.{ a, c, c.add(tall), a.add(tall) }, @splat(here.out.neg()), .{ low, low, high, high }, here.out.neg());
+        const sawn = grainRow(a);
+        const reach = c.sub(a).length() * grain_scale;
+        const high_row = sawn + tall.y * grain_scale;
+
+        b.shadedUvQuad(.{ a, c, c.add(tall), a.add(tall) }, @splat(here.out.neg()), .{ low, low, high, high }, here.out.neg(), .{ .{ 0, sawn }, .{ reach, sawn }, .{ reach, high_row }, .{ 0, high_row } });
         b.style.color = rgb(face, 1.29 + 7 * slack);
         b.quad(a.add(tall), c.add(tall), c.add(tall).add(lip), a.add(tall).add(lip), up);
         if (settings.map_detail >= 1) {
@@ -714,33 +726,65 @@ fn turned(x: Vec3, z: Vec3, a: f32) [2]Vec3 {
 
 fn drawBlock(b: *Builder, at: Vec3, size: f32, seed: f32) void {
     const yaw = std.math.tau * hash(seed, 1);
-    const tip = 0.15 + 0.85 * hash(seed, 2);
     const x = vec(@cos(yaw), 0, @sin(yaw));
-    const side = vec(-@sin(yaw), 0, @cos(yaw));
-    const y = up.scale(@cos(tip)).add(side.scale(@sin(tip)));
-    const z = side.scale(@cos(tip)).sub(up.scale(@sin(tip)));
-    const tall = 0.45 + 0.35 * hash(seed, 3);
-    const deep = 0.55 + 0.40 * hash(seed, 4);
-    var p: [8]Vec3 = undefined;
-    var tone: [8]f32 = undefined;
+    const z = vec(-@sin(yaw), 0, @cos(yaw));
+    const deep = 0.68 + 0.32 * hash(seed, 4);
+    const tall = 0.30 + 0.24 * hash(seed, 3);
+    const tip = 0.10 + 0.20 * hash(seed, 2);
+    const shift = 0.30 * (hash(seed, 6) - 0.5);
+    var foot: [6]Vec3 = undefined;
+    var crown: [4]Vec3 = undefined;
+    var turn: [10]f32 = undefined;
 
-    for (&p, &tone, 0..) |*corner, *shade, i| {
+    for (&foot, turn[0..6], 0..) |*corner, *angle, i| {
         const k: f32 = @floatFromInt(i);
-        const sx: f32 = if (i & 1 == 0) -1 else 1;
-        const sy: f32 = if (i & 2 == 0) -1 else 1;
-        const sz: f32 = if (i & 4 == 0) -1 else 1;
-        const j = 0.80 + 0.30 * hash(seed + k * 3.3, 5);
+        const r = size * (1.02 + 0.34 * hash(seed + k * 3.3, 5));
 
-        corner.* = at.add(x.scale(sx * size * j * 0.72)).add(y.scale(sy * size * j * tall)).add(z.scale(sz * size * j * deep));
-        shade.* = std.math.clamp(0.72 + 0.75 * (corner.y - at.y) / size, 0.22, 1.2);
+        angle.* = (k + 0.60 * (hash(seed + k * 2.1, 7) - 0.5)) / 6;
+        corner.* = at.add(x.scale(@cos(std.math.tau * angle.*) * r)).add(z.scale(@sin(std.math.tau * angle.*) * r * deep));
+        corner.y = at.y - 0.85 * size;
     }
 
-    for ([_][4]usize{ .{ 0, 1, 3, 2 }, .{ 4, 5, 7, 6 }, .{ 0, 1, 5, 4 }, .{ 2, 3, 7, 6 }, .{ 0, 2, 6, 4 }, .{ 1, 3, 7, 5 } }) |q| {
-        const out = p[q[0]].add(p[q[1]]).add(p[q[2]]).add(p[q[3]]).scale(0.25).sub(at);
+    for (&crown, turn[6..], 0..) |*corner, *angle, i| {
+        const k: f32 = @floatFromInt(i);
+        const r = size * (0.62 + 0.34 * hash(seed + k * 4.7, 8));
 
-        slate(b, .{ p[q[0]], p[q[1]], p[q[2]] }, .{ tone[q[0]], tone[q[1]], tone[q[2]] }, out);
-        slate(b, .{ p[q[0]], p[q[2]], p[q[3]] }, .{ tone[q[0]], tone[q[2]], tone[q[3]] }, out);
+        angle.* = (k + 0.35 + 0.55 * (hash(seed + k * 1.7, 9) - 0.5)) / 4;
+
+        const along = @cos(std.math.tau * angle.*);
+
+        corner.* = at.add(x.scale(along * r + shift * size)).add(z.scale(@sin(std.math.tau * angle.*) * r * deep));
+        corner.y = at.y + size * (tall - tip * along + 0.30 * (hash(seed + k * 5.9, 10) - 0.5));
     }
+
+    const middle = at.add(x.scale(shift * size * 0.5));
+    const low = 0.34;
+    const high = 1.02 + 0.18 * hash(seed, 12);
+    var i: usize = 0;
+    var j: usize = 0;
+
+    while (i < 6 or j < 4) {
+        const near = foot[i % 6];
+        const top = crown[j % 4];
+        const next_foot: f32 = if (i < 6) turn[(i + 1) % 6] + @as(f32, if (i == 5) 1 else 0) else 9;
+        const next_crown: f32 = if (j < 4) turn[6 + (j + 1) % 4] + @as(f32, if (j == 3) 1 else 0) else 9;
+
+        if (next_foot < next_crown) {
+            const far = foot[(i + 1) % 6];
+
+            slate(b, .{ near, far, top }, .{ low, low, high }, near.add(far).scale(0.5).sub(middle));
+            i += 1;
+        } else {
+            const far = crown[(j + 1) % 4];
+
+            slate(b, .{ near, far, top }, .{ low, high, high }, top.add(far).scale(0.5).sub(middle));
+            j += 1;
+        }
+    }
+
+    const ridge: usize = if (@abs(crown[0].y - crown[2].y) < @abs(crown[1].y - crown[3].y)) 0 else 1;
+
+    for ([_]usize{ ridge, ridge + 2 }) |k| slate(b, .{ crown[k % 4], crown[(k + 1) % 4], crown[(k + 2) % 4] }, .{ high, high, high }, up);
 }
 
 fn drawScree(b: *Builder, foot: Vec3, x: Vec3, z: Vec3, wide: f32, deep: f32, high: f32, seed: f32) void {

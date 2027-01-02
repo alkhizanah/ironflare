@@ -33,6 +33,12 @@ pub fn surfaceAnisotropy(target: c_uint) void {
     if (max_anisotropy.? > 1) proc("glTexParameteri", fn (c_uint, c_uint, c_int) callconv(.c) void)(target, 0x84fe, max_anisotropy.?);
 }
 
+pub fn lightAnisotropy(target: c_uint) void {
+    if (builtin.abi.isAndroid()) return;
+    if (max_anisotropy == null) max_anisotropy = queryAnisotropy();
+    if (max_anisotropy.? > 1) proc("glTexParameteri", fn (c_uint, c_uint, c_int) callconv(.c) void)(target, 0x84fe, 2);
+}
+
 var plain_sampler: c_uint = 0;
 
 pub fn plainSampling(on: bool) void {
@@ -98,6 +104,19 @@ pub fn endConditionalRender() void {
 
 pub fn getQueryObjectuiv(id: c_uint, pname: c_uint, out: *c_uint) void {
     proc("glGetQueryObjectuiv", fn (c_uint, c_uint, *c_uint) callconv(.c) void)(id, pname, out);
+}
+
+pub fn depthLean(lean: f32) void {
+    const switchTo = if (lean != 0) proc("glEnable", fn (c_uint) callconv(.c) void) else proc("glDisable", fn (c_uint) callconv(.c) void);
+
+    switchTo(0x8037);
+    proc("glPolygonOffset", fn (f32, f32) callconv(.c) void)(lean * 0.1, lean * 16);
+}
+
+pub fn blendShare(share: ?f32) void {
+    if (share) |a| proc("glBlendColor", fn (f32, f32, f32, f32) callconv(.c) void)(a, a, a, a);
+
+    proc("glBlendFunc", fn (c_uint, c_uint) callconv(.c) void)(if (share != null) 0x8003 else 0x0302, if (share != null) 0x8004 else 0x0303);
 }
 
 pub fn bindBuffer(target: c_uint, id: c_uint) void {

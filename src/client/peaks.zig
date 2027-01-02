@@ -37,20 +37,29 @@ fn moodOf(r: *const gfx.Renderer) Mood {
     if (r.environment.id == .rainy and shared.terrain.current == .forest_race) return .{
         .sun = .{ 0.20, 0.21, 0.24 },
         .fill = .{ 0.24, 0.27, 0.31 },
-        .haze = r.fog_color,
-        .near = 0.43,
-        .far = 0.33,
+        .haze = .{ 0.32, 0.36, 0.40 },
+        .near = 0.16,
+        .far = 0.30,
         .valley = true,
     };
+
+    if (r.environment.id == .midday and shared.terrain.current == .forest_race) return .{
+        .sun = .{ 2.55, 2.30, 1.96 },
+        .fill = .{ 0.33, 0.42, 0.56 },
+        .haze = .{ 0.54, 0.65, 0.79 },
+        .near = 0.12,
+        .far = 0.36,
+    };
+
     return switch (r.environment.id) {
         .midday => if (shared.terrain.current == .desert_race) .{ .sun = .{ 2.35, 2.12, 1.80 }, .fill = .{ 0.44, 0.47, 0.54 }, .haze = .{ 0.655, 0.63, 0.61 }, .near = 0.265, .far = 0.47 } else .{ .sun = .{ 2.3, 2.12, 1.86 }, .fill = .{ 0.40, 0.49, 0.62 }, .haze = .{ 0.56, 0.66, 0.79 }, .near = 0.17, .far = 0.48 },
         .golden_hour => if (shared.terrain.current == .desert_race) .{ .sun = .{ 3.7, 1.95, 0.95 }, .fill = .{ 0.46, 0.33, 0.36 }, .haze = .{ 0.86, 0.50, 0.38 }, .near = 0.23, .far = 0.46 } else .{ .sun = .{ 2.6, 1.5, 0.76 }, .fill = .{ 0.26, 0.31, 0.44 }, .haze = .{ 0.80, 0.60, 0.47 }, .near = 0.12, .far = 0.37 },
-        .dawn => .{ .sun = .{ 1.7, 1.2, 0.86 }, .fill = .{ 0.34, 0.42, 0.52 }, .haze = .{ 0.68, 0.74, 0.74 }, .near = 0.07, .far = 0.40 },
+        .dawn => if (shared.terrain.current == .desert_race) .{ .sun = .{ 1.9, 1.28, 0.88 }, .fill = .{ 0.42, 0.38, 0.44 }, .haze = .{ 0.80, 0.73, 0.74 }, .near = 0.27, .far = 0.44 } else .{ .sun = .{ 1.7, 1.2, 0.86 }, .fill = .{ 0.34, 0.42, 0.52 }, .haze = .{ 0.68, 0.74, 0.74 }, .near = 0.07, .far = 0.40 },
         .overcast => .{ .sun = .{ 0.42, 0.44, 0.47 }, .fill = .{ 0.50, 0.53, 0.58 }, .haze = .{ 0.56, 0.58, 0.61 }, .near = 0.10, .far = 0.42 },
         .rainy => .{ .sun = .{ 0.20, 0.21, 0.24 }, .fill = .{ 0.24, 0.27, 0.31 }, .haze = .{ 0.37, 0.39, 0.41 }, .near = 0.18, .far = 0.52 },
-        .moonlight => if (shared.terrain.current == .desert_race) .{ .sun = .{ 0.085, 0.145, 0.27 }, .fill = .{ 0.012, 0.028, 0.062 }, .haze = .{ 0.055, 0.14, 0.25 }, .near = 0.20, .far = 0.34 } else .{ .sun = .{ 0.105, 0.145, 0.23 }, .fill = .{ 0.016, 0.026, 0.050 }, .haze = .{ 0.055, 0.14, 0.25 }, .near = 0.04, .far = 0.30 },
-        .aurora => .{ .sun = .{ 0.060, 0.115, 0.17 }, .fill = .{ 0.012, 0.026, 0.044 }, .haze = .{ 0.025, 0.095, 0.17 }, .near = 0.04, .far = 0.30 },
-        .galaxy => .{ .sun = .{ 0.080, 0.098, 0.15 }, .fill = .{ 0.018, 0.024, 0.042 }, .haze = .{ 0.09, 0.14, 0.24 }, .near = 0.04, .far = 0.30 },
+        .moonlight => if (shared.terrain.current == .desert_race) .{ .sun = .{ 0.085, 0.145, 0.27 }, .fill = .{ 0.012, 0.028, 0.062 }, .haze = .{ 0.055, 0.14, 0.25 }, .near = 0.34, .far = 0.34 } else .{ .sun = .{ 0.105, 0.145, 0.23 }, .fill = .{ 0.016, 0.026, 0.050 }, .haze = .{ 0.055, 0.14, 0.25 }, .near = 0.04, .far = 0.30 },
+        .aurora => if (shared.terrain.current == .desert_race) .{ .sun = .{ 0.050, 0.105, 0.17 }, .fill = .{ 0.010, 0.026, 0.048 }, .haze = .{ 0.030, 0.105, 0.19 }, .near = 0.34, .far = 0.34 } else .{ .sun = .{ 0.060, 0.115, 0.17 }, .fill = .{ 0.012, 0.026, 0.044 }, .haze = .{ 0.025, 0.095, 0.17 }, .near = 0.04, .far = 0.30 },
+        .galaxy => if (shared.terrain.current == .desert_race) .{ .sun = .{ 0.070, 0.095, 0.15 }, .fill = .{ 0.015, 0.024, 0.046 }, .haze = .{ 0.09, 0.14, 0.24 }, .near = 0.30, .far = 0.34 } else .{ .sun = .{ 0.080, 0.098, 0.15 }, .fill = .{ 0.018, 0.024, 0.042 }, .haze = .{ 0.09, 0.14, 0.24 }, .near = 0.04, .far = 0.30 },
     };
 }
 

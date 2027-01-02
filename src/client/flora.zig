@@ -50,10 +50,10 @@ const all_species = [_]Species{
         .centre = .{ .y = 6.4 },
         .radius = 6.9,
         .only = "forest",
-        .wood = .{ 96, 98, 104 },
+        .wood = .{ 81, 78, 79 },
         .needled = true,
         .vary = 1,
-        .tint = .{ 142, 126, 98 },
+        .tint = .{ 135, 107, 73 },
     },
     .{
         .file = "camp/loose",
@@ -67,7 +67,7 @@ const all_species = [_]Species{
         .only = "forest",
         .wood = .{ 108, 102, 98 },
         .vary = 0.5,
-        .tint = .{ 142, 134, 104 },
+        .tint = .{ 135, 117, 81 },
     },
     .{
         .file = "camp/fir",
@@ -82,7 +82,7 @@ const all_species = [_]Species{
         .wood = .{ 78, 80, 86 },
         .needled = true,
         .vary = 1,
-        .tint = .{ 112, 106, 108 },
+        .tint = .{ 110, 93, 78 },
     },
     .{
         .file = "camp/pine",
@@ -94,10 +94,10 @@ const all_species = [_]Species{
         .centre = .{ .y = 4.95 },
         .radius = 5.25,
         .only = "forest",
-        .wood = .{ 90, 92, 98 },
+        .wood = .{ 76, 74, 74 },
         .needled = true,
         .vary = 1,
-        .tint = .{ 146, 128, 100 },
+        .tint = .{ 139, 109, 74 },
     },
     .{
         .file = "camp/sapling",
@@ -112,7 +112,7 @@ const all_species = [_]Species{
         .wood = .{ 78, 80, 86 },
         .needled = true,
         .vary = 1,
-        .tint = .{ 112, 106, 108 },
+        .tint = .{ 110, 93, 78 },
     },
     .{
         .file = "forest/birch.glb",
@@ -126,7 +126,7 @@ const all_species = [_]Species{
         .only = "forest",
         .wood = .{ 214, 210, 202 },
         .vary = 0.6,
-        .tint = .{ 116, 108, 94 },
+        .tint = .{ 113, 97, 80 },
     },
     .{
         .file = "forest/maple.glb",
@@ -140,7 +140,7 @@ const all_species = [_]Species{
         .only = "forest",
         .wood = .{ 132, 130, 124 },
         .vary = 0.8,
-        .tint = .{ 128, 116, 104 },
+        .tint = .{ 124, 104, 85 },
     },
     .{
         .file = "forest/oak.glb",
@@ -156,7 +156,7 @@ const all_species = [_]Species{
         .old = 0.14,
         .wood = .{ 122, 124, 122 },
         .vary = 0.7,
-        .tint = .{ 150, 146, 116 },
+        .tint = .{ 142, 127, 93 },
     },
     .{
         .file = "forest/oak.glb",
@@ -237,7 +237,7 @@ const all_species = [_]Species{
         .centre = .{ .y = 3.4 },
         .radius = 3.8,
         .tint = .{ 171, 151, 161 },
-        .wood = .{ 150, 140, 130 },
+        .wood = .{ 92, 84, 78 },
     },
     .{
         .file = "japan/tree.glb",
@@ -249,7 +249,7 @@ const all_species = [_]Species{
         .centre = .{ .y = 3.55 },
         .radius = 4.8,
         .tint = .{ 148, 159, 132 },
-        .wood = .{ 162, 148, 132 },
+        .wood = .{ 98, 88, 78 },
     },
     .{
         .file = "japan/cherry.glb",
@@ -260,8 +260,8 @@ const all_species = [_]Species{
         .roots = .{ 0.548, 0.571, 0.519, 0.596, 0.508, 0.587, 0.559, 0.599 },
         .centre = .{ .y = 3.4 },
         .radius = 4.1,
-        .tint = .{ 215, 198, 207 },
-        .wood = .{ 104, 94, 90 },
+        .tint = .{ 124, 103, 106 },
+        .wood = .{ 66, 57, 53 },
     },
     .{
         .file = "forest/bush.glb",

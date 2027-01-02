@@ -65,7 +65,7 @@ pub const battle: maps.Map = .{
             .pave = .{ 0.085, 0.125, 0, 0 },
             .grass_contrast = 0.8,
         },
-        .noon = .{ .sun = 1.42, .sky = 1.5, .ground = 1.4, .grey = 0.3 },
+        .noon = .{ .sun = 1.42, .sky = 1.5, .ground = 1.4, .grey = 0.68 },
         .turf = .{
             .straw = .{ .low = .{ 92, 90, 76 }, .high = .{ 176, 172, 142 } },
             .blade = .{ .low = .{ 98, 104, 88 }, .high = .{ 144, 146, 120 } },
@@ -383,6 +383,26 @@ fn weatherRock(base: Rgb, x: f32, z: f32, h: f32, slope: f32, n: Noise, heat: f3
     return if (isStone(result)) result else base;
 }
 
+fn bridgeRamp(x: f32, z: f32) f32 {
+    const west = @max(84 - x, x - 102, 0);
+    const east = @max(150 - x, x - 168, 0);
+
+    return hypot(@min(west, east), z - 440);
+}
+
+fn warmAsh(rgb: Rgb) Rgb {
+    const r: f32 = @floatFromInt(rgb[0]);
+    const g: f32 = @floatFromInt(rgb[1]);
+    const b: f32 = @floatFromInt(rgb[2]);
+    const lum = r * 0.3 + g * 0.59 + b * 0.11;
+    const warm = smooth(58, 65, lum) * (1 - smooth(112, 134, lum));
+    const high = @max(r, g, b);
+
+    if (warm <= 0 or @min(r, g, b) < high * 0.88) return rgb;
+
+    return api.shade(mix3(.{ r, g, b }, .{ high, @min(g, high * 0.945), high * 0.88 }, warm), 1);
+}
+
 pub fn ground(x: f32, z: f32) Rgb {
     const h = land.height(x, z);
     const e: f32 = 3;
@@ -480,12 +500,13 @@ pub fn ground(x: f32, z: f32) Rgb {
         c = mix3(c, stone, settled * smooth(-2, 3, s) * (0.96 - 0.6 * garden));
     }
 
-    const road = roads_map.distance(x, z);
+    const ramp = bridgeRamp(x, z);
+    const road = @min(roads_map.distance(x, z), ramp);
     const bend = roads_map.half_width;
 
     c = mix3(c, paint.track, 1 - smooth(bend - 0.4, bend + 2.2 + n.fine * 3, road));
 
-    if (road < bend + 1 and roads_map.pavedAt(x, z)) {
+    if (road < bend + 1 and (ramp < bend + 1 or roads_map.pavedAt(x, z))) {
         const seat = @abs(@abs(road - 1.0) - 0.9);
         const tar = mix3(paint.asphalt, paint.worn, std.math.clamp(0.35 + n.patch * 1.6 - seat * 0.25, 0, 1));
 
@@ -509,11 +530,12 @@ pub fn ground(x: f32, z: f32) Rgb {
 
     if (heat > 0) {
         const gap = land.lava.away(x, z);
+        const laid = 1 - smooth(bend - 1.1 + n.fine, bend - 0.1 + n.fine, ramp);
         const rope = 0.5 + 0.5 * @sin(gap * 1.15 + n.fine * 13 + n.patch * 9);
         const crust = mix3(paint.wet, mix3(paint.basalt, paint.ash, smooth(-0.06, 0.16, n.fine)), 0.4 + 0.6 * rope);
 
-        c = mix3(c, crust, smooth(0, 0.6, heat) * 0.85);
-        c = mix3(c, paint.rust, smooth(2, 5, gap) * (1 - smooth(8, 17, gap)) * smooth(-0.02, 0.2, n.patch + n.fine * 0.6) * 0.42);
+        c = mix3(c, crust, smooth(0, 0.6, heat) * 0.85 * (1 - laid));
+        c = mix3(c, paint.rust, (1 - laid) * smooth(2, 5, gap) * (1 - smooth(8, 17, gap)) * smooth(-0.02, 0.2, n.patch + n.fine * 0.6) * 0.42);
         const bank = 1 - smooth(0.6, 6.3, @abs(gap - 0.55 + n.fine * 4.1));
         c = mix3(c, paint.scoria, bank * (0.5 + 0.32 * rope));
         c = mix3(c, paint.ember, heat * heat * heat * heat * 0.064 * (1 - bank * 0.64));
@@ -528,7 +550,11 @@ pub fn ground(x: f32, z: f32) Rgb {
     const rock = @max(smooth(0.04, 0.24, slope), smooth(0, 0.3, heat), old * 0.75, fallen * 0.72);
     const exposure = if (hardstand(x, z)) 0 else rock * (1 - settled) * smooth(0, 1.8, h) * smooth(bend, bend + 4, road);
 
-    return weatherRock(base, x, z, h, slope, n, heat, exposure);
+    const stone = weatherRock(base, x, z, h, slope, n, heat, exposure);
+
+    if (road < bend or settled > 0 or hardstand(x, z) or land.paved(x, z) > 0) return stone;
+
+    return warmAsh(stone);
 }
 
 test {

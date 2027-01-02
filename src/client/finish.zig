@@ -1,7 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 
-pub const Class = enum(u8) { matte, metal, rust, painted_metal, painted_wood, wood, stone, glass };
+pub const Class = enum(u8) { matte, metal, rust, painted_metal, painted_wood, wood, stone, glass, plaster, concrete, clay, cloth, straw, snow, wood_across, painted_wood_across };
 
 pub const lowest_alpha: u8 = 248;
 

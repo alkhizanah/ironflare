@@ -238,6 +238,8 @@ fn harbour() void {
 
         crane.put(.{ -8.99, 22.44, -2.26 }, .{ -8.94, 23.59, 2.26 }, .dark, look.iron, parts.deco);
         crane.put(.{ -8.93, 22.44, -0.08 }, .{ -8.90, 23.59, 0.08 }, .metal, look.unit, parts.deco);
+        crane.put(.{ 16.9, 19.97, 1.6 }, .{ 19.5, 20.22, 4.5 }, .metal, look.iron, parts.deco);
+        crane.put(.{ 17.5, 20.2, 2.24 }, .{ 18.9, 21.42, 2.46 }, .metal, look.crane, parts.deco);
 
         for ([_]f32{ -6, 6 }) |a| {
             for ([_]f32{ -4.6, 4.6 }) |c| {

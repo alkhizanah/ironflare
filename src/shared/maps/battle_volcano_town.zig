@@ -184,8 +184,8 @@ fn quayside() void {
         const block = look.quay(x, z);
 
         parts.owner += 1;
-        (Frame{ .x = x, .z = z, .y = 0 }).put(.{ -4.9, -6, -2 }, .{ 4.9, 2.9, 2.6 }, .stone, block, .{});
-        (Frame{ .x = x, .z = z, .y = 0 }).put(.{ -4.9, -6, -2 }, .{ 4.9, 2.9, 2.6 }, .stone, block, parts.distant);
+        (Frame{ .x = x, .z = z, .y = 0 }).put(.{ -4.9, -6, -2 }, .{ 4.9, 2.9, 3.8 }, .stone, block, .{});
+        (Frame{ .x = x, .z = z, .y = 0 }).put(.{ -4.9, -6, -2 }, .{ 4.9, 2.9, 3.8 }, .stone, block, parts.distant);
         (Frame{ .x = x, .z = z, .y = 0 }).put(.{ -0.3, 2.9, 1.7 }, .{ 0.3, 3.5, 2.2 }, .metal, look.iron, .{ .fine = true });
     }
 

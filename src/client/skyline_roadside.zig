@@ -371,32 +371,80 @@ fn palm(s: Site, base: V, h: f32, seed: usize) void {
     s.b.style.color = .{ 122, 105, 83 };
     s.b.cylinder(elbow.sub(up.scale(0.075)), crown, 0.158, if (mobile) 4 else 6, false);
     const count = if (mobile) 11 else 15;
+    const joints = if (mobile) 2 else 3;
+    const spread = if (mobile) [_]f32{ 0.72, 0.5 } else [_]f32{ 0.55, 0.66, 0.4 };
+    const low: Rgb = .{ 24, 43, 38 };
+
     for (0..count) |i| {
         const a = 2.39996 * f(i) + f(seed) * 1.3;
         const dir = v(@sin(a), 0, @cos(a));
         const across = dir.cross(up);
         const level = f(i) / count;
-        const reach = 3.9 - 1.93 * level + 0.35 * @sin(a * 5.31);
-        const tip = dir.scale(reach).add(v(0.63, -2.06 + 3.81 * level, 0));
-        const mid = crown.add(tip.scale(0.5)).add(up.scale(1.28 + 0.32 * level));
-        const root = crown.sub(up.scale(0.22));
-        const end = crown.add(tip);
-        const wing = across.scale(0.53 - 0.18 * level);
-        const t: Rgb = if (i % 3 == 0) .{ 70, 105, 81 } else if (i % 3 == 1) .{ 88, 118, 83 } else .{ 44, 87, 76 };
-        const low: Rgb = .{ 28, 49, 45 };
-        const view = s.at.sub(mid).normalize();
-        const first = mid.sub(wing).sub(up.scale(0.23));
-        const last = mid.add(wing).sub(up.scale(0.23));
-        s.b.style = .{ .layer = 32 };
-        s.b.flatBlend(.{ root, first, mid }, .{ low, low, t }, view);
-        s.b.flatBlend(.{ root, last, mid }, .{ low, t, t }, view);
-        s.b.flatBlend(.{ mid, first, end }, .{ t, low, low }, view);
-        s.b.flatBlend(.{ mid, last, end }, .{ t, t, low }, view);
-        if (!mobile) {
-            const reach_out = mid.lerp(end, 0.62).sub(up.scale(0.22));
-            const leaflet = mid.lerp(end, 0.28);
-            s.b.flatBlend(.{ leaflet, first, reach_out.sub(wing.scale(0.53)) }, .{ t, t, low }, view);
-            s.b.flatBlend(.{ leaflet, last, reach_out.add(wing.scale(0.53)) }, .{ t, low, low }, view);
+        const reach = 3.7 - 1.2 * level + 0.35 * @sin(a * 5.31);
+        const rise = 0.9 + 2.5 * level;
+        const slim = 1 - 0.4 * level;
+        const droop = 3.3 - 0.9 * level;
+        const tone: Rgb = if (i % 3 == 0) .{ 70, 105, 81 } else if (i % 3 == 1) .{ 88, 118, 83 } else .{ 44, 87, 76 };
+        const view = s.at.sub(crown).normalize();
+        var root = crown;
+
+        for (0..joints) |j| {
+            const t = f(j + 1) / joints;
+            const joint = crown.add(dir.scale(reach * t * (1 - 0.14 * t))).add(up.scale(rise * t - droop * t * t));
+            const ahead = joint.sub(root);
+            const sag = ahead.scale(0.28).sub(up.scale(0.34 * spread[j] + 0.1));
+
+            for (both) |wing| {
+                const leaf = joint.add(sag).add(across.scale(wing * spread[j] * slim));
+
+                s.b.style = .{ .layer = 32 };
+                s.b.flatBlend(.{ root, joint, leaf }, .{ tone, tone, low }, view);
+            }
+
+            root = joint;
+        }
+    }
+}
+
+const clipped = [_][2]f32{ .{ -1.02, -0.06 }, .{ -0.94, 0.56 }, .{ -0.42, 0.84 }, .{ 0.5, 0.82 }, .{ 1.0, 0.1 } };
+const clipped_face = [_][2]f32{ .{ -1, 0.1 }, .{ -0.86, 0.5 }, .{ -0.24, 0.97 }, .{ 0.3, 0.95 }, .{ 0.95, 0.3 } };
+const clipped_tone = [_]Rgb{ .{ 17, 32, 29 }, .{ 46, 80, 62 }, .{ 76, 112, 78 }, .{ 62, 96, 70 }, .{ 20, 37, 33 } };
+
+fn clippedAt(s: Site, x: f32, y: f32, z: f32, side: f32, swell: f32, k: usize) V {
+    const edge = clipped[k];
+
+    return s.p(x + edge[0] * side * (0.9 + 0.1 * swell), y + edge[1] * swell, z);
+}
+
+fn hedge(s: Site, x: f32, y: f32, half: f32, side: f32, seed: usize) void {
+    const spans: usize = if (mobile) 2 else 5;
+    const last = clipped.len - 1;
+
+    s.b.style = .{ .layer = 32 };
+
+    for (0..spans) |i| {
+        const z0 = (2 * f(i) / f(spans) - 1) * half;
+        const z1 = (2 * f(i + 1) / f(spans) - 1) * half;
+        const w0 = 1 + 0.13 * @sin(f(seed * 7 + i * 3));
+        const w1 = 1 + 0.13 * @sin(f(seed * 7 + i * 3 + 3));
+
+        for (0..last) |k| {
+            const from = s.right.scale(clipped_face[k][0] * side).add(up.scale(clipped_face[k][1])).normalize();
+            const to = s.right.scale(clipped_face[k + 1][0] * side).add(up.scale(clipped_face[k + 1][1])).normalize();
+            const low = clipped_tone[k];
+            const high = clipped_tone[k + 1];
+            const pts = [4]V{ clippedAt(s, x, y, z0, side, w0, k), clippedAt(s, x, y, z1, side, w1, k), clippedAt(s, x, y, z1, side, w1, k + 1), clippedAt(s, x, y, z0, side, w0, k + 1) };
+
+            s.b.shadedQuad(pts, .{ from, from, to, to }, .{ low, low, high, high }, from.add(to));
+        }
+    }
+
+    for (both) |end| {
+        const swell = 1 + 0.13 * @sin(f(seed * 7 + if (end > 0) spans * 3 else 0));
+        const root = clippedAt(s, x, y, half * end, side, swell, 0);
+
+        for (1..last) |k| {
+            s.b.flatBlend(.{ root, clippedAt(s, x, y, half * end, side, swell, k), clippedAt(s, x, y, half * end, side, swell, k + 1) }, .{ clipped_tone[0], clipped_tone[k], clipped_tone[k + 1] }, s.along.scale(end));
         }
     }
 }
@@ -410,20 +458,7 @@ fn garden(s: Site, side: f32, seed: usize) void {
     s.box(paint, steel, x, height, 0, 5.58, 0.17, 2 * half + 0.09);
     s.box(32, .{ 36, 59, 53 }, x, height + 0.12, 0, 4.98, 0.17, 2 * half - 0.43);
     if (seed % 3 == 0) s.flank(lamp, .{ 31, 88, 113 }, .{ 56, 179, 193 }, x - side * 2.727, height - 0.18, 0, 0.071, half * 1.83);
-    const low: Rgb = .{ 19, 35, 32 };
-    const front = s.right.scale(-side);
-    const tufts = if (mobile) 12 else 25;
-    s.b.style = .{ .layer = 32 };
-    for (0..tufts) |k| {
-        const angle = f(seed * 11 + k * 5);
-        const offset = (2 * f(k) / tufts - 1) * (half - 0.71);
-        const foot = s.p(x - (1.48 + 0.26 * @sin(angle)) * side, height + 0.14, offset);
-        const tip = foot.add(up.scale(0.92 + @sin(angle * 0.65) * 0.39));
-        const tone: Rgb = if (k % 3 == 0) .{ 92, 121, 75 } else .{ 55, 104, 85 };
-        const width = s.along.scale(if (mobile) 1.15 else 0.82);
-        s.b.flatBlend(.{ foot.sub(width), foot.add(width), tip.add(front.scale(0.55)) }, .{ low, low, tone }, front);
-        s.b.flatBlend(.{ foot.sub(width), foot.add(width), tip.add(width).sub(front.scale(0.39)) }, .{ low, low, tone }, front);
-    }
+    hedge(s, x - 1.3 * side, height + 0.16, half - 0.5, side, seed);
     palm(s, s.p(x, height, z - 2.7), 6.31 + f(seed % 4) * 0.99, seed);
     if (seed % 3 != 1) palm(s, s.p(x + 0.9 * side, height, z + 4.72), 5.37 + f(seed % 5) * 0.73, seed + 7);
 }
@@ -519,7 +554,7 @@ fn kiosk(s: Site, side: f32, kind: usize) void {
         wash(s, s.p(x + side * 0.32, height * 0.53, -12.316), s.right.scale(0.49), up.scale(height * 0.45), s.along.neg(), spill[id], dim);
     }
     s.box(panel, wall, x + side * 6.12, height + 1.17, side * 3.23, 9.67, 2.56, 14.04);
-    s.flank(metal, ink, steel, x + 1.254 * side, height + 1.33, side * 3.23, 1.18, 11.97);
+    s.flank(6, ink, steel, x + 1.254 * side, height + 1.33, side * 3.23, 1.18, 11.97);
     s.box(paint, steel, x + side * 5.55, height, 0, 11.46, 0.27, 24.34);
     for (0..4) |n| {
         const z = f(n) * 5.78 - 8.67;

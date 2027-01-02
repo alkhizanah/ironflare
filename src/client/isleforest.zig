@@ -61,7 +61,7 @@ fn jitter(k: usize, seed: usize) f32 {
 const Ring = struct { n: usize, r: f32, y: f32, tone: f32 };
 const Lobe = struct { x: f32 = 0, z: f32 = 0, y: f32 = 0, size: f32 = 1 };
 
-fn canopy(c: Crown, lobes: []const Lobe, rings: []const Ring, fit: f32, seed: usize, trunk: bool) rl.Model {
+fn canopy(c: Crown, lobes: []const Lobe, rings: []const Ring, fit: f32, seed: usize, bark: ?f32) rl.Model {
     var b: mesh.Builder = .{};
 
     for (lobes, 0..) |lobe, k| {
@@ -71,7 +71,7 @@ fn canopy(c: Crown, lobes: []const Lobe, rings: []const Ring, fit: f32, seed: us
         part.h *= fit;
         part.reach *= lobe.size;
         part.top = c.base + (c.top - c.base) * (1 - lobe.y);
-        if (blended() and (!trunk or c.base <= 1.5) and k == 0) {
+        if (blended() and (bark == null or c.base < stem_base) and k == 0) {
             const rim = rings[rings.len - 1].y;
             part.base = @min(part.base, (0.16 - part.top * rim) / (1 - rim));
         }
@@ -80,7 +80,9 @@ fn canopy(c: Crown, lobes: []const Lobe, rings: []const Ring, fit: f32, seed: us
         dome(&b, part, rings, seed + k * 41);
     }
 
-    if (trunk and c.base > 1.5) stem(&b, c);
+    if (bark) |u| {
+        if (c.base >= (if (blended()) stem_base else 1.51)) stem(&b, c, u);
+    }
 
     return rl.LoadModelFromMesh(b.finishIndexed());
 }
@@ -100,12 +102,13 @@ fn dome(b: *mesh.Builder, c: Crown, rings: []const Ring, seed: usize) void {
     const at = struct {
         fn at(k: Crown, ring: Ring, i: usize, salt: usize, high: f32) Point {
             const a = (@as(f32, @floatFromInt(i % ring.n)) + 0.4 * jitter(i % ring.n, salt)) / @as(f32, @floatFromInt(ring.n)) * std.math.tau;
-            const r = k.reach * ring.r * (0.84 + 0.3 * jitter(i % ring.n, salt + 9));
+            const r = k.reach * ring.r * (if (blended()) 0.78 + 0.4 * jitter(i % ring.n, salt + 9) else 0.84 + 0.3 * jitter(i % ring.n, salt + 9));
+            const bob: f32 = if (blended()) 0.16 else 0.09;
             const out: Vec3 = .{ .x = @cos(a), .z = @sin(a) };
             const lit = 255 * ring.tone * (0.8 + 0.2 * jitter(i % ring.n, salt + 5));
 
             return .{
-                .p = .{ .x = k.x + out.x * r, .y = k.base + high * (ring.y + 0.09 * (jitter(i % ring.n, salt + 3) - 0.5)), .z = k.z + out.z * r },
+                .p = .{ .x = k.x + out.x * r, .y = k.base + high * (ring.y + bob * (jitter(i % ring.n, salt + 3) - 0.5)), .z = k.z + out.z * r },
                 .n = out.scale(ring.r).add(.{ .y = 0.04 + ring.y * 0.9 }).normalize(),
                 .tone = shade(k.tint, lit),
             };
@@ -135,10 +138,15 @@ fn dome(b: *mesh.Builder, c: Crown, rings: []const Ring, seed: usize) void {
             const l = c.u - side;
             const r = c.u + side;
 
-            b.smoothUvTri(.{ p.p, q.p, s.p }, .{ p.n, q.n, s.n }, .{ p.tone, q.tone, s.tone }, .{ .{ l, near }, .{ r, near }, .{ l, far } });
-            b.smoothUvTri(.{ q.p, t.p, s.p }, .{ q.n, t.n, s.n }, .{ q.tone, t.tone, s.tone }, .{ .{ r, near }, .{ r, far }, .{ l, far } });
+            outward(b, .{ p.p, q.p, s.p }, .{ p.n, q.n, s.n }, .{ p.tone, q.tone, s.tone }, .{ .{ l, near }, .{ r, near }, .{ l, far } });
+            outward(b, .{ q.p, t.p, s.p }, .{ q.n, t.n, s.n }, .{ q.tone, t.tone, s.tone }, .{ .{ r, near }, .{ r, far }, .{ l, far } });
         }
     }
+}
+
+fn outward(b: *mesh.Builder, p: [3]Vec3, n: [3]Vec3, tones: [3][3]u8, coords: [3][2]f32) void {
+    b.uv_triangles.append(std.heap.page_allocator, .{ .first = b.count, .coords = coords }) catch return;
+    b.rawTri(p, n, tones);
 }
 
 const winter = [3]f32{ 0.88, 0.95, 1.0 };
@@ -186,7 +194,7 @@ fn skirts(c: Crown, tiers: usize, points: usize, seed: usize) rl.Model {
         }
     }
 
-    if (c.base > 0.6) stem(&b, c);
+    if (c.base > 0.6) stem(&b, c, c.u);
 
     return rl.LoadModelFromMesh(b.finishIndexed());
 }
@@ -220,11 +228,49 @@ fn bare(c: Crown, arms: usize, seed: usize) rl.Model {
     return rl.LoadModelFromMesh(b.finishIndexed());
 }
 
-fn stem(b: *mesh.Builder, c: Crown) void {
+const stem_base: f32 = 0.9;
+
+fn leafed(c: Crown, file: []const u8) Crown {
+    const Leaf = struct { name: []const u8, at: [4]f32, dim: f32 = 1 };
+    const leaves = [_]Leaf{
+        .{ .name = "forest/oak", .at = .{ 0.115, 0.396, 0.105, 0.091 } },
+        .{ .name = "islands/pine", .at = .{ 0.303, 0.133, 0.15, 0.11 } },
+        .{ .name = "battle/slender", .at = .{ 0.203, 0.074, 0.05, 0.046 }, .dim = 0.8 },
+        .{ .name = "islands/olive", .at = .{ 0.156, 0.297, 0.102, 0.085 } },
+        .{ .name = "battle/broad", .at = .{ 0.221, 0.086, 0.05, 0.063 }, .dim = 0.76 },
+        .{ .name = "battle/scrub", .at = .{ 0.221, 0.345, 0.14, 0.14 } },
+    };
+    var out = c;
+
+    for (leaves) |leaf| {
+        if (std.mem.indexOf(u8, file, leaf.name) == null) continue;
+
+        out.u = leaf.at[0];
+        out.v = leaf.at[1];
+        out.w = leaf.at[2];
+        out.h = leaf.at[3];
+
+        for (&out.tint) |*t| t.* *= leaf.dim;
+    }
+
+    return out;
+}
+
+fn barkOf(file: []const u8) f32 {
+    if (std.mem.indexOf(u8, file, "olive") != null) return 0.777;
+    if (std.mem.indexOf(u8, file, "slender") != null) return 0.757;
+    if (std.mem.indexOf(u8, file, "oak") != null) return 0.752;
+
+    return 0.741;
+}
+
+fn stem(b: *mesh.Builder, c: Crown, bark: f32) void {
     const island = blended();
     const tip: Vec3 = .{ .x = c.x * 0.8, .y = if (island) c.base + (c.top - c.base) * 0.83 else c.base + 1.2 };
-    const radius: f32 = if (island) 0.52 else 0.24;
+    const radius: f32 = if (island) 0.34 else 0.24;
     const foot: f32 = if (island) -0.35 else 0;
+    const tint: [3]u8 = if (island) .{ 205, 205, 205 } else .{ 150, 104, 140 };
+    const grain: [2]f32 = if (island) .{ bark, 0.88 } else .{ c.u, c.v };
 
     for (0..3) |i| {
         const a = @as(f32, @floatFromInt(i)) * 2.0944;
@@ -233,7 +279,7 @@ fn stem(b: *mesh.Builder, c: Crown) void {
         const q: Vec3 = .{ .x = @cos(e) * radius, .y = foot, .z = @sin(e) * radius };
         const n = p.add(q).sub(.{ .y = 2 * foot }).normalize();
 
-        b.smoothUvTri(.{ tip, q, p }, @splat(n), @splat(.{ 150, 104, 140 }), @splat(.{ c.u, c.v }));
+        b.smoothUvTri(.{ tip, q, p }, @splat(n), @splat(tint), @splat(grain));
     }
 }
 
@@ -243,6 +289,7 @@ fn star(fronds: usize, segs: usize) rl.Model {
 
     const island = blended();
     const count = if (island) fronds - 1 else fronds;
+    const leaf: [3]u8 = if (island) .{ 130, 134, 130 } else .{ 166, 192, 172 };
 
     for (0..count) |i| {
         const turn = 2.39996 * @as(f32, @floatFromInt(i));
@@ -269,8 +316,8 @@ fn star(fronds: usize, segs: usize) rl.Model {
             const l: f32 = if (island) 184.5 / 512.0 else 94.5 / 512.0;
             const r: f32 = if (island) 215.5 / 512.0 else 153.5 / 512.0;
 
-            b.smoothUvTri(.{ p[0].sub(side), p[0].add(side), p[1].add(side) }, @splat(n), @splat(.{ 166, 192, 172 }), .{ .{ l, v[0] }, .{ r, v[0] }, .{ r, v[1] } });
-            b.smoothUvTri(.{ p[0].sub(side), p[1].add(side), p[1].sub(side) }, @splat(n), @splat(.{ 166, 192, 172 }), .{ .{ l, v[0] }, .{ r, v[1] }, .{ l, v[1] } });
+            b.smoothUvTri(.{ p[0].sub(side), p[0].add(side), p[1].add(side) }, @splat(n), @splat(leaf), .{ .{ l, v[0] }, .{ r, v[0] }, .{ r, v[1] } });
+            b.smoothUvTri(.{ p[0].sub(side), p[1].add(side), p[1].sub(side) }, @splat(n), @splat(leaf), .{ .{ l, v[0] }, .{ r, v[1] }, .{ l, v[1] } });
         }
     }
 
@@ -278,11 +325,11 @@ fn star(fronds: usize, segs: usize) rl.Model {
         const n: Vec3 = .{ .x = half.z, .y = 0.4, .z = half.x };
 
         if (island) {
-            const base = half.scale(if (segs == 2) 1.85 else 2.6);
+            const base = half.scale(if (segs == 2) 1.25 else 1.6);
             const high = base.scale(0.8);
             const foot = Vec3{ .y = -0.36 };
             const normal = n.normalize();
-            const tint = [3]u8{ 158, 150, 140 };
+            const tint = [3]u8{ 158, 196, 250 };
 
             b.smoothUvTri(.{ foot.add(base), foot.sub(base), crown.sub(high) }, @splat(normal), @splat(tint), .{ .{ 0.75, 0.85 }, .{ 0.8, 0.85 }, .{ 0.8, 0.72 } });
             b.smoothUvTri(.{ foot.add(base), crown.sub(high), crown.add(high) }, @splat(normal), @splat(tint), .{ .{ 0.75, 0.85 }, .{ 0.8, 0.72 }, .{ 0.75, 0.72 } });
@@ -470,7 +517,7 @@ fn load(scenery: *const propart.Props) void {
         }
 
         const card = scenery.slots[@backingInt(tree.prop)].lod orelse continue;
-        const c = tree.crown;
+        const c = if (blended()) leafed(tree.crown, shared.props.info(tree.prop).file) else tree.crown;
         const slim = tree.form == .slim;
         const cone = tree.form == .cone;
         const bushy: []const Lobe = if (cone) &.{ .{}, .{ .y = 0.34, .size = 1.12 } } else if (slim) &.{.{}} else &.{ .{ .x = -0.3, .z = 0.18, .size = 0.78 }, .{ .x = 0.36, .z = 0.3, .y = 0.17, .size = 0.68 }, .{ .x = 0.08, .z = -0.38, .y = 0.27, .size = 0.7 } };
@@ -482,8 +529,15 @@ fn load(scenery: *const propart.Props) void {
         const spire = [_]Ring{ .{ .n = 6, .r = 0.34, .y = 0.60, .tone = 0.95 }, .{ .n = 7, .r = 1, .y = 0.03, .tone = 0.52 } };
         const plain = [_]Ring{.{ .n = 5, .r = 0.98, .y = 0.04, .tone = 0.62 }};
         const hat = [_]Ring{.{ .n = 5, .r = 1.04, .y = 0.44, .tone = if (blended()) 0.80 else 0.56 }};
-        const near: []const Ring = if (cone) &spire else &full;
-        const far: []const Ring = if (cone) &plain else &low;
+        const clump = [_]Ring{ .{ .n = 5, .r = 0.84, .y = 0.71, .tone = crest * 0.94 }, .{ .n = 5, .r = 0.50, .y = 0.07, .tone = 0.5 } };
+        const lens = [_]Ring{ .{ .n = 6, .r = 0.94, .y = 0.60, .tone = crest * 0.94 }, .{ .n = 6, .r = 0.52, .y = 0.10, .tone = 0.5 } };
+        const round = [_]Ring{ .{ .n = 5, .r = 0.64, .y = 0.87, .tone = crest }, .{ .n = 5, .r = 1, .y = 0.52, .tone = 0.74 }, .{ .n = 5, .r = 0.54, .y = 0.10, .tone = 0.48 } };
+        const leafy = blended() and !cone and !slim;
+        const plainest = assets.mobile or settings.map_detail == 0;
+        const near: []const Ring = if (cone) &spire else if (!leafy) &full else if (plainest) &clump else &round;
+        const middle: []const Ring = if (!leafy) near else if (plainest) &clump else if (settings.map_detail == 1) &lens else &round;
+        const far: []const Ring = if (cone) &plain else if (leafy) &clump else &low;
+        const bark = barkOf(shared.props.info(tree.prop).file);
 
         if (c.snow > 0) {
             set.* = if (slim) .{ bare(c, 5, k), bare(c, 4, k), bare(c, 2, k), bare(c, 0, k) } else .{ skirts(c, 4, 8, k), skirts(c, 3, 8, k), skirts(c, 2, 6, k), skirts(c, 1, 6, k) };
@@ -493,10 +547,10 @@ fn load(scenery: *const propart.Props) void {
             continue;
         }
 
-        set[0] = canopy(c, bushy, near, 0.7, k * 7 + 1, true);
-        set[1] = canopy(c, &.{.{}}, near, 0.5, k * 7 + 2, true);
-        set[2] = canopy(c, &.{.{}}, far, 0.4, k * 7 + 3, !assets.mobile);
-        set[3] = canopy(c, &.{.{}}, if (cone) &plain else &hat, 0.4, k * 7 + 4, false);
+        set[0] = canopy(c, bushy, near, 0.7, k * 7 + 1, bark);
+        set[1] = canopy(c, &.{.{}}, middle, 0.5, k * 7 + 2, bark);
+        set[2] = canopy(c, &.{.{}}, far, 0.4, k * 7 + 3, if (assets.mobile or (leafy and plainest)) null else bark);
+        set[3] = canopy(c, &.{.{}}, if (cone) &plain else &hat, 0.4, k * 7 + 4, null);
 
         for (set) |m| m.?.materials[0].maps[0].texture = card.materials[@intCast(card.meshMaterial[0])].maps[0].texture;
     }

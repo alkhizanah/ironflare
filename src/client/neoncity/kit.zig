@@ -31,6 +31,7 @@ var found: std.ArrayList(Light) = .empty;
 pub var reader: *const fn ([:0]const u8) ?[]u8 = undefined;
 pub var free: *const fn ([]u8) void = undefined;
 pub var phone = false;
+pub var detail: u8 = 2;
 
 fn at(comptime T: type, bytes: []const u8, off: usize) T {
     return @bitCast(bytes[off..][0..@sizeOf(T)].*);
@@ -215,10 +216,51 @@ fn boardsOf(path: []const u8, verts: []Vertex, index: []const u16) []Board {
     return out.toOwnedSlice(gpa) catch &.{};
 }
 
+fn shining(s: Shape) f32 {
+    var sum: f32 = 0;
+    var t: usize = 0;
+
+    while (t < s.index.len) : (t += 3) {
+        const a = s.verts[s.index[t]];
+
+        if (a.layer != 25) continue;
+
+        const b = s.verts[s.index[t + 1]].p;
+        const c = s.verts[s.index[t + 2]].p;
+        const u = [3]f32{ b[0] - a.p[0], b[1] - a.p[1], b[2] - a.p[2] };
+        const v = [3]f32{ c[0] - a.p[0], c[1] - a.p[1], c[2] - a.p[2] };
+        const x = u[1] * v[2] - u[2] * v[1];
+        const y = u[2] * v[0] - u[0] * v[2];
+        const z = u[0] * v[1] - u[1] * v[0];
+
+        sum += @sqrt(x * x + y * y + z * z) / 2;
+    }
+
+    return sum;
+}
+
+fn close(name: []const u8, mid: Shape) Shape {
+    const share = ([_]usize{ 2, 3, 4 })[@min(detail, 2)];
+    const thin = std.mem.startsWith(u8, name, "rail_");
+    const limit = mid.index.len / 3 * (if (thin) @max(share, 4) else share) / 2;
+    const bright = 0.75 * shining(mid);
+
+    for ([_][]const u8{ "hd", "hd.lod1", "hd.lod2", "hd.lod3" }) |step| {
+        var buf: [128]u8 = undefined;
+        const s = shape(std.fmt.bufPrintSentinel(&buf, "props/neon/{s}.{s}.glb", .{ name, step }, 0) catch return mid) orelse continue;
+
+        if (s.index.len / 3 <= limit and shining(s) >= bright) return s;
+
+        drop(s);
+    }
+
+    return mid;
+}
+
 fn open(name: []const u8) ?Piece {
     var buf: [128]u8 = undefined;
     const mid = shape(std.fmt.bufPrintSentinel(&buf, "props/neon/{s}.glb", .{name}, 0) catch return null) orelse return null;
-    const near = if (phone) mid else shape(std.fmt.bufPrintSentinel(&buf, "props/neon/{s}.hd.glb", .{name}, 0) catch return null) orelse mid;
+    const near = if (phone) mid else close(name, mid);
     const far = shape(std.fmt.bufPrintSentinel(&buf, "props/neon/{s}.far.glb", .{name}, 0) catch return null) orelse mid;
     const key = gpa.dupe(u8, name) catch return null;
     const from = found.items.len;

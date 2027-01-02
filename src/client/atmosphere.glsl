@@ -135,6 +135,43 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     float beach = (1.0 - smoothstep(3.6,6.2,worldPos.y)) * (1.0 - smoothstep(0.0,0.055,col.g - col.r));
     water *= 1.0 - 0.88 * beach * (1.0 - road);
 #endif
+#ifndef GL_ES
+    float turf = smoothstep(0.0,0.045,col.g - max(col.r,col.b)) * (1.0 - 0.8*road);
+    water = smoothstep(0.50,0.575,basin + 0.012*road) * smoothstep(0.971,0.999,normal.y) * (1.0 - 0.7*turf);
+#if defined(BIG_GROUND) && defined(CLEAN_ROAD)
+    water *= 1.0 - 0.88 * beach * (1.0 - road);
+#endif
+#ifdef WET_SNOW
+    float snowy = smoothstep(0.10,0.22,col.b) * smoothstep(-0.02,0.03,col.b - col.r);
+    water *= 1.0 - 0.85*snowy;
+#endif
+    float glance = angle*angle;
+    float mirror = mix(0.03 + 0.26*glance,0.12 + 0.70*glance,water) * (1.0 - 0.72*turf) * (1.0 - 0.6*smoothstep(60.0,170.0,dist));
+#ifdef WET_SNOW
+    mirror *= 1.0 - 0.7*snowy;
+#endif
+    vec3 ray = (2.0*nv)*normal - v;
+    ray.y += (grit-0.5)*(0.50 - 0.42*water);
+    if (water > 0.0 && dist < 13.0) {
+        highp vec2 at = q*4.096;
+        vec2 ring = drops(at,dropAway(at),dist,1.0)*water*0.35;
+        ray.xz += ring;
+    }
+    float cloud = textureLod(matLib,vec3(ray.xz/max(ray.y + 0.12,0.12)*0.045,44.0),4.0).r;
+    vec3 seen = mix(skyTint(ray),fogColor,0.35*angle) * (0.70 + 1.5*smoothstep(0.47,0.60,cloud)*(1.0 - smoothstep(0.80,0.97,angle)) - 0.22*smoothstep(0.88,0.985,angle));
+    seen = min(seen,fogColor*1.25 + 0.07) * 1.2;
+    vec3 soak = max(mix(vec3(dot(col,vec3(0.3,0.59,0.11))),col,1.25),vec3(0.0));
+    float dark = mix(0.60 - 0.12*water,0.80,turf);
+#if defined(POROUS_SAND) || defined(FRONTIER_RECEIVER)
+    soak *= vec3(1.0,0.90,0.80);
+    dark *= 0.86;
+#endif
+#ifdef WET_SNOW
+    dark = mix(dark,0.93 - 0.2*water,snowy);
+#endif
+    puddle = amount*(0.25 + 0.60*water)*(1.0 - 0.6*turf);
+    return mix(col,soak*dark*(1.0 - mirror) + seen*mirror,amount);
+#endif
     float soaked = smoothstep(0.29,0.53,basin);
     puddle = amount * water * (0.37 + 1.02*grit*grit);
     vec3 r = (2.0*nv)*normal - v;
@@ -164,7 +201,7 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     float damp = (0.75 - 0.15*water - 0.04*road) * (0.92 + 0.10*smoothstep(0.18,0.46,col.b));
 #endif
 #ifdef WET_SNOW
-    damp = mix(damp, 0.93 - 0.24*water, smoothstep(0.30,0.46,col.b));
+    damp = mix(damp, 0.93 - 0.24*water, smoothstep(0.10,0.22,col.b) * smoothstep(-0.02,0.03,col.b - col.r));
 #endif
 #ifdef FOREST_GRANITE
     // Reflect the overcast sky in the broken film between the aggregate.

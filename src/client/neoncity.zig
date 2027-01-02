@@ -532,6 +532,7 @@ pub fn load() void {
     kit.reader = read;
     kit.free = free;
     kit.phone = phone;
+    kit.detail = @import("settings.zig").map_detail;
     gl.aside({}, prepare);
 
     var sets: [3][]weld.Block = @splat(&.{});
@@ -800,6 +801,7 @@ pub fn backdrop(r: *gfx.Renderer, eye: Vec3) void {
     lay(&heavens, r, eye, .{ 0, 0, 0 });
     gl.array(dome.list);
     gl.drawElements(0, @intCast(dome.count), false);
+    melts(r, eye);
     lay(&pond, r, eye, .{ 0, 0, 0 });
     gl.enable(gl.blending, true);
     gl.blendNormal();
@@ -846,6 +848,77 @@ pub fn cull(r: *gfx.Renderer, eye: Vec3) void {
 }
 
 const near_reach: f32 = if (phone) 0 else 17;
+const none: u8 = 0xff;
+const melt_time: f32 = 0.5;
+const Tier = struct { now: u8 = none, past: u8 = none, began: f32 = 0, drawn: u32 = 0 };
+var tiers: [256]Tier = @splat(.{});
+var tier_frame: u32 = 0;
+var tier_eye: Vec3 = .{};
+
+const Ghost = struct { index: u16 = 0, level: u8 = 0, share: f32 = 0, rising: bool = false };
+var ghosts: [256]Ghost = undefined;
+var ghost_n: usize = 0;
+
+fn melts(r: *gfx.Renderer, eye: Vec3) void {
+    if (ghost_n == 0 or city.id == 0) return;
+
+    const glproc = @import("glproc.zig");
+
+    lay(&city, r, eye, .{ 0, 0, 0 });
+
+    if (!phone) gl.bind(Slot.store, gl.flat, store_tex);
+
+    gl.depthWrites(true);
+    gl.enable(gl.culling, true);
+    gl.enable(gl.blending, true);
+
+    for (ghosts[0..ghost_n]) |g| {
+        glproc.blendShare(g.share);
+        glproc.depthLean(if (g.rising) -1 else 1);
+        emit(shapeOf(blocks[g.index], g.level));
+    }
+
+    glproc.blendShare(null);
+    glproc.depthLean(0);
+    gl.enable(gl.blending, false);
+    gl.enable(gl.culling, false);
+    gl.depthWrites(false);
+
+    if (!phone) gl.bind(Slot.store, gl.flat, 0);
+
+    ghost_n = 0;
+}
+
+fn shapeOf(b: Block, level: u8) Shape {
+    return switch (level) {
+        0 => b.near,
+        1 => b.mid,
+        else => b.far,
+    };
+}
+
+fn levelAt(gap: f32, close: f32, middle: f32) u8 {
+    return if (gap < close) 0 else if (gap < middle) 1 else 2;
+}
+
+fn held(t: *Tier, gap: f32, close: f32, middle: f32, now: f32) void {
+    const fresh = t.now == none or tier_frame -% t.drawn > 8;
+    const closer = levelAt(gap * 1.06, close, middle);
+    const farther = levelAt(gap * 0.94, close, middle);
+
+    t.drawn = tier_frame;
+
+    if (fresh) {
+        t.now = levelAt(gap, close, middle);
+        t.past = none;
+    } else if (t.past != none and (now - t.began >= melt_time or now < t.began)) {
+        t.past = none;
+    } else if (t.past == none and (closer < t.now or farther > t.now)) {
+        t.past = t.now;
+        t.now = if (closer < t.now) closer else farther;
+        t.began = now;
+    }
+}
 
 pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     if (city.id == 0 or r.phase == .shadow) return;
@@ -856,6 +929,10 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     const Entry = struct {
         gap: f32,
         index: u16,
+        solid: u8 = 0,
+        ghost: u8 = none,
+        share: f32 = 0,
+        rising: bool = false,
 
         fn less(_: void, a: @This(), b: @This()) bool {
             return a.gap < b.gap;
@@ -885,6 +962,31 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     std.mem.sort(Entry, order[0..n], {}, Entry.less);
     const close: f32 = if (!phone and strain.weak) 12 else near_reach;
     const middle: f32 = if (phone) 21 else 47;
+    const clock_now: f32 = gfx.clock orelse @floatCast(rl.GetTime());
+
+    if (r.phase == .main) {
+        const leap = eye.sub(tier_eye);
+
+        tier_eye = eye;
+        tier_frame +%= if (leap.dot(leap) > 144) 16 else 1;
+    }
+
+    for (order[0..n]) |*o| {
+        const t = &tiers[o.index % tiers.len];
+
+        if (r.phase == .main) held(t, o.gap, close, middle, clock_now);
+
+        o.solid = if (t.now == none) levelAt(o.gap, close, middle) else t.now;
+
+        if (phone or t.past == none) continue;
+
+        const along = std.math.clamp((clock_now - t.began) / melt_time * 2, 0, 2);
+
+        o.rising = along < 1;
+        o.solid = if (o.rising) t.past else t.now;
+        o.ghost = if (o.rising) t.now else t.past;
+        o.share = shared.terrain.smooth(0, 1, if (o.rising) along else 2 - along);
+    }
 
     if (!phone and outline.id != 0) {
         gl.use(outline.id);
@@ -895,7 +997,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
         for (order[0..n]) |o| {
             const b = blocks[o.index];
 
-            emit(if (o.gap < close) b.near else if (o.gap < middle) b.mid else b.far);
+            emit(shapeOf(b, o.solid));
         }
 
         glColorMask(1, 1, 1, 1);
@@ -924,11 +1026,22 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     for (order[0..n]) |o| {
         const b = blocks[o.index];
 
-        emit(if (o.gap < close) b.near else if (o.gap < middle) b.mid else b.far);
+        emit(shapeOf(b, o.solid));
         drawn += 1;
     }
 
-    const at = tramAt(gfx.clock orelse @floatCast(rl.GetTime()));
+    ghost_n = 0;
+
+    if (r.phase == .main) {
+        for (order[0..n]) |o| {
+            if (o.ghost == none) continue;
+
+            ghosts[ghost_n] = .{ .index = o.index, .level = o.ghost, .share = o.share, .rising = o.rising };
+            ghost_n += 1;
+        }
+    }
+
+    const at = tramAt(clock_now);
 
     if (@abs(at) < 130) {
         set3(city.spot("shift"), .{ at, dress.tram_y - 3.1, dress.tram_z });

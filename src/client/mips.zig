@@ -175,6 +175,14 @@ pub fn exact(texture: rl.Texture2D) void {
     glBindTexture(0x0de1, 0);
 }
 
+pub fn relief(texture: rl.Texture2D) void {
+    if (assets.mobile or !pictured(texture.id) or texture.mipmaps < 2) return;
+
+    glBindTexture(0x0de1, texture.id);
+    @import("glproc.zig").lightAnisotropy(0x0de1);
+    glBindTexture(0x0de1, 0);
+}
+
 pub fn limit(texture: rl.Texture2D, last: f32) void {
     glBindTexture(0x0DE1, texture.id);
     glTexParameterf(0x0DE1, 0x813D, last);

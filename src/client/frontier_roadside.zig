@@ -1035,7 +1035,7 @@ fn shed(b: *Builder, route: *const Route, spec: layout.Shack) void {
     defer b.grime = saved;
     const front: f32 = if (spec.across > 0) -1 else 1;
     const face = f.right.scale(front);
-    const lime = settings.map_detail == 2 and (!spec.tin or spec.sample == 440);
+    const lime = !@import("assets.zig").mobile and (!spec.tin or spec.sample == 440);
     const wall: Style = .{ .color = if (lime) .{ 196, 180, 154 } else spec.wall, .layer = if (lime) plaster else if (spec.tin) corrugated else 30 };
     const At = struct {
         o: Vec3,

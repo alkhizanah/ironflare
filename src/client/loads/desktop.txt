@@ -1493,7 +1493,7 @@ cars/venomf5/body.k7.png
 cars/venomf5/body.k8.png
 @map forest
 pvs/forest.bin
-textures/terrain/forest_crag_a.jpg
+textures/terrain/forest_rock_a.jpg
 textures/terrain/forest_crag_n.jpg
 textures/terrain/forest_lawn_a.jpg
 textures/terrain/forest_grass_n.jpg

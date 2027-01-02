@@ -400,7 +400,7 @@ fn block(p: Part) void {
                 }
 
                 plate(bayName(&buf, kind, style), face, lo, hi, .{ .front = true });
-                if (!bare) grit.bay(.{ .foot = vec(mid.x, y, mid.z), .out = out, .yaw = yawOf(face), .w = w, .step = step, .floor = k, .top = k + 1 == shown, .kind = kind, .hidden = hidden, .airy = airy });
+                if (!bare) grit.bay(.{ .foot = vec(mid.x, y, mid.z), .out = out, .yaw = yawOf(face), .w = w, .step = step, .floor = if (y < 1) 0 else @max(k, 1), .top = k + 1 == shown, .kind = kind, .hidden = hidden, .airy = airy });
 
                 if (std.mem.eql(u8, kind, "door")) {
                     const foot = vec(mid.x, y, mid.z).add(out.scale(0.24));

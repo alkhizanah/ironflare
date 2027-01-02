@@ -1847,11 +1847,10 @@ fn loadStep(label: [:0]const u8, progress: f32) void {
 }
 
 extern fn mallopt(param: c_int, value: c_int) callconv(.c) c_int;
-extern fn malloc_trim(pad: usize) callconv(.c) c_int;
 
 fn releaseHeap() void {
     if (!assets.mobile) {
-        if (builtin.os.tag == .linux) _ = malloc_trim(0);
+        memlog.playing();
 
         return;
     }
@@ -1865,6 +1864,7 @@ fn releaseHeap() void {
 pub fn main() void {
     if (!assets.mobile) surfaceaudit.init();
     carlab.init();
+    memlog.loading();
     memlog.at("main");
     walkcam.lodSwitch();
 
@@ -2008,6 +2008,7 @@ fn threadsWanted() bool {
 fn session(ui_dir: []const u8) bool {
     var carried: ?gfx.Renderer = null;
     const first = first_session;
+    memlog.loading();
     memlog.at("session start");
 
     first_session = false;
@@ -3501,8 +3502,10 @@ fn session(ui_dir: []const u8) bool {
         renderer.ssao = renderer.post and pristine.ssao;
         renderer.fx.destination = if (target) |rt| rt.id else 0;
         strain.sampled = settings.msaa and !(nitroview.racing and settings.preset == .high) and std.c.getenv("DF_NOMSAA") == null;
-        renderer.fxaa = renderer.post and !strain.sampled;
-        renderer.fx.samples = if (strain.sampled) 4 else 0;
+        const two_samples = !assets.mobile and renderer.post;
+        renderer.fxaa = renderer.post and (!strain.sampled or two_samples);
+        renderer.fx.samples = if (!strain.sampled) 0 else if (two_samples) 2 else 4;
+        strain.widened = !assets.mobile and renderer.fx.samples < 4;
 
         render.headlights(&renderer, &game, .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z });
         jetmode.prepass(if (target) |rt| rt.texture.width else rl.GetRenderWidth(), if (target) |rt| rt.texture.height else rl.GetRenderHeight());

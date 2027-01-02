@@ -1,0 +1,396 @@
+{
+ "ac": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "apartment": {
+  "is": "plaster",
+  "but": {
+   "brown+vivid": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "awning": {
+  "is": "cloth",
+  "but": {
+   "dark+!vivid": "metal",
+   "brown": "wood"
+  }
+ },
+ "barhut": {
+  "is": "wood",
+  "but": {
+   "grey": "metal",
+   "dim+!vivid": "clay",
+   "pale+!vivid": "cloth"
+  }
+ },
+ "barrow": {
+  "is": "painted_metal",
+  "but": {
+   "brown": "wood"
+  }
+ },
+ "bed": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "bench": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "bikerack": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "bin": {
+  "is": "painted_metal",
+  "but": {
+   "dark+!vivid": "matte"
+  }
+ },
+ "blockwall": "concrete",
+ "board": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "compost": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "cone": "painted_metal",
+ "corner": {
+  "is": "plaster",
+  "but": {
+   "brown": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "crate": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "drop": {
+  "is": "metal",
+  "but": {
+   "brown": "wood"
+  }
+ },
+ "drum": "painted_metal",
+ "fascia": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "firewood": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "garage": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "gate": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "goods": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "grate": {
+  "is": "metal",
+  "but": {
+   "brown": "wood"
+  }
+ },
+ "greenhouse": {
+  "is": "glass",
+  "but": {
+   "brown": "wood"
+  }
+ },
+ "grill": {
+  "is": "metal",
+  "but": {
+   "brown": "wood"
+  }
+ },
+ "guardrail": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "guardrail_black": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "guardrail_white": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "kanji": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "konbini": {
+  "is": "plaster",
+  "but": {
+   "brown": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "lamp": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "lantern": {
+  "is": "cloth",
+  "but": {
+   "dark": "metal"
+  }
+ },
+ "laundry": {
+  "is": "cloth",
+  "but": {
+   "dark+!vivid": "metal",
+   "brown": "wood"
+  }
+ },
+ "longspan": {
+  "is": "metal",
+  "but": {
+   "brown": "wood"
+  }
+ },
+ "manhole": {
+  "is": "metal",
+  "but": {
+   "brown": "wood"
+  }
+ },
+ "mast": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "meter": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "mirror": {
+  "is": "painted_metal"
+ },
+ "noren": {
+  "is": "cloth",
+  "but": {
+   "dark+!vivid": "metal",
+   "brown": "wood"
+  }
+ },
+ "parlour": {
+  "is": "plaster",
+  "but": {
+   "brown": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "pipe": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "planks": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "planter": "concrete",
+ "pole": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "postbox": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "ramen": {
+  "is": "wood",
+  "but": {
+   "pale+!vivid": "plaster",
+   "grey": "metal",
+   "dim+!vivid": "clay",
+   "red": "cloth"
+  }
+ },
+ "rock": "stone",
+ "rollup": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "rooftank": {
+  "is": "painted_metal"
+ },
+ "shelter": {
+  "is": "painted_metal",
+  "but": {
+   "brown": "wood",
+   "pale": "concrete"
+  }
+ },
+ "shop2": {
+  "is": "plaster",
+  "but": {
+   "brown": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "shop3": {
+  "is": "plaster",
+  "but": {
+   "brown": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "shutter": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "siding": {
+  "is": "painted_wood"
+ },
+ "signal": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "span": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "stairs": "concrete",
+ "stonefence": "stone",
+ "terrace": "concrete",
+ "toolshed": {
+  "is": "wood",
+  "but": {
+   "green": "painted_wood",
+   "dim+!vivid": "metal"
+  }
+ },
+ "tower": {
+  "is": "plaster",
+  "but": {
+   "brown": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "vending": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "walllamp": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "washing": {
+  "is": "cloth",
+  "but": {
+   "brown": "wood",
+   "dark": "metal"
+  }
+ },
+ "wheelie": {
+  "is": "painted_metal",
+  "but": {
+   "brown+dim": "wood"
+  }
+ },
+ "wide": {
+  "is": "plaster",
+  "but": {
+   "brown": "wood",
+   "blue": "glass",
+   "dim+!vivid": "metal",
+   "red": "painted_metal"
+  }
+ },
+ "blade": {
+  "is": "painted_metal"
+ }
+}

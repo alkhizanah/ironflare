@@ -598,7 +598,7 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
             else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "cars"))
                 &.{".pc.glb"}
             else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "props"))
-                &.{ ".hd.glb", ".hd.lod.glb", ".hd.lod1.glb", ".hd.lod2.glb", ".hd.impostor.glb", ".hd.lods", "neon/layers.hd.jpg", "neon/store.hd.jpg", "neon/layers.relief.hd.jpg", "neon/layers.glow.png", "neon/fine.bin" }
+                &.{ ".hd.glb", ".hd.lod.glb", ".hd.lod1.glb", ".hd.lod2.glb", ".hd.lod3.glb", ".hd.lod4.glb", ".hd.lod5.glb", ".hd.impostor.glb", ".hd.lods", "neon/layers.hd.jpg", "neon/store.hd.jpg", "neon/layers.relief.hd.jpg", "neon/layers.glow.png", "neon/fine.bin" }
             else if (std.mem.eql(u8, name, "props"))
                 &.{"neon/layers.etc"}
             else
@@ -641,6 +641,20 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
 
         _ = merged.addCopyDirectory(staged.getDirectory(), ".", .{});
         _ = merged.addCopyDirectory(generated, ".", .{});
+        source = merged.getDirectory();
+    }
+
+    if (!std.mem.eql(u8, platform, "android") and python != null) {
+        const lighten = b.addSystemCommand(&.{python.?});
+
+        lighten.addFileArg(b.path("tools/leanmodels.py"));
+        lighten.addDirectoryArg(staged.getDirectory());
+
+        const lean = lighten.addOutputDirectoryArg("lean");
+        const merged = b.addWriteFiles();
+
+        _ = merged.addCopyDirectory(staged.getDirectory(), ".", .{});
+        _ = merged.addCopyDirectory(lean, ".", .{});
         source = merged.getDirectory();
     }
 

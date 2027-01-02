@@ -177,8 +177,9 @@ pub fn draw(r: *gfx.Renderer) void {
         const dark = r.environment.night > 0;
         const wet = r.environment.rain > 0;
         const warm = r.environment.sunset > 0;
-        const haze: [3]f32 = if (dark) .{ 26, 36, 58 } else if (wet) .{ 78, 88, 98 } else if (warm) .{ 150, 134, 136 } else .{ 108, 138, 150 };
-        const glow: f32 = if (dark) 0.34 else if (wet) 0.6 else 1;
+        const grey = r.environment.id == .overcast;
+        const haze: [3]f32 = if (dark) .{ 26, 36, 58 } else if (wet) .{ 78, 88, 98 } else if (warm) .{ 150, 134, 136 } else if (grey) .{ 104, 114, 120 } else .{ 108, 138, 150 };
+        const glow: f32 = if (dark) 0.34 else if (wet) 0.6 else if (grey) 0.68 else 1;
 
         for (ridges, 0..) |ridge, i| {
             for (0..sectors) |s| {

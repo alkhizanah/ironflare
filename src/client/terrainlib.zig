@@ -5,6 +5,7 @@ const shared = @import("shared");
 const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const glproc = @import("glproc.zig");
+const ground = @import("surfaces.zig");
 
 extern fn glGenTextures(n: c_int, ids: *c_uint) callconv(.c) void;
 extern fn glBindTexture(target: c_uint, id: c_uint) callconv(.c) void;
@@ -78,7 +79,8 @@ const Material = enum {
             .rock_quarry => .{ 0.3898, 0.3882, 0.3802 },
             .rock_mossy => .{ 0.4614, 0.4481, 0.3821 },
             .forest_race_rock => if (shared.maps.forest_race.dusk) .{ 0.285, 0.2843, 0.2772 } else if (shared.maps.forest_race.noon) .{ 0.3832, 0.3822, 0.3726 } else .{ 0.255, 0.2543, 0.248 },
-            .forest_rock, .forest_crag => .{ 0.186, 0.1855, 0.184 },
+            .forest_rock => .{ 0.2872, 0.2434, 0.1748 },
+            .forest_crag => .{ 0.186, 0.1855, 0.184 },
             .forest_turf, .forest_lawn => if (shared.terrain.current == .forest and shared.maps.forest.hour == .day) .{ 0.3775, 0.4282, 0.205 } else .{ 0.3775, 0.4282, 0.1893 },
             .grass, .forest_grass, .forest_meadow => .{ 0.3775, 0.4282, 0.1893 },
             .snow => .{ 0.7806, 0.7865, 0.79 },
@@ -134,7 +136,7 @@ fn setFor(map: shared.terrain.Map) Set {
         // A racing cut exposes the same fractured stone through the scree.
         // Reuse layer zero on the aprons instead of the smooth dirt tile.
         .forest_race => .{ .rock = .forest_race_rock, .grass = if (shared.maps.forest_race.noon) .forest_turf else .grass, .dirt = .forest_floor, .sand = .dirt, .snow = .snow, .rock_tile = 17, .ground_tile = 3.6, .keep = 0.12, .rock_normal = 0.70, .grey_rock = 1, .ground_normal = if (shared.maps.forest_race.noon) 1.2 else 0.65, .macro_mix = if (shared.maps.forest_race.noon) 0.9 else 0.59, .scree = null, .steep = .{ 0.54, 0.76 }, .paint_blur = -0.63 },
-        .forest => .{ .rock = .forest_crag, .grass = if (shared.maps.forest.hour == .day) .forest_lawn else .forest_turf, .dirt = if (shared.maps.forest.hour == .day) .dry_ground else .forest_litter, .sand = if (shared.maps.forest.hour == .day) .dry_ground else .forest_soil, .snow = .snow, .rock_tile = 13, .ground_tile = 2.05, .rock_normal = 0.34, .grey_rock = 1, .macro = 0.28, .ground_normal = 0.88, .macro_mix = if (shared.maps.forest.hour == .day) 0.24 else 0.2, .scree = null },
+        .forest => .{ .rock = .forest_rock, .grass = if (shared.maps.forest.hour == .day) .forest_lawn else .forest_turf, .dirt = if (shared.maps.forest.hour == .day) .dry_ground else .forest_litter, .sand = if (shared.maps.forest.hour == .day) .dry_ground else .forest_soil, .snow = .snow, .rock_tile = 13, .ground_tile = 2.05, .rock_normal = 0.34, .grey_rock = 1, .macro = 0.28, .ground_normal = 0.88, .macro_mix = if (shared.maps.forest.hour == .day) 0.24 else 0.2, .scree = null },
         .construction => .{ .rock = .dry_ground, .grass = .dry_ground, .dirt = .dry_ground, .sand = .dry_ground, .snow = .gravel, .steep = .{ -1.2, 0.3 }, .rock_normal = if (shared.maps.construction.noon) 1.0 else 0.75, .macro_mix = if (shared.maps.construction.noon) 0.45 else 0.25 },
         .japan => .{ .rock = .rock_mossy, .grass = .forest_grass, .dirt = .gravel, .sand = .sand, .snow = .gravel, .pave = .{ 2, 3, 1, 0 }, .ground_tile = 1.3, .ground_normal = 1.05, .macro_mix = 0.2, .crunch = 1.25 },
         .battle_volcano => .{ .rock = .forest_crag, .grass = .forest_turf, .dirt = .lava_rope, .sand = .sand, .snow = .lava_wall, .scree = 1, .rock_tile = 11, .rock_normal = 1, .ground_tile = 3.2, .macro_mix = 0.6, .steep = .{ 0.42, 0.66 } },
@@ -236,11 +238,26 @@ fn layerName(buf: []u8, m: Material, layer: usize, ext: []const u8) ![]const u8 
         .alpine_mud, .frontier_dust => .dry_ground,
         .frontier_racewall => if (layer == 0) m else .frontier_cliff,
         .forest_soil => .dirt,
+        .forest_rock => if (layer == 0) m else .forest_crag,
         .forest_litter => .forest_floor,
         else => m,
     };
 
     return std.fmt.bufPrint(buf, "textures/terrain/{s}_{c}.{s}", .{ @tagName(file), @as(u8, if (layer == 0) 'a' else 'n'), ext });
+}
+
+fn drawn(m: Material) ?ground.Kind {
+    if (assets.mobile) return null;
+
+    return switch (m) {
+        .alpine_snow, .snow => .snow,
+        .alpine_track => .trodden,
+        .gravel => .gravel,
+        .dry_ground, .alpine_mud, .frontier_dust => .earth,
+        .dirt, .forest_soil => .dirt,
+        .sand => .sand,
+        else => null,
+    };
 }
 
 fn compressed(mats: []const Material) bool {
@@ -297,6 +314,8 @@ fn plain(mats: []const Material) bool {
     for (0..layers) |layer| {
         assets.pace();
 
+        if (drawn(mats[layer / 2]) != null and pixels.len > 0) continue;
+
         const sub = layerName(&name, mats[layer / 2], layer % 2, "jpg") catch return false;
         var image = rl.LoadImage(assets.file(&buf, sub).ptr);
 
@@ -323,6 +342,18 @@ fn plain(mats: []const Material) bool {
     glGenTextures(1, &texture);
     glBindTexture(tex_array, texture);
     glproc.texImage3D(tex_array, 0, 0x8058, side, side, @intCast(layers), 0, 0x1908, 0x1401, pixels.ptr);
+
+    var jobs: [max_materials + 1]ground.Job = undefined;
+    var wanted: usize = 0;
+
+    for (mats, 0..) |m, k| if (drawn(m)) |kind| {
+        jobs[wanted] = .{ .kind = kind, .layer = @intCast(k * 2), .mean = m.mean() };
+        wanted += 1;
+    };
+
+    if (wanted > 0 and !ground.draw(texture, side, jobs[0..wanted])) return false;
+
+    glBindTexture(tex_array, texture);
     glproc.generateMipmap(tex_array);
     @import("texpack.zig").squeezeArray(texture, side, @intCast(layers));
 

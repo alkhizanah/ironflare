@@ -103,13 +103,6 @@ const sticks = [_]Item{
     zoneRow("Trigger fire point", &settings.fire_point, 0.9),
 };
 
-const map_detail = Item{
-    .label = "Map detail",
-    .custom = !assets.mobile,
-    .kind = .{ .choice = .{ .ptr = &settings.map_detail, .names = &settings.map_detail_names } },
-    .note = "Applies on next map load",
-};
-
 const surface_detail = Item{
     .label = "Surface detail",
     .custom = true,
@@ -120,7 +113,6 @@ const surface_detail = Item{
 const graphics_desktop = [_]Item{
     .{ .label = "Quality", .kind = .preset, .note = "Detail applies on map load, AA on restart" },
     .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
-    map_detail,
     surface_detail,
     .{ .label = "Soft shadows", .kind = .{ .toggle = &settings.soft_shadows }, .custom = true },
     .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
@@ -134,7 +126,6 @@ const graphics_desktop = [_]Item{
 const graphics_mobile = [_]Item{
     .{ .label = "Quality", .kind = .preset },
     .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
-    map_detail,
     .{ .label = "Soft shadows", .kind = .{ .toggle = &settings.soft_shadows }, .custom = true },
     .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "Benchmark", .kind = .bench },

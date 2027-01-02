@@ -77,9 +77,9 @@ const day_paint: Paint = .{
     .mud_dry = .{ 78, 67, 53 },
     .bank = .{ 42, 51, 24 },
     .slope = .{ 37, 49, 23 },
-    .granite = .{ 47, 50, 53 },
-    .granite_dry = .{ 63, 65, 65 },
-    .foot = .{ 112, 110, 96 },
+    .granite = .{ 84, 76, 61 },
+    .granite_dry = .{ 99, 89, 72 },
+    .foot = .{ 92, 86, 66 },
     .ledge = .{ 35, 50, 21 },
 };
 
@@ -87,21 +87,21 @@ const dim_paint: Paint = .{
     .shade = .{ 62, 84, 40 },
     .light = .{ 91, 118, 50 },
     .deep = .{ 46, 58, 35 },
-    .dry = .{ 108, 109, 66 },
+    .dry = .{ 98, 112, 62 },
     .under = .{ 58, 68, 41 },
     .trodden = .{ 96, 91, 59 },
     .trodden_dry = .{ 114, 101, 79 },
-    .verge = .{ 88, 88, 54 },
+    .verge = .{ 78, 92, 52 },
     .trail = .{ 120, 106, 85 },
-    .trail_dry = .{ 154, 139, 118 },
+    .trail_dry = .{ 138, 124, 104 },
     .rut = .{ 108, 92, 69 },
     .clearing = .{ 114, 102, 79 },
-    .yard_turf = .{ 96, 99, 56 },
-    .yard_edge = .{ 100, 96, 60 },
-    .yard = .{ 155, 140, 119 },
+    .yard_turf = .{ 84, 100, 52 },
+    .yard_edge = .{ 90, 97, 56 },
+    .yard = .{ 138, 124, 104 },
     .pitch = .{ 102, 92, 60 },
     .hearth = .{ 118, 105, 84 },
-    .hearth_dry = .{ 154, 139, 118 },
+    .hearth_dry = .{ 138, 124, 104 },
     .seat = .{ 109, 99, 76 },
     .seat_deep = .{ 90, 82, 64 },
     .beach = .{ 146, 130, 98 },
@@ -126,11 +126,11 @@ const dusk_paint = blk: {
     p.slope = .{ 82, 88, 52 };
     p.ledge = .{ 126, 104, 76 };
     p.trail = .{ 124, 113, 82 };
-    p.trail_dry = .{ 156, 143, 106 };
+    p.trail_dry = .{ 138, 125, 94 };
     p.rut = .{ 106, 95, 67 };
-    p.yard = .{ 154, 141, 106 };
+    p.yard = .{ 138, 125, 94 };
     p.hearth = .{ 122, 110, 80 };
-    p.hearth_dry = .{ 156, 143, 106 };
+    p.hearth_dry = .{ 138, 125, 94 };
     p.beach = .{ 154, 142, 110 };
     p.beach_wet = .{ 134, 121, 93 };
     p.mud_dry = .{ 108, 97, 74 };
@@ -590,7 +590,7 @@ fn ground(x: f32, z: f32) api.Rgb {
     const td = pathDist(x, z);
     const line = td + (p2 - 0.5) * 1.25 + (fray - 0.47) * 0.48;
     const tread = line + ((fray - 0.47) * 2.3 + (grit - 0.47) * 1.8) * t.smooth(0.4, 2.2, td);
-    const worn = t.smooth(0.45, 0.75, under) * t.smooth(0.46, 0.62, fray) * 0.8;
+    const worn = t.smooth(0.45, 0.75, under) * t.smooth(0.46, 0.62, fray) * 0.8 * (1 - t.smooth(0.12, 0.3, slope));
     const trodden = mix3(paint.trodden, paint.trodden_dry, t.smooth(0.42, 0.56, grit));
 
     c = mix3(c, trodden, worn);
@@ -695,7 +695,7 @@ fn ground(x: f32, z: f32) api.Rgb {
         const sheer = t.smooth(0.3, 0.6, slope);
         const foot = (1 - t.smooth(3, 13, h + (p2 - 0.47) * 8)) * sheer;
         var rock = mix3(granite, paint.foot, foot * 0.6);
-        const turf = t.smooth(0.43, 0.55, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.39, 0.59, slope));
+        const turf = if (day) t.smooth(0.3, 0.44, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.58, 0.82, slope)) else t.smooth(0.43, 0.55, p2 * 0.55 + fray * 0.45) * (1 - t.smooth(0.39, 0.59, slope));
 
         const weight = bare * (1 - turf) * dry_bank;
 
@@ -703,7 +703,7 @@ fn ground(x: f32, z: f32) api.Rgb {
             const along = if (@abs(n.x) > @abs(n.z)) z * std.math.sign(n.x) else -x * std.math.sign(n.z);
             const bed = t.fbm((h * 0.894 + along * 0.447) * 0.035 + 17, (along * 0.894 - h * 0.447) * 0.3 + (fray - 0.47) * 0.5);
 
-            for (&rock) |*channel| channel.* *= std.math.clamp(1 + (bed - 0.47) * 1.3, 0.62, 1.3);
+            for (&rock) |*channel| channel.* *= std.math.clamp(1 + (bed - 0.47) * 0.8, 0.76, 1.16);
         }
 
         const toe = t.smooth(0.05, 0.31, weight) * (1 - t.smooth(0.38, 0.67, weight));
@@ -715,7 +715,7 @@ fn ground(x: f32, z: f32) api.Rgb {
         if (day) {
             const shelf = t.fbm(x * 0.045 + z * 0.03 + 7, h * 0.4 + (x - z) * 0.05);
 
-            c = mix3(c, paint.ledge, t.smooth(0.63, 0.68, shelf + (fray - 0.47) * 0.16) * (1 - t.smooth(0.42, 0.56, slope)));
+            c = mix3(c, paint.ledge, t.smooth(0.45, 0.56, shelf + (fray - 0.47) * 0.26) * (1 - t.smooth(0.7, 0.9, slope)) * 0.92);
         }
     }
 
@@ -1596,7 +1596,7 @@ fn timberline(b: *Builder) void {
     var placed: usize = 0;
     var tries: usize = 0;
 
-    while (placed < 30 and tries < 8000) : (tries += 1) {
+    while (placed < 58 and tries < 16000) : (tries += 1) {
         const x = b.rng.range(-def.half + 8, def.half - 8);
         const z = b.rng.range(-def.half + 8, def.half - 8);
         const e = api.arenaEdge(x, z);

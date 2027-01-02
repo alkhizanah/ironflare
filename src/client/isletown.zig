@@ -279,7 +279,9 @@ pub fn shadeAt(c: Vec3, n: Vec3, p: Part) f32 {
 
     const over = c.y - battle.current().?.height(c.x + n.x * 0.4, c.z + n.z * 0.4);
 
-    return 0.80 + 0.20 * std.math.clamp(over / 0.8, 0, 1);
+    const reach: f32 = if (p.mat == .plaster or p.mat == .stucco) 3 else 0.8;
+
+    return 0.80 + 0.20 * std.math.clamp(over / reach, 0, 1);
 }
 
 pub fn level(v: f32) u8 {
@@ -305,9 +307,12 @@ pub fn weathered(c: Vec3, p: Part) [3]f32 {
         return .{ patch * (1 - 0.06 * low), patch * (1 - 0.11 * low), patch * (1 - 0.18 * low) };
     }
 
-    const damp = 1 - shared.terrain.smooth(0.05, 1.1, over);
-    const sill = p.max.y - p.min.y < 1.35 and @max(p.max.x - p.min.x, p.max.z - p.min.z) < 2 and over > 0.5 and c.y > p.max.y - 0.01;
-    const k = patch * if (sill) @as(f32, 0.84) else 1;
+    const coated = p.mat == .plaster or p.mat == .stucco;
+    const broad = 1 + (shared.terrain.fbm(c.x * 0.13 + 9, c.z * 0.13 + 4) - 0.5) * 0.3;
+    const damp = if (coated) 1 - std.math.clamp(over / 3, 0, 1) else 1 - shared.terrain.smooth(0.05, 1.1, over);
+    const low = !coated or over - (p.max.y - p.min.y) < 0.6;
+    const sill = low and p.max.y - p.min.y < 1.35 and @max(p.max.x - p.min.x, p.max.z - p.min.z) < 2 and over > 0.5 and c.y > p.max.y - 0.01;
+    const k = (if (coated) broad else patch) * if (sill) @as(f32, 0.84) else 1;
 
     return .{ k * (1 - 0.26 * damp), k * (1 - 0.31 * damp), k * (1 - 0.40 * damp) };
 }

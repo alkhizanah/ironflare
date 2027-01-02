@@ -244,9 +244,16 @@ pub fn solid(r: *gfx.Renderer, eye: Vec3) void {
 
     ensure();
 
+    const held = r.surface;
+
+    r.setSurface(.{ .roughness = 0.92 });
+
+    defer if (held) |s| r.setSurface(s);
+
     for (pads) |p| {
         if (!seen(eye, p.pos(), draw_reach, r.phase == .main)) continue;
 
+        r.standAt(p.pos().add(.{ .y = 0.9 }));
         r.draw(base, mesh.transform(p.pos(), Basis.yawed(p.yaw()), 1), false);
     }
 }

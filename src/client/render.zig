@@ -1809,6 +1809,86 @@ fn arms(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gun
     if (spec.class != .melee) arm(r, models, left_shoulder, left_hand, v.right.neg(), down, glove_l);
 }
 
+const Bed = struct { fine: bool = false, melting: bool = false, began: f32 = 0, drawn: u32 = 0 };
+const BedGhost = struct { index: u16 = 0, fine: bool = false, distant: bool = false, rising: bool = false, share: f32 = 0 };
+const bed_melt: f32 = 0.5;
+var beds: [512]Bed = @splat(.{});
+var bed_ghosts: [48]BedGhost = undefined;
+var bed_ghost_n: usize = 0;
+var bed_frame: u32 = 0;
+var bed_eye: Vec3 = .{};
+
+fn fineBed(c: *const models_mod.Chunk, index: usize, gap: f32, now: f32) bool {
+    const b = &beds[index];
+    const edge = chunk_near + c.r;
+    const fresh = b.drawn == 0 or bed_frame -% b.drawn > 8;
+
+    b.drawn = bed_frame;
+
+    if (fresh or assets.mobile or c.hi.triangleCount == 0) {
+        b.fine = gap < edge and c.hi.triangleCount > 0;
+        b.melting = false;
+
+        return b.fine;
+    }
+
+    if (b.melting and (now - b.began >= bed_melt or now < b.began)) b.melting = false;
+
+    const want = gap < edge + if (b.fine) @as(f32, 4) else 0;
+
+    if (!b.melting and want != b.fine and bed_ghost_n < bed_ghosts.len) {
+        b.fine = want;
+        b.melting = true;
+        b.began = now;
+    }
+
+    if (!b.melting or bed_ghost_n == bed_ghosts.len) return b.fine;
+
+    const along = (now - b.began) / bed_melt * 2;
+    const rising = along < 1;
+
+    bed_ghosts[bed_ghost_n] = .{
+        .index = @intCast(index),
+        .fine = if (rising) b.fine else !b.fine,
+        .distant = gap - c.r > frontier_bake_distance,
+        .rising = rising,
+        .share = shared.terrain.smooth(0, 1, if (rising) along else 2 - along),
+    };
+    bed_ghost_n += 1;
+
+    return if (rising) !b.fine else b.fine;
+}
+
+fn meltBeds(r: *gfx.Renderer) void {
+    if (r.phase != .main or bed_ghost_n == 0) return;
+
+    const glproc = @import("glproc.zig");
+
+    r.setDetailMode(0);
+    r.setPropDetail(false);
+    r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    r.blend(true);
+    r.beginWorldBatch();
+
+    for (bed_ghosts[0..bed_ghost_n]) |g| {
+        const c = &models_mod.chunks[g.index];
+        const ground = if (g.fine) c.hi else c.lo;
+        const bounds = if (g.fine) c.hi_bounds else c.lo_bounds;
+
+        if (ground.triangleCount == 0 or !gfx.boxVisible(bounds)) continue;
+
+        glproc.blendShare(g.share);
+        glproc.depthLean(if (g.rising) -1 else 1);
+        r.drawTerrain(ground, mesh.identity, true, bounds.min.y, c.wet or !dry_skip, c.outside_study, g.distant, gfx.castTouches(bounds));
+    }
+
+    glproc.blendShare(null);
+    glproc.depthLean(0);
+    r.endWorldBatch();
+    r.blend(false);
+    bed_ghost_n = 0;
+}
+
 fn drawChunks(r: *gfx.Renderer, v: View) void {
     if (track.active()) return track.draw(r, v.eye);
     if (bigground.active()) return bigground.draw(r, v.eye);
@@ -1829,6 +1909,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         dist: f32,
         index: u16,
         ground_visible: bool,
+        fine: bool,
 
         fn less(_: void, a: @This(), b: @This()) bool {
             return a.key < b.key;
@@ -1836,6 +1917,15 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
     };
     var order: [512]Entry = undefined;
     var n: usize = 0;
+    const clock: f32 = gfx.clock orelse @floatCast(rl.GetTime());
+
+    if (!shadow) {
+        const leap = v.eye.sub(bed_eye);
+
+        bed_eye = v.eye;
+        bed_frame +%= if (leap.dot(leap) > propart.melt_leap * propart.melt_leap) 16 else 1;
+        bed_ghost_n = 0;
+    }
 
     for (models_mod.chunks[0..@min(models_mod.chunks.len, order.len)], 0..) |*c, i| {
         const d = Vec3{ .x = c.cx - v.eye.x, .z = c.cz - v.eye.z };
@@ -1852,12 +1942,12 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
 
         // Reject empty terrain-only chunks before sorting. The coarse
         // sphere also covers tall structures and extends beyond the mesh.
-        const hi = dist < chunk_near + c.r and c.hi.triangleCount > 0;
+        const hi = if (shadow) dist < chunk_near + c.r and c.hi.triangleCount > 0 else fineBed(c, i, dist, clock);
         const land = if (hi) c.hi_bounds else c.lo_bounds;
         const ground_visible = on(4096) and (hi or c.lo.triangleCount > 0) and gfx.boxVisible(land) and !(hills and ridgeline.hides(land));
         if (!ground_visible and (c.things_n == 0 or dist >= chunk_things + c.r)) continue;
 
-        order[n] = .{ .key = key, .dist = dist, .index = @intCast(i), .ground_visible = ground_visible };
+        order[n] = .{ .key = key, .dist = dist, .index = @intCast(i), .ground_visible = ground_visible, .fine = hi };
         n += 1;
     }
 
@@ -1874,10 +1964,10 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         const c = &models_mod.chunks[ci];
         const dist = entry.dist;
         const near = dist < chunk_near + c.r;
-        const hi = near and c.hi.triangleCount > 0;
+        const hi = entry.fine;
         // Only already submitted fine terrain can hide a distant mesh.
         // Keep the fine patches themselves and all shadow passes intact.
-        const behind_ridge = test_ridges and !near;
+        const behind_ridge = test_ridges and !near and !hi;
 
         const ground = if (hi) c.hi else c.lo;
         const bounds = if (hi) c.hi_bounds else c.lo_bounds;
@@ -2173,12 +2263,23 @@ pub fn sceneryView(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     if (reflect_water and r.phase == .main) r.captureSea() else deepwater.drop();
-    drawBackdrop(r, set.backdrop);
+    drawBackdrop(r, set.backdrop, scenery);
 
     if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
 }
 
-fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
+fn drawMelts(r: *gfx.Renderer, scenery: *propart.Props, where: propart.Props.Where) void {
+    meltBeds(r);
+    if (where != .dry) raceside.drawMelts(r);
+
+    scenery.drawMelts(r, where);
+}
+
+fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh, scenery: *propart.Props) void {
+    const shore = shared.terrain.sea() != null and !neoncity.active() and !bigground.active();
+
+    defer if (!shore) drawMelts(r, scenery, .all);
+
     if (shared.terrain.current == .neon_race) {
         if (on(1)) r.drawSky();
         if (on(256) and r.phase != .shadow) @import("skyline.zig").draw(r, gfx.cullEye());
@@ -2197,6 +2298,11 @@ fn drawBackdrop(r: *gfx.Renderer, backdrop: rl.Mesh) void {
     if (on(256)) farshore.draw(r);
     if (on(256)) camphills.draw(r);
     if (on(1)) r.drawSky();
+
+    drawMelts(r, scenery, .wet);
+
+    defer scenery.drawMelts(r, .dry);
+
     if (!on(256) or r.phase == .shadow) return;
 
     // Resolve over the opaque bed, feet and wheels, leaving the original
@@ -2817,7 +2923,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (casting) return;
     if (r.phase == .main) r.captureSea();
-    drawBackdrop(r, models.backdrop);
+    drawBackdrop(r, models.backdrop, scenery);
     gpuparts.cut(.backdrop);
     scenery.drawGlass(r, v.eye, v.forward);
     neoncity.glow(r, v.eye);

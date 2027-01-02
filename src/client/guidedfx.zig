@@ -1105,6 +1105,13 @@ pub fn sheet(at: Vec3, axis: Vec3, side: Vec3, half: f32, tint: [3]f32, alpha: f
     put(at, half, axis, packedSide(side), .{ tint[0], tint[1], tint[2], alpha }, .sheet, 0, shade, 0);
 }
 
+pub fn putOver(at: Vec3, whole: f32, turn: f32, tint: [4]f32, cell: Cell, shade: f32, floor: f32) void {
+    ground = floor;
+    tilt = .{ 0, 0 };
+    put(at, whole, .{}, turn, tint, cell, 0, shade, 0);
+    ground = nowhere;
+}
+
 pub fn lightOver(at: Vec3, size: f32, tint: [3]f32, alpha: f32, floor: f32) void {
     ground = floor;
     light(at, size, tint, alpha);

@@ -31,7 +31,7 @@ def main():
     chain = [phone]
 
     while chain[-1].size[0] > 4:
-        chain.append(chain[-1].reduce(2))
+        chain.append(Image.merge(chain[-1].mode, [c.reduce(2) for c in chain[-1].split()]))
 
     open(f"{OUT}/layers.etc", "wb").write(etcgen.encode_chain(chain, True, 0))
 

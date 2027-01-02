@@ -22,7 +22,9 @@ const steps = [_]f32{ 3400, 7500, 15000 };
 const height_scale: f32 = 32;
 const height_floor: f32 = 100;
 const depth_reach: f32 = 45;
-const detail_from: f32 = 420;
+const detail_from: f32 = if (@import("assets.zig").mobile) 420 else 1500;
+
+const near_head = std.fmt.comptimePrint("#define NEAR\n#define FAR {d:.1}\n", .{detail_from});
 
 pub const shore_side = 1024;
 
@@ -33,6 +35,7 @@ pub const Slot = struct {
     pub const shore: c_uint = 6;
     pub const turf: c_uint = 7;
     pub const grit: c_uint = 8;
+    pub const cliff: c_uint = 9;
 };
 
 const land_vs =
@@ -86,6 +89,7 @@ const land_fs =
     \\in highp vec3 spot;
     \\uniform sampler2D turf;
     \\uniform sampler2D grit;
+    \\uniform sampler2D cliff;
     \\#endif
     \\void main() {
     \\    vec4 g = texture(ground, base);
@@ -107,10 +111,13 @@ const land_fs =
     \\    float stone = texture(grit, close.zw).r * 2.04;
     \\    highp vec3 face = cross(dFdx(spot), dFdy(spot));
     \\    float steep = clamp((0.86 - abs(face.y) / max(length(face), 0.000001)) * 5.0, 0.0, 1.0);
-    \\    stone = mix(stone, texture(grit, vec2(abs(face.x) > abs(face.z) ? spot.z : spot.x, spot.y) * 0.05).r * 2.04, steep);
+    \\    highp vec2 wall = vec2(abs(face.x) > abs(face.z) ? spot.z : spot.x, spot.y);
+    \\    float slabs = texture(cliff, wall * 0.0039).r * 2.04;
+    \\    float rough = 1.0 - smoothstep(FAR * 0.5, FAR, dist);
+    \\    float chips = texture(cliff, wall.yx * 0.017).r * 2.04;
     \\    float green = clamp((land[7].w - g.b / max(g.r, 0.02)) * 9.0, 0.0, 1.0) * (1.0 - steep) * (1.0 - 0.7 * w * under);
     \\    blades = mix(vec3(blades.g), blades, 0.45) * (0.3 + 0.7 * clump);
-    \\    tone *= mix(vec3(0.25 + 0.75 * stone * stone), blades, green);
+    \\    tone *= mix(vec3(mix(0.25 + 0.75 * stone * stone, mix(1.0, 0.3 + 0.7 * slabs * (0.45 + 0.55 * chips), rough), steep)), blades, green);
     \\#endif
     \\    tone *= mix(land[5].rgb, vec3(1.0), lit);
     \\    tone = mix(tone, mist.rgb, mist.w);
@@ -154,6 +161,7 @@ var paints: Program = .{};
 var details: Program = .{};
 var turf_tex: gl.Id = 0;
 var grit_tex: gl.Id = 0;
+var cliff_tex: gl.Id = 0;
 var green_from: f32 = 0.7;
 var kept: [map.islands.len]Kept = @splat(.{});
 pub var shade_ratio: [3]f32 = @splat(1);
@@ -778,13 +786,14 @@ fn programOf(id: gl.Id) Program {
     gl.set1i(gl.locate(id, "bits"), Slot.bits);
     gl.set1i(gl.locate(id, "turf"), Slot.turf);
     gl.set1i(gl.locate(id, "grit"), Slot.grit);
+    gl.set1i(gl.locate(id, "cliff"), Slot.cliff);
     gl.use(0);
 
     return .{ .id = id, .air = gl.locate(id, "air"), .lens = gl.locate(id, "lens"), .screen = gl.locate(id, "screen"), .project = gl.locate(id, "project"), .land = gl.locate(id, "land") };
 }
 
 pub fn scan(data: []const u8) gl.Id {
-    return picture(true, gl.r8, 256, gl.red, data);
+    return picture(true, gl.r8, std.math.sqrt(data.len), gl.red, data);
 }
 
 pub fn load(gpa: std.mem.Allocator, air: *const Air, cover_lib: []const u8) bool {
@@ -815,8 +824,9 @@ pub fn load(gpa: std.mem.Allocator, air: *const Air, cover_lib: []const u8) bool
     turf_tex = files.ground("grass_a");
     gl.rest();
     grit_tex = scan(@embedFile("assets/textures/forest_floor.r8"));
+    cliff_tex = scan(@embedFile("assets/textures/cliff.r8"));
 
-    if (turf_tex != 0) details = programOf(gl.program(&.{ "#define NEAR\n", clouds.sky_lib, land_vs }, &.{ "#define NEAR\n", cover_lib, land_fs }));
+    if (turf_tex != 0) details = programOf(gl.program(&.{ "#define NEAR\n", clouds.sky_lib, land_vs }, &.{ near_head, cover_lib, land_fs }));
 
     green_from = 0.7 * (air[5][2] * 0.57 + air[4][2] * 0.9) / @max(air[5][0] * 0.57 + air[4][0] * 0.9, 0.01);
 
@@ -843,6 +853,7 @@ pub fn drop(gpa: std.mem.Allocator) void {
     gl.dropTexture(&shore_tex);
     gl.dropTexture(&turf_tex);
     gl.dropTexture(&grit_tex);
+    gl.dropTexture(&cliff_tex);
     gl.dropProgram(&paints.id);
     gl.dropProgram(&details.id);
 
@@ -932,6 +943,7 @@ pub fn paint(view: View, project: *const [16]f32, air: *const Air, screen: [2]f3
             if (with.id == details.id) {
                 gl.bind(Slot.turf, gl.flat, turf_tex);
                 gl.bind(Slot.grit, gl.flat, grit_tex);
+                gl.bind(Slot.cliff, gl.flat, cliff_tex);
             }
         }
 

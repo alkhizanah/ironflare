@@ -9,7 +9,7 @@ pub const most = 12;
 const pool = 48;
 const checks = 8;
 
-const Source = struct { at: Vec3, normal: Vec3, hue: [3]f32, wide: f32, tall: f32, power: f32, size: f32, seen: f32 = 0, clear: bool = false };
+const Source = struct { at: Vec3, normal: Vec3, hue: [3]f32, wide: f32, tall: f32, power: f32, size: f32, want: f32 = 0, lit: f32 = 0, clear: bool = false };
 const Pick = struct { index: u16, score: f32 };
 
 pub const Rows = struct { at: [most][4]f32 = @splat(@splat(0)), out: [most][4]f32 = @splat(@splat(0)), hue: [most][4]f32 = @splat(@splat(0)) };
@@ -54,14 +54,12 @@ pub fn gather(eye: Vec3, ahead: [4]f32, dt: f32, strength: f32, room: usize) Row
     var n: usize = 0;
 
     for (sources, 0..) |*s, i| {
+        s.want = 0;
+
         const d = s.at.sub(eye);
         const distance_sq = d.dot(d);
 
-        if (distance_sq < 1 or distance_sq > 75 * 75 or s.at.y < 0.6 or ahead[0] * s.at.x + ahead[1] * s.at.y + ahead[2] * s.at.z + ahead[3] < -1) {
-            s.seen = 0;
-
-            continue;
-        }
+        if (distance_sq < 1 or distance_sq > 75 * 75 or s.at.y < 0.6 or ahead[0] * s.at.x + ahead[1] * s.at.y + ahead[2] * s.at.z + ahead[3] < -1) continue;
 
         const far = @sqrt(distance_sq);
         const face = if (s.normal.dot(s.normal) > 0.1) @sqrt(@max(-s.normal.dot(d) / far, 0)) else 0.6;
@@ -87,39 +85,67 @@ pub fn gather(eye: Vec3, ahead: [4]f32, dt: f32, strength: f32, room: usize) Row
         const s = &sources[best[turn].index];
 
         s.clear = open(eye, s);
-        if (jumped) s.seen = if (s.clear) 1 else 0;
     }
 
-    var rows: Rows = .{};
-    var used: usize = 0;
+    var picked: usize = 0;
     var cut: f32 = 0;
 
     for (best[0..n]) |b| {
-        const s = &sources[b.index];
+        if (!sources[b.index].clear) continue;
 
-        s.seen = std.math.clamp(s.seen + (if (s.clear) dt else -dt) * 4, 0, 1);
-
-        if (s.seen <= 0) continue;
-
-        if (used == room) {
+        if (picked == room) {
             cut = b.score;
 
             break;
         }
 
-        rows.at[used] = .{ s.at.x, s.at.y, s.at.z, s.tall };
-        rows.out[used] = .{ s.normal.x, s.normal.z, s.wide, if (s.normal.dot(s.normal) > 0.1) 0 else 1 };
-
-        const k = strength * s.power * s.seen;
-
-        rows.hue[used] = .{ s.hue[0] * k, s.hue[1] * k, s.hue[2] * k, b.score };
-        used += 1;
+        picked += 1;
     }
 
-    for (rows.hue[0..used]) |*h| {
-        const k = if (cut > 0) @min((h[3] / cut - 1) * 2, 1) else 1;
+    for (best[0..n]) |b| {
+        const s = &sources[b.index];
 
-        h.* = .{ h[0] * k, h[1] * k, h[2] * k, k };
+        if (!s.clear) continue;
+        if (picked == 0) break;
+
+        s.want = if (cut > 0) std.math.clamp((b.score / cut - 1) * 2, 0, 1) else 1;
+        picked -= 1;
+    }
+
+    const pace = if (jumped) 1 else dt * 2;
+    var used: usize = 0;
+
+    for (sources) |*s| {
+        if (s.lit <= 0) continue;
+
+        s.lit = if (used == room) 0 else std.math.clamp(s.want, s.lit - pace, s.lit + pace);
+
+        if (s.lit > 0) used += 1;
+    }
+
+    for (best[0..n]) |b| {
+        const s = &sources[b.index];
+
+        if (used == room) break;
+        if (s.lit > 0 or s.want <= 0) continue;
+
+        s.lit = @min(s.want, pace);
+
+        if (s.lit > 0) used += 1;
+    }
+
+    var rows: Rows = .{};
+    var row: usize = 0;
+
+    for (sources) |*s| {
+        if (s.lit <= 0) continue;
+
+        const k = strength * s.power * s.lit;
+
+        rows.at[row] = .{ s.at.x, s.at.y, s.at.z, s.tall };
+        rows.out[row] = .{ s.normal.x, s.normal.z, s.wide, if (s.normal.dot(s.normal) > 0.1) 0 else 1 };
+        rows.hue[row] = .{ s.hue[0] * k, s.hue[1] * k, s.hue[2] * k, s.lit };
+        row += 1;
     }
 
     return rows;

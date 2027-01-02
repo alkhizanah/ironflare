@@ -5,6 +5,7 @@ pub const weak = false;
 pub var plain = false;
 pub var modest = false;
 pub var sampled = true;
+pub var widened = false;
 
 pub fn configure() void {
     plain = !settings.surface_detail;

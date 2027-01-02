@@ -74,7 +74,7 @@ pub const battle: maps.Map = .{
             .pave = .{ 0.08, 0.125, 0, 0 },
             .grass_contrast = 0.82,
         },
-        .noon = .{ .sun = 1.30, .sky = 1.95, .ground = 1.7, .grey = 0.5 },
+        .noon = .{ .sun = 1.30, .sky = 1.95, .ground = 1.7, .grey = 0.7 },
         .night = .{ .sun = 0.95, .sky = 3.2, .ground = 1.8 },
         .depth = .{ 0.44, 90, 0.07 },
         .turf = .{

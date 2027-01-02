@@ -573,7 +573,7 @@ fn process(ctx: *Ctx, source: []const u8) !void {
         std.mem.eql(u8, rel, "ui/maps/battle_fjord.jpg") or std.mem.eql(u8, rel, "ui/maps/large/battle_fjord.jpg") or
         std.mem.startsWith(u8, rel, "textures/fjord_ground.")) return;
     if (std.mem.startsWith(u8, rel, "textures/") and std.mem.endsWith(u8, rel, ".r8")) return;
-    for ([_][]const u8{ "textures/terrain/forest_rock_", "textures/terrain/forest_meadow_", "textures/terrain/frontier_town_" }) |prefix| {
+    for ([_][]const u8{ "textures/terrain/forest_rock_n", "textures/terrain/forest_meadow_", "textures/terrain/frontier_town_" }) |prefix| {
         if (std.mem.startsWith(u8, rel, prefix)) return;
     }
     if (ctx.platform == .android and std.mem.eql(u8, rel, "cars/studio.mip.png")) return;
@@ -674,12 +674,27 @@ const plain_props = [_][]const u8{
     "props/frontier_ph/shelf",
 };
 
+fn lightSteps(ctx: *Ctx, stem: []const u8) bool {
+    var path_buf: [512]u8 = undefined;
+    const full = std.fmt.bufPrint(&path_buf, "{s}.hd.glb", .{stem}) catch return false;
+
+    ctx.src.access(ctx.io, full, .{}) catch return false;
+
+    const list = std.fmt.bufPrint(&path_buf, "{s}.hd.lods", .{stem}) catch return false;
+    var text: [256]u8 = undefined;
+    const words = ctx.src.readFile(ctx.io, list, &text) catch |err| return err == error.FileNotFound;
+
+    return std.mem.indexOf(u8, words, "foliage") == null or std.mem.indexOf(u8, words, "lean") != null or std.mem.indexOf(u8, words, "exact") != null;
+}
+
 fn replacedProp(ctx: *Ctx, rel: []const u8) bool {
     if (!std.mem.startsWith(u8, rel, "props/")) return false;
 
     const at = std.mem.indexOfScalar(u8, rel, '.') orelse return false;
     const stem = rel[0..at];
     const rest = rel[at..];
+
+    if (ctx.platform == .desktop and std.mem.startsWith(u8, rest, ".ph.") and lightSteps(ctx, stem)) return true;
 
     for ([_][]const u8{ ".hd.", ".ph.", ".distant." }) |tag| {
         if (std.mem.startsWith(u8, rest, tag)) return false;

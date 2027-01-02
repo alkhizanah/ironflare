@@ -253,6 +253,20 @@ fn load(turf: battle.Turf) void {
     models[@backingInt(Kind.short)] = tuft(.{ .grass = true, .cut = green, .cards = 3, .height = 0.21, .lean = 0.3, .wide = 1.7, .low = turf.blade.low, .high = turf.blade.high }, 19);
 
     for (&vbos) |*v| v.* = rlgl.rlLoadVertexBuffer(null, @intCast(max_items * 64), true);
+
+    if (!@import("models.zig").low_sun) return;
+
+    for (models, 0..) |model, k| {
+        if (stony(@fromBackingInt(@intCast(k)))) continue;
+
+        const made = model orelse continue;
+        const tint = &made.materials[0].maps[0].color;
+        const light = dyed(.{ tint.r, tint.g, tint.b }, .{ 0.44, 0.50, 0.46 });
+
+        tint.r = light[0];
+        tint.g = light[1];
+        tint.b = light[2];
+    }
 }
 
 pub fn unload() void {

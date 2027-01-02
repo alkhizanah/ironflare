@@ -215,10 +215,13 @@ const bay_fs =
     \\    highp vec2 surf = world * vec2(0.019, 0.087);
     \\    float swell = texture(tide, surf * 0.51 + view.w * vec2(0.008,0.013)).r - 0.5;
     \\    float chop = texture(tide, surf * vec2(1.63, 1.20) + view.w * vec2(-0.012,0.021)).r - 0.5;
+    \\    float far = smoothstep(25.0, 95.0, run);
+    \\    float crest = textureLod(tide, vec2(world.x * 0.007, view.y / run * 6.5) + view.w * 0.02, 0.0).r - 0.5;
+    \\    chop += crest * far;
     \\    float wave = swell + 0.52 * chop;
     \\    highp float across = clamp(left + wave * (10.0 + min(height * 0.37, 49.0)), -760.0,760.0);
     \\    highp vec2 mirror = vec2(across / 1536.0 + 0.5, clamp((height * (0.93 + wave * 1.10) + chop * 14.0) / 192.0, 0.006, 0.994));
-    \\    vec3 lights = textureLod(tide, mirror, 0.85).gba;
+    \\    vec3 lights = textureLod(tide, mirror, 0.0).gba;
     \\    float haze = smoothstep(0.0, 185.0, run);
     \\    float flicker = clamp(0.46 + 1.42 * wave + 0.53 * chop, 0.06, 0.98);
     \\    vec3 sea = mix(vec3(0.008,0.030,0.060), vec3(0.027,0.068,0.130), haze);
@@ -398,20 +401,10 @@ fn shopAtlas(pixels: [][4]u8) void {
                     1 => @abs(radius - 21) < 6 or @abs(y - 0.62 * x) < 0.61,
                     else => @abs(@abs(x) + @abs(0.67 * y) - 5.4) < 0.74 or radius < 6,
                 };
-                // A luminous wordmark below each pictogram, baked into the
-                // same poster tile as the edge tube and reflected glow.
-                const word = [_][3][5]u8{
-                    .{ .{ 7, 4, 7, 1, 7 }, .{ 5, 5, 5, 5, 7 }, .{ 5, 7, 7, 7, 5 } }, // SUN
-                    .{ .{ 7, 2, 2, 2, 7 }, .{ 7, 5, 5, 5, 7 }, .{ 5, 7, 7, 7, 5 } }, // ION
-                    .{ .{ 7, 5, 5, 5, 7 }, .{ 5, 5, 2, 5, 5 }, .{ 7, 2, 2, 2, 7 } }, // OXI
-                };
-                const col: usize = @intFromFloat(@max(0, x + 5.5));
-                const row: usize = @intFromFloat(@max(0, @floor(-y - 7)));
-                const letter = y <= -7 and row < 5 and x >= -5.5 and col < 11 and
-                    col % 4 < 3 and word[id][col / 4][row] & (@as(u8, 4) >> @intCast(col % 4)) != 0;
+                const tubes = (@abs(y + 10.0) < 0.5 and @abs(x) < 4.3) or (@abs(y + 12.1) < 0.5 and @abs(x) < 2.3);
                 const wave = @abs(y + 14.5) < 0.55 or @abs(@abs(x) - 6.45) < 0.34 or @abs(y - 9.55) < 0.44;
                 const rim = @abs(x) > 7.2 or y < -17.6 or y > 11.6;
-                const c = if (rim) shadow else if (letter) pearl else if (disk) blend(pearl, amber, 0.11 + 0.29 * f(v) / shop_size) else if (wave) shade(neon, 0.83) else shade(neon, 0.056 + 0.46 / (1.0 + radius * 0.038));
+                const c = if (rim) shadow else if (tubes) shade(pearl, 0.82) else if (disk) blend(pearl, amber, 0.11 + 0.29 * f(v) / shop_size) else if (wave) shade(neon, 0.83) else shade(neon, 0.056 + 0.46 / (1.0 + radius * 0.038));
                 pixels[((shop_count * shop_size) + v) * office_size + start + u] = .{ c[0], c[1], c[2], 108 };
             }
         }
@@ -819,13 +812,24 @@ fn transit(b: *Builder, s: Site, length: f32, height: f32, glow: Tint) void {
         }
         if (i == n / 2) {
             const train = next.add(vec(0, 3.88, 0));
-            b.rail(train.sub(side.scale(18)), train.add(side.scale(17)), 3.1, pearl, 0);
-            b.rail(train.sub(side.scale(18)).add(vec(0, 0.73, 0.2)), train.add(side.scale(17)).add(vec(0, 0.73, 0.2)), 1.61, shadow, 0);
-            for (0..12) |j| {
-                const door = train.add(side.scale(f(j) * 2.88 - 17.5)).add(vec(0, 0.9, 0.40));
-                b.rail(door, door.add(side.scale(2.23)), 1.23, if (j % 4 != 0) amber else ice, luminous);
+            const tail = train.sub(side.scale(18));
+            const nose = train.add(side.scale(17));
+            const sill = vec(0, 0.9, 0);
+            const header = vec(0, 2.13, 0);
+
+            b.rail(tail, nose, 0.9, pearl, 0);
+            b.rail(tail.add(header), nose.add(header), 0.97, pearl, 0);
+
+            for (0..6) |j| {
+                const pane = tail.add(side.scale(f(j) * 5.95)).add(sill);
+                const post = pane.add(side.scale(5.25));
+
+                b.rail(pane, post, 1.23, if (j % 5 == 0) ice else amber, luminous);
+
+                if (j < 5) b.rail(post, post.add(side.scale(0.7)), 1.23, shadow, 0);
             }
         }
+
         prev = next;
     }
 }

@@ -158,7 +158,8 @@ pub fn settle(pixels: []u8, n: usize, half: f32) void {
         const c = pixels[i * 4 ..][0..3];
         const fallen = @as(f32, @floatFromInt(litter[i])) / 255;
         const keep = 1 - @as(f32, @floatFromInt(dim[i])) / 255;
-        const leaves = [3]f32{ 104, 88, 56 };
+        const turf = shared.terrain.current == .battle_volcano and @as(u32, c[1]) * 100 > @as(u32, c[0]) * 97;
+        const leaves: [3]f32 = if (turf) .{ 80, 86, 50 } else .{ 104, 88, 56 };
 
         for (c, leaves) |*v, leaf| {
             const old: f32 = @floatFromInt(v.*);

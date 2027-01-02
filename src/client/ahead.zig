@@ -10,7 +10,7 @@ extern fn stbi_load_from_memory(buffer: [*]const u8, len: c_int, w: *c_int, h: *
 const gpa = std.heap.c_allocator;
 const io = std.Io.Threaded.global_single_threaded.io();
 const lists = if (assets.mobile) @embedFile("loads/phone.txt") else @embedFile("loads/desktop.txt");
-const max_held: usize = if (assets.mobile) 64 << 20 else 512 << 20;
+const max_held: usize = if (assets.mobile) 64 << 20 else 32 << 20;
 const max_hands = 8;
 const kit_mark = '*';
 

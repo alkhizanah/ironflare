@@ -55,43 +55,43 @@ vec3 river(highp vec3 d, highp vec2 p) {
 void main() {
     highp vec3 d = normalize(ray);
     vec3 c = airAt(d);
-    float up = max(d.y, 0.0);
+    float up = max(d.y, 0.012);
 
-    if (up > 0.01) {
-        highp vec2 p = d.xz / (up + 0.22);
-        highp vec2 drift = vec2(clock * 0.006, clock * 0.0035);
-        float roll = puff(p * 0.8 + drift + 4.0);
-        highp vec2 q = p * 1.7 + vec2(roll * 1.5, roll) + drift * 2.0;
-        float mass = puff(q);
-        float cover = smoothstep(0.62 - heaven.y * 0.42, 0.86 - heaven.y * 0.30, mass) * smoothstep(0.01, 0.10, up);
-        float body = smoothstep(0.35, 0.8, puff(q + vec2(0.10, 0.16)));
-        float low = exp(-up * 3.4);
-        vec3 lit = cloud.rgb * (0.30 + 1.15 * low) * (1.25 - 0.75 * body);
-        float glow = max(dot(d, moon), 0.0);
-        float night = (1.0 - smoothstep(0.06, 0.22, horizon.r)) * (1.0 - 0.82 * smoothstep(0.62, 1.0, heaven.y));
-        float rim = smoothstep(0.22, 0.60, roll) * (1.0 - smoothstep(0.46, 0.77, mass));
-        float warm = smoothstep(0.42, 0.70, roll) * exp(-up * 2.8);
-        vec3 bloom = mix(vec3(0.007, 0.076, 0.31), vec3(0.30, 0.032, 0.20), warm);
-        c += bloom * ((0.18 + 0.8 * rim + 0.31 * low) * night);
-        lit += bloom * (0.14 + 0.73 * (1.0 - body)) * night;
+    highp vec2 p = d.xz / (up + 0.22);
+    highp vec2 drift = vec2(clock * 0.006, clock * 0.0035);
+    float roll = puff(p * 0.8 + drift + 4.0);
+    highp vec2 q = p * 1.7 + vec2(roll * 1.5, roll) + drift * 2.0;
+    float mass = puff(q);
+    float cover = smoothstep(0.62 - heaven.y * 0.42, 0.86 - heaven.y * 0.30, mass) * smoothstep(0.01, 0.10, up);
+    float body = smoothstep(0.35, 0.8, puff(q + vec2(0.10, 0.16)));
+    float low = exp(-up * 3.4);
+    vec3 lit = cloud.rgb * (0.30 + 1.15 * low) * (1.25 - 0.75 * body);
+    float glow = max(dot(d, moon), 0.0);
+    float night = (1.0 - smoothstep(0.06, 0.22, horizon.r)) * (1.0 - 0.82 * smoothstep(0.62, 1.0, heaven.y));
+    float rim = smoothstep(0.22, 0.60, roll) * (1.0 - smoothstep(0.46, 0.77, mass));
+    float warm = smoothstep(0.42, 0.70, roll) * exp(-up * 2.8);
+    vec3 bloom = mix(vec3(0.007, 0.076, 0.31), vec3(0.30, 0.032, 0.20), warm);
+    c += bloom * ((0.18 + 0.8 * rim + 0.31 * low) * night);
+    lit += bloom * (0.14 + 0.73 * (1.0 - body)) * night;
 
 
-        if (heaven.x > 0.0) {
-            highp vec2 g = p * 74.0;
-            highp vec2 i = floor(g);
-            vec2 at = vec2(dice(i + 7.0), dice(i + 53.0)) * 0.6 + 0.2;
-            float star = max(1.0 - length(fract(g) - at) * 6.0, 0.0) * step(0.93, dice(i)) * (0.3 + 0.7 * dice(i + 3.0));
+    if (heaven.x > 0.0) {
+        highp vec2 g = p * 74.0;
+        highp vec2 i = floor(g);
+        vec2 at = vec2(dice(i + 7.0), dice(i + 53.0)) * 0.6 + 0.2;
+        float star = max(1.0 - length(fract(g) - at) * 6.0, 0.0) * step(0.93, dice(i)) * (0.3 + 0.7 * dice(i + 3.0));
 
-            c += vec3(0.75, 0.85, 1.0) * star * star * (heaven.x * 0.32) * smoothstep(0.08, 0.4, up);
-        }
-
-        if (heaven.w > 0.5) c += curtains(p, up) * 0.85;
-        if (heaven.w < -0.5) c += river(d, p) * 0.75 * smoothstep(0.02, 0.2, up);
-
-        c += heaven.z * vec3(0.55, 0.68, 1.0) * (smoothstep(0.99965, 0.99985, glow) * 1.4 + pow(glow, 240.0) * 0.10);
-        c = mix(c, lit + c * 0.25, cover * 0.85);
-        c += heaven.z * cloud.rgb * cover * pow(glow, 24.0) * 1.4;
+        c += vec3(0.75, 0.85, 1.0) * star * star * (heaven.x * 0.32) * smoothstep(0.08, 0.4, up);
     }
+
+    if (heaven.w > 0.5) c += curtains(p, up) * 0.85;
+    if (heaven.w < -0.5) c += river(d, p) * 0.75 * smoothstep(0.02, 0.2, up);
+
+    c += heaven.z * vec3(0.55, 0.68, 1.0) * (smoothstep(0.99965, 0.99985, glow) * 1.4 + pow(glow, 240.0) * 0.10);
+    c = mix(c, lit + c * 0.25, cover * 0.85);
+    c += heaven.z * cloud.rgb * cover * pow(glow, 24.0) * 1.4;
+
+    c = mix(c * 0.16, c, smoothstep(-0.07, 0.02, d.y));
 
     color = graded(c) + vec4(vec3((dice(gl_FragCoord.xy) - 0.5) / 200.0), 0.0);
 }

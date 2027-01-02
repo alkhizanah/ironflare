@@ -1388,7 +1388,7 @@ characters/vmhands.mask.etc
 characters/vmhands.parts
 @map forest
 pvs/forest.bin
-textures/terrain/forest_crag_a.etc
+textures/terrain/forest_rock_a.etc
 textures/terrain/forest_crag_n.etc
 textures/terrain/forest_lawn_a.etc
 textures/terrain/forest_grass_n.etc

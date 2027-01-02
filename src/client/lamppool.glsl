@@ -31,5 +31,6 @@ float diffusePool(vec3 l, float kind, vec3 normal) {
     } else if (kind == 6.0) {
         pool *= 1.17;
     }
-    return pool * (1.0 - smoothstep(6.0,10.0,height));
+    pool *= 1.0 - smoothstep(6.0,10.0,height);
+    return pool / (1.0 + 0.40 * pool * pool);
 }

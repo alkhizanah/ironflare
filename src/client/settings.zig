@@ -157,12 +157,12 @@ pub fn applyPreset(p: Preset) void {
         .low => {
             effects = 0;
             render_scale = if (assets.mobile) 0.7 else 1;
-            view_dist = 0.6;
+            view_dist = if (assets.mobile) 0.6 else 1;
         },
         .medium => {
             effects = if (assets.mobile) 0 else 1;
             render_scale = if (assets.mobile) 0.85 else 1;
-            view_dist = 0.8;
+            view_dist = if (assets.mobile) 0.8 else 1;
         },
         .high => {
             effects = if (assets.mobile) 0 else 1;
@@ -461,6 +461,8 @@ pub fn load() void {
         bindset.load(&binds.set, key, val);
 
         if (std.mem.eql(u8, key, "map_detail")) {
+            if (assets.mobile) continue;
+
             const detail: i64 = std.fmt.parseInt(i64, val, 10) catch |err| switch (err) {
                 error.InvalidCharacter => continue,
                 error.Overflow => if (val[0] == '-') std.math.minInt(i64) else std.math.maxInt(i64),

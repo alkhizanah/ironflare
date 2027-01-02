@@ -1891,12 +1891,12 @@ fn streets(b: *Builder) void {
             if (lx.kind == .edge or lz.kind == .edge) continue;
 
             if (lx.kind != .alley and lz.kind != .alley) {
-                put(b, .mirror, lx.at - lx.hw - 0.4, lz.at - lz.hw - 0.4, pi * 0.25);
+                put(b, .mirror, lx.at - lx.hw + mirror_in, lz.at - lz.hw + mirror_in, pi * 0.25);
 
                 continue;
             }
 
-            put(b, .mirror, lx.at + lx.hw + 0.4, lz.at + lz.hw + 0.4, -pi * 0.75);
+            put(b, .mirror, lx.at + lx.hw - mirror_in, lz.at + lz.hw - mirror_in, -pi * 0.75);
         }
     }
 }
@@ -2399,7 +2399,11 @@ fn plant(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
 const Item = struct { K, f32, f32 };
 const Set = struct { K, f32, f32, f32, f32, f32 };
 
+const mirror_in: f32 = 0.5;
+
 const lifted = [_]Item{
+    .{ .lamp, 6.5, -39 },
+    .{ .lamp, 42, -39 },
     // Scatter clamped these pairs onto the same plot boundary. Remove the
     // intersecting copy and its solid without disturbing the seeded layout.
     .{ .crate, -62.013, -31.156 },
@@ -2450,7 +2454,7 @@ const lifted = [_]Item{
     .{ .crate, 47.55, -50.35 },
     .{ .drum, 46.35, -49.35 },
     .{ .drum, 47.15, -48.75 },
-    .{ .mirror, -33.1, 44.9 },
+    .{ .mirror, -34, 44 },
     .{ .lamp, -34, 33 },
     .{ .shop2, -44.5, 31.5 },
     .{ .vending, -41.6, 31.5 },
@@ -2646,6 +2650,9 @@ fn retouch(b: *Builder) void {
     clear(b, .{ .x0 = 22, .z0 = -58, .x1 = 29.5, .z1 = -54 }, -1, 0.1);
 
     for (added) |q| placeY(b, q[0], q[1], q[2], q[3], q[4], q[5]);
+
+    put(b, .lamp, 6.5, -34.5, -hp);
+    put(b, .lamp, 42, -34.5, -hp);
 
     const post = b.solids.items.len;
     put(b, .lamp, -35.84, 33.28, -hp);

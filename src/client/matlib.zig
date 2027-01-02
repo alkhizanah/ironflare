@@ -357,7 +357,7 @@ fn frontierWear(u: f32, v: f32) f32 {
 fn cracked(cracks: []const Crack, x: f32, y: f32, repeat: f32, first: u32, half: f32, plain: f32) f32 {
     const cell = [2]f32{ @as(f32, if (repeat > road_repeat) forest_road else road_half) / side, repeat / side };
     const stretch: f32 = if (repeat > road_repeat) 1.9 else 1;
-    var deep: f32 = -1;
+    var mark = plain;
 
     for (cracks, 0..) |crack, index| {
         const seed = first + @as(u32, @intCast(index)) * 29;
@@ -375,7 +375,7 @@ fn cracked(cracks: []const Crack, x: f32, y: f32, repeat: f32, first: u32, half:
         const spine = across - (age - 0.5) * crack.drift - crackWander(along / stretch, seed) * sway;
         const slope = crack.drift / crack.length + (crackWander((along + 0.04) / stretch, seed) - crackWander(along / stretch, seed)) * sway / 0.04;
 
-        deep = @max(deep, @max(wide * crackOpening(along / stretch, age, seed + 7), crackHold(cell, crack.across, slope, age)) - @abs(spine));
+        mark = @max(mark, crackTone(crackCell(cell, crack.across, slope), spine, wide, crackOpening(along / stretch, age, seed + 7)));
 
         for (crack.forks, 0..) |fork, n| {
             const past = along - crack.length * fork.at;
@@ -387,24 +387,32 @@ fn cracked(cracks: []const Crack, x: f32, y: f32, repeat: f32, first: u32, half:
             const turn = slope + fork.lean + (crackKinks(past + 0.04, stretch, twig) * sway - kinks) / 0.04;
             const tip = 0.2 + 0.8 * past / fork.length;
 
-            deep = @max(deep, @max(wide * 0.8 * crackOpening(past + 0.4, tip, twig + 2), crackHold(cell, crack.across, turn, tip)) - @abs(spine - past * fork.lean - kinks));
+            mark = @max(mark, crackTone(crackCell(cell, crack.across, turn), spine - past * fork.lean - kinks, wide * 0.8, crackOpening(past + 0.4, tip, twig + 2)));
         }
     }
 
-    return @max(plain, 0.825 + 0.16 * @min(1, deep / half));
+    return mark;
+}
+
+const crack_deep: f32 = 1;
+const crack_fall: f32 = 0.33;
+const crack_edge: f32 = 0.9;
+
+fn crackTone(cell: f32, spine: f32, wide: f32, open: f32) f32 {
+    const off = @max(0, @abs(spine) / cell - @max(0, wide * open / cell - crack_edge));
+
+    return crack_deep - crack_fall * off - 0.03 * (1 - @min(1, open)) - 0.24 * (1 - soft(0, 0.13, open));
 }
 
 fn crackOpening(along: f32, age: f32, seed: u32) f32 {
-    const open = soft(0, 0.08, age) * (1 - soft(0.65, 1, age)) * (0.25 + 0.85 * crackLine(along, 0.47, seed));
-
-    return if (open < 0.3) -20 else @max(open, 0.7);
+    return soft(0, 0.08, age) * (1 - soft(0.70, 1, age)) * (0.55 + 0.55 * crackLine(along, 0.47, seed));
 }
 
-fn crackHold(cell: [2]f32, across: bool, slope: f32, age: f32) f32 {
+fn crackCell(cell: [2]f32, across: bool, slope: f32) f32 {
     const thick = if (across) cell[1] else cell[0];
     const run = if (across) cell[0] else cell[1];
 
-    return if (age > 0.94) -20 else (0.36 - 0.16 * soft(0.6, 0.94, age)) * (thick + @min(@abs(slope), 1.6) * run);
+    return thick * @sqrt(1 + (slope * run / thick) * (slope * run / thick));
 }
 
 fn crackKinks(past: f32, stretch: f32, twig: u32) f32 {
@@ -560,6 +568,7 @@ pub fn key() u64 {
 
     h.update(std.mem.asBytes(&frontier_cracks));
     h.update(std.mem.asBytes(&forest_cracks));
+    h.update(std.mem.asBytes(&[_]f32{ crack_deep, crack_fall, crack_edge }));
 
     for (sources) |source| {
         for (0..16) |k| {

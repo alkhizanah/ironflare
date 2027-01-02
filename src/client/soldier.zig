@@ -2,6 +2,7 @@ const std = @import("std");
 const ahead = @import("ahead.zig");
 const rl = @import("raylib");
 const raymath = @import("raymath");
+const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const vehicleart = @import("vehicleart.zig");
@@ -2271,7 +2272,12 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             if (swords[n]) |slot| {
                 if (r.phase == .main) r.wounds = @import("swordcloth.zig").shown(slot);
             }
+            if (look == runner) rlgl.rlDisableBackfaceCulling();
+
             r.drawModel(outfit, world);
+
+            if (look == runner) rlgl.rlEnableBackfaceCulling();
+
             r.wounds = null;
             r.actor_burst = @splat(@splat(0));
 

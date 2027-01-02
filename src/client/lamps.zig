@@ -78,6 +78,8 @@ pub const Grid = struct {
                     }
                 } else if (named(name, &.{ "lamp", "lantern", "flood", "streetlight", "lamppost", "lights" })) {
                     if (strength < 1 and std.mem.eql(u8, info.file, "alpine/flood.glb")) continue;
+                    if (std.mem.eql(u8, std.mem.sliceTo(info.file, 0), "construction/lights.glb")) continue;
+
                     var pos = pl.pos;
                     pos.y += h * (if (h < 1) @as(f32, 0.52) else 0.92);
                     stamp(data, half, cell, pos, if (h < 1) 1 else if (h < 4) 2 else 3);

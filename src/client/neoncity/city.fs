@@ -269,6 +269,7 @@ void main() {
     highp vec3 stand = world + flatN * 0.42;
     vec4 lit = fineAt(stand);
     lit.rgb = vivid(lit.rgb) * 2.35;
+    lit.rgb /= 1.0 + 0.22 * max(max(lit.r, max(lit.g, lit.b)) - 2.6, 0.0);
     vec4 direction = textureLod(lean, (stand - vec3(-56.0, -3.0, -56.0)) / vec3(112.0, 24.0, 112.0), 0.0);
     vec3 way = direction.xyz * 2.0 - 1.0;
     float shut = direction.a;
@@ -419,7 +420,7 @@ void main() {
 
     float beat = tint.a;
 
-    if (beat > 0.35 && beat < 0.75) beat = mix(0.10, 1.0, smoothstep(-0.35, 0.05, sin(clock * 0.8 + beat * 97.0) + 0.45 * sin(clock * 2.9 + beat * 61.0)));
+    if (beat > 0.35 && beat < 0.75) beat = mix(layer == 28.0 ? 0.6 : 0.10, 1.0, smoothstep(-0.35, 0.05, sin(clock * 0.8 + beat * 97.0) + 0.45 * sin(clock * 2.9 + beat * 61.0)));
 
     if (layer == 25.0) {
         float f = abs(fract(uv.y * 8.0) - 0.5) * 2.0;

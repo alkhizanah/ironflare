@@ -21,7 +21,7 @@ pub fn extra() []const world.Placement {
 pub fn prepare() void {
     list.clearRetainingCapacity();
 
-    if (assets.mobile or terrain.current != .forest or settings.map_detail == 0) return;
+    if (assets.mobile or terrain.current != .forest) return;
 
     for ([_][*:0]const u8{ "DF_GROUNDGEN", "DF_LITFILE", "DF_LIGHTBAKE", "DF_PROBEBAKE", "DF_PHONEMODELS", "DF_NOWOODS" }) |name| {
         if (std.c.getenv(name) != null) return;
