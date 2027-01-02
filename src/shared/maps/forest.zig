@@ -503,17 +503,9 @@ fn height(x: f32, z: f32) f32 {
 
     h += foothill;
     if (rim > 0) {
-        const spur = ridged * ridged * ridged;
-        const gullies = @sin(x * 0.146 - z * 0.083 + n2 * 3);
-        const crest = m * m * (9 + 30 * spur + 8 * n2 + 4 * gullies);
-        const jag = 1 - @abs(2 * t.fbm(x * 0.041 - 6, z * 0.041 + 13) - 1);
-        const rough = crest + m * m * m * jag * jag * 9;
-        const craggy = t.smooth(0.34, 0.6, t.fbm(x * 0.021 + 17, z * 0.021 - 8));
-        const step: f32 = 8.5;
-        const q = rough / step + n2 * 0.6;
-        const lift = q - @floor(q);
-        const ledges = (@floor(q) + t.smooth(0.35, 0.9, lift) - n2 * 0.6) * step;
-        const shaped = std.math.lerp(rough, ledges, (0.55 + 0.4 * craggy) * m * (1 - t.smooth(24, 40, rough)));
+        const spur = ridged * ridged;
+        const fold = 1 - @abs(2 * t.fbm(x * 0.034 - 6, z * 0.034 + 13) - 1);
+        const shaped = m * (10 + 20 * spur * m + 15 * (fold - 0.5) + 4 * n2);
 
         h += (shaped - foothill) * rim;
     }
@@ -688,7 +680,8 @@ fn ground(x: f32, z: f32) api.Rgb {
     const treeline = t.smooth(10, 28, h + (p1 - 0.5) * 25) * rim;
     const scree = t.smooth(0.28, 0.66, p2 + n.x * 0.15);
     const ledge = 0.35 + 0.65 * t.smooth(0.1, 0.3, slope);
-    const bare = @max(face, treeline * (0.48 + scree * 0.52) * ledge);
+    const mount = t.smooth(def.play - 3, def.play + 3, api.arenaEdge(x, z));
+    const bare = @max(face, treeline * (0.48 + scree * 0.52) * ledge) * (1 - mount);
 
     if (bare > 0) {
         const granite = mix3(paint.granite, paint.granite_dry, t.smooth(0.34, 0.62, p1));

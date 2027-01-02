@@ -823,8 +823,6 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
     var b: Builder = .{};
     var crags = Crags.over(x0, z0);
     defer if (crags) |c| std.heap.page_allocator.free(c.lift);
-    const rim = @import("campcrag.zig").Patch.over(x0, z0, smoothCorner);
-    defer if (rim) |c| c.free();
     var x = x0;
 
     while (keep_hi and x < x1 - 0.01) : (x += t.facet) {
@@ -832,9 +830,6 @@ fn chunkAt(ci: usize, cj: usize) Chunk {
 
         while (z < z1 - 0.01) : (z += t.facet) {
             if (crags) |*c| {
-                if (c.cell(&b, x, z)) continue;
-            }
-            if (rim) |*c| {
                 if (c.cell(&b, x, z)) continue;
             }
 

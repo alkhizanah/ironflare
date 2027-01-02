@@ -37,14 +37,14 @@ pub fn pinery(x: f32, z: f32) bool {
 pub const Plant = struct { file: []const u8, x: f32, y: f32, z: f32, yaw: f32, scale: f32 };
 
 fn roomy(x: f32, z: f32, scale: f32) bool {
-    if (1 - terrain.normal(x, z).y > 0.37) return false;
+    if (1 - terrain.normal(x, z).y > 0.56) return false;
 
     const h = terrain.height(x, z);
 
     for ([_][2]f32{ .{ 1, 0 }, .{ 0.7, 0.7 }, .{ 0, 1 }, .{ -0.7, 0.7 }, .{ -1, 0 }, .{ -0.7, -0.7 }, .{ 0, -1 }, .{ 0.7, -0.7 } }) |d| {
         const r = 1.7 * scale;
 
-        if (terrain.height(x + d[0] * r, z + d[1] * r) - h > 2.5 * scale) return false;
+        if (terrain.height(x + d[0] * r, z + d[1] * r) - h > 4.6 * scale) return false;
     }
 
     return true;
@@ -72,13 +72,13 @@ pub fn settle(x: f32, z: f32, scale: f32) ?[2]f32 {
 }
 
 fn cliff(x: f32, z: f32, scale: f32) bool {
-    if (terrain.normal(x, z).y < 0.82) return true;
+    if (terrain.normal(x, z).y < 0.45) return true;
 
     const h = terrain.height(x, z);
     const r = 1.7 * scale;
 
     for ([_][2]f32{ .{ 1, 0 }, .{ 0, 1 }, .{ -1, 0 }, .{ 0, -1 } }) |d| {
-        if (@abs(terrain.height(x + d[0] * r, z + d[1] * r) - h) > 1.5 * scale) return true;
+        if (@abs(terrain.height(x + d[0] * r, z + d[1] * r) - h) > 4.2 * scale) return true;
     }
 
     return false;
@@ -216,13 +216,13 @@ const Grower = struct {
 
                 if (h < water + 0.7 or steep > 0.60) continue;
 
-                const foot = smooth(22, 9, h);
+                const foot = smooth(46, 9, h);
                 const thick = smooth(0.30, 0.56, fbm(px * 0.045 + 31, pz * 0.045 - 12));
-                const chance = (0.26 + 0.90 * foot) * (0.66 + 0.65 * thick) * (1 - 0.40 * smooth(0.36, 0.58, steep));
+                const chance = (0.26 + 0.90 * foot) * (0.66 + 0.65 * thick) * (1 - 0.25 * smooth(0.36, 0.58, steep));
 
                 const glade = smooth(0.36, 0.52, fbm(px * 0.07 - 40, pz * 0.07 + 27));
 
-                if (luck > chance * (0.10 + 0.90 * glade) or !clear(px, pz, 1.0)) continue;
+                if (luck > chance * (0.34 + 0.66 * glade) or !clear(px, pz, 1.0)) continue;
 
                 const front = 1 - smooth(play + 3, play + 11, edge);
                 const stand = fbm(px * 0.036 - 8, pz * 0.036 + 21);
@@ -282,12 +282,9 @@ const Grower = struct {
                 const big = g.roll();
                 const pick = g.roll();
 
-                if (!hillside.wooded(r, a, t)) continue;
-
                 const p = hillside.treeBase(r, a, t);
 
                 const stand = fbm(p.x * 0.027, p.z * 0.027);
-                if (t > 0.76 + 0.3 * stand) continue;
                 const scale = (0.92 + 0.31 * big) * (1 + 0.22 * @as(f32, @floatFromInt(k))) * (1 - 0.25 * smooth(0.62, 0.95, t));
                 const file = if (stand + pick * 0.06 > 0.46 or t > 0.74) "camp/fir" else "camp/pine";
 

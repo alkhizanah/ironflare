@@ -6089,168 +6089,33 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\}
     \\#endif
     \\#if defined(TALL_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
-    \\#ifdef LOW_GROUND
-    \\vec3 granite(vec3 turf, vec3 baked, vec3 face, float dist) {
-    \\    vec3 cut = cross(dFdx(worldPos), dFdy(worldPos));
-    \\    cut *= (cut.y < 0.0 ? -1.0 : 1.0) / max(length(cut), 1e-9);
-    \\    vec3 lay = normalize(face * 0.4 + cut);
-    \\    float close = 1.0 - smoothstep(12.0, 84.0, dist);
-    \\    highp vec2 along = vec2(worldPos.x + worldPos.z * 0.83, worldPos.y);
-    \\    float broad = swell(along * vec2(0.031, 0.047)).x;
-    \\    float patchy = swell(along * vec2(0.21, 0.33) + 4.0).x;
-    \\    float speck = swell(along * vec2(1.7, 2.1) + 9.0).x;
-    \\    float foot = smoothstep(19.0, 5.0, worldPos.y + (broad - 0.5) * 16.0 + (patchy - 0.5) * 7.0);
-    \\    float brow = face.y + (patchy - 0.5) * 0.18 + (speck - 0.5) * 0.10;
-    \\    float rim = 0.78 - 0.20 * foot;
-    \\    vec3 grain = vec3(0.0);
-    \\    vec3 tip = vec3(0.0);
-    \\    float stone = 0.0;
-    \\    highp vec3 wx = dFdx(worldPos), wy = dFdy(worldPos);
-    \\    if (brow - 0.08 < rim) {
-    \\        bool top = lay.y + (speck - 0.5) * 0.08 > 0.52;
-    \\        bool east = abs(lay.x) + (speck - 0.5) * 0.12 > abs(lay.z);
-    \\        highp vec2 p = top ? worldPos.xz : vec2(-worldPos.y, (east ? worldPos.z : worldPos.x + 7.3) - worldPos.y * 0.17);
-    \\        highp vec2 px = top ? wx.xz : vec2(-wx.y, (east ? wx.z : wx.x) - wx.y * 0.17);
-    \\        highp vec2 py = top ? wy.xz : vec2(-wy.y, (east ? wy.z : wy.x) - wy.y * 0.17);
-    \\        vec2 wide2 = top ? vec2(0.0270) : vec2(0.0195, 0.0335);
-    \\        vec3 wide = textureGrad(terrainLib, vec3(p * wide2 + vec2(0.37, 0.11), 0.0), px * wide2, py * wide2).rgb * terrainInvMean[0].rgb;
-    \\        vec2 tilt = (textureGrad(terrainLib, vec3(p * wide2 + vec2(0.37, 0.11), 1.0), px * wide2, py * wide2).rg * 2.0 - 1.0) * 0.85;
-    \\        grain = mix(vec3(1.0), wide, 0.74);
-    \\        if (close > 0.0) {
-    \\            vec3 fine = textureGrad(terrainLib, vec3(p * 0.119, 0.0), px * 0.119, py * 0.119).rgb * terrainInvMean[0].rgb;
-    \\            grain *= mix(vec3(1.0), fine, 0.12 + 0.48 * close);
-    \\            tilt += (textureGrad(terrainLib, vec3(p * 0.119, 1.0), px * 0.119, py * 0.119).rg * 2.0 - 1.0) * 0.70 * close;
-    \\        }
-    \\        tip = top ? vec3(tilt.x, 0.0, tilt.y) : (east ? vec3(0.0, 0.0, tilt.y) : vec3(tilt.y, 0.0, 0.0)) + vec3(0.0, -tilt.x, 0.0);
-    \\        stone = smoothstep(rim, 0.72 - 0.27 * foot, brow + (dot(grain, vec3(0.333)) - 1.0) * 0.08);
-    \\    }
-    \\#else
-    \\vec3 granite(vec3 turf, vec3 baked, vec3 face, float dist) {
-    \\    vec3 cut = cross(dFdx(worldPos), dFdy(worldPos));
-    \\    cut *= (cut.y < 0.0 ? -1.0 : 1.0) / max(length(cut), 1e-9);
-    \\    vec3 lay = normalize(face * 0.4 + cut);
-    \\    vec2 turn = abs(lay.xz);
-    \\    turn *= turn;
-    \\    turn *= turn;
-    \\    float t = turn.x / max(turn.x + turn.y, 1e-5);
-    \\    float close = 1.0 - smoothstep(12.0, 84.0, dist);
-    \\    // The top projection fully replaces the sides on shallow slopes.
-    \\    // Take gradients before the weight tests to preserve the original mips.
-    \\    float flank = smoothstep(0.42, 0.62, lay.y);
-    \\    highp float down = -worldPos.y;
-    \\    highp vec3 wx = dFdx(worldPos), wy = dFdy(worldPos);
-    \\    highp vec2 along = vec2(worldPos.x + worldPos.z * 0.83, worldPos.y);
-    \\    float broad = swell(along * vec2(0.031, 0.047)).x;
-    \\    float patchy = swell(along * vec2(0.21, 0.33) + 4.0).x;
-    \\    float speck = swell(along * vec2(1.7, 2.1) + 9.0).x;
-    \\    float foot = smoothstep(19.0, 5.0, worldPos.y + (broad - 0.5) * 16.0 + (patchy - 0.5) * 7.0);
-    \\    float brow = face.y + (patchy - 0.5) * 0.18 + (speck - 0.5) * 0.10;
-    \\    float rim = 0.78 - 0.20 * foot;
-    \\    vec3 grain = vec3(0.0);
-    \\    vec3 tip = vec3(0.0);
-    \\    float stone = 0.0;
-    \\    if (brow - 0.08 < rim) {
-    \\        vec3 tone[2];
-    \\        vec3 lean[2];
-    \\        for (int i = 0; i < 2; i++) {
-    \\            tone[i] = vec3(0.0);
-    \\            lean[i] = vec3(0.0);
-    \\            if (flank < 1.0 && (i == 0 ? t : 1.0 - t) > 0.004) {
-    \\                highp vec2 p = vec2(down, (i == 0 ? worldPos.z : worldPos.x + 7.3) + down * 0.17);
-    \\                highp vec2 px = vec2(-wx.y, (i == 0 ? wx.z : wx.x) - wx.y * 0.17);
-    \\                highp vec2 py = vec2(-wy.y, (i == 0 ? wy.z : wy.x) - wy.y * 0.17);
-    \\                highp vec2 q = p * vec2(0.0195, 0.0335) + vec2(0.37, 0.11);
-    \\                highp vec2 qx = px * vec2(0.0195, 0.0335), qy = py * vec2(0.0195, 0.0335);
-    \\                p *= 0.119;
-    \\                px *= 0.119;
-    \\                py *= 0.119;
-    \\                vec3 run = i == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    \\                vec3 fine = textureGrad(terrainLib, vec3(p, 0.0), px, py).rgb * terrainInvMean[0].rgb;
-    \\                vec3 wide = textureGrad(terrainLib, vec3(q, 0.0), qx, qy).rgb * terrainInvMean[0].rgb;
-    \\                vec2 wideTilt = textureGrad(terrainLib, vec3(q, 1.0), qx, qy).rg;
-    \\                vec2 fineTilt = close > 0.0 ? textureGrad(terrainLib, vec3(p, 1.0), px, py).rg : vec2(0.5);
-    \\                vec2 tilt = (wideTilt * 2.0 - 1.0) * 0.85 + (fineTilt * 2.0 - 1.0) * 0.70 * close;
-    \\                tone[i] = mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.74);
-    \\                lean[i] = run * tilt.y + vec3(0.0, -tilt.x, 0.0);
-    \\            }
-    \\        }
-    \\        float turned = t <= 0.004 ? 0.0 : t >= 0.996 ? 1.0 : t;
-    \\        grain = mix(tone[1], tone[0], turned);
-    \\        tip = mix(lean[1], lean[0], turned);
-    \\        if (flank > 0.0) {
-    \\            highp vec2 p = worldPos.xz + vec2(3.1, 5.7);
-    \\            highp vec2 q = p * 0.0270 + vec2(0.17, 0.41);
-    \\            vec3 fine = textureGrad(terrainLib, vec3(p * 0.119, 0.0), wx.xz * 0.119, wy.xz * 0.119).rgb * terrainInvMean[0].rgb;
-    \\            vec3 wide = textureGrad(terrainLib, vec3(q, 0.0), wx.xz * 0.0270, wy.xz * 0.0270).rgb * terrainInvMean[0].rgb;
-    \\            vec2 fineTilt = close > 0.0 ? textureGrad(terrainLib, vec3(p * 0.119, 1.0), wx.xz * 0.119, wy.xz * 0.119).rg : vec2(0.5);
-    \\            vec2 tilt = (textureGrad(terrainLib, vec3(q, 1.0), wx.xz * 0.0270, wy.xz * 0.0270).rg * 2.0 - 1.0) * 0.85 + (fineTilt * 2.0 - 1.0) * 0.70 * close;
-    \\            grain = mix(grain, mix(vec3(1.0), fine, 0.12 + 0.48 * close) * mix(vec3(1.0), wide, 0.74), flank);
-    \\            tip = mix(tip, vec3(tilt.x, 0.0, tilt.y), flank);
-    \\        }
-    \\        stone = smoothstep(rim, 0.72 - 0.27 * foot, brow + (dot(grain, vec3(0.333)) - 1.0) * 0.08);
-    \\    }
-    \\#endif
-    \\    highp vec2 spot = (worldPos.xz + groundXf.x) * groundXf.y;
-    \\    spot.y = 1.0 - spot.y;
-    \\    vec3 calm = textureLod(groundLit, spot, mix(1.6, 3.5, smoothstep(12.0, 72.0, dist))).rgb;
-    \\    float lum = dot(calm, vec3(0.3, 0.59, 0.11));
-    \\#ifdef LOW_GROUND
-    \\    float tuft = patchy * 0.35 + speck * 0.55 + 0.05;
-    \\#else
-    \\    float tuft = swell(along * vec2(0.9, 1.3) + 2.0).x * 0.5 + speck * 0.3 + swell(along * vec2(4.6, 5.3)).x * 0.2;
-    \\#endif
+    \\float mountain() {
+    \\    return smoothstep(3.5, 8.0, worldPos.y) * smoothstep(74.0, 79.0, max(abs(worldPos.x), abs(worldPos.z)));
+    \\}
+    \\vec3 woodland(vec3 turf, vec3 baked, vec3 face, float dist) {
+    \\    float high = mountain();
+    \\    float wild = max(high, 1.0 - smoothstep(0.80, 0.93, face.y));
+    \\    float broad = swell(worldPos.xz * 0.043).x;
+    \\    float patchy = swell(worldPos.xz * 0.23 + 4.0).x;
+    \\    highp vec2 lie = worldPos.xz - worldPos.y * 0.8 * (abs(face.x) > abs(face.z) ? vec2(sign(face.x), 0.0) : vec2(0.0, sign(face.z))) * step(face.y, 0.86);
+    \\    vec3 shrub = swell(lie * 0.62 + 2.0);
+    \\    vec3 leaf = swell(lie * 2.1 + 9.0);
+    \\    float speck = shrub.x * 0.6 + leaf.x * 0.4;
     \\    float moonlit = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
     \\    vec3 hour = mix(mix(vec3(1.0), vec3(0.60, 0.64, 0.70), clamp(RAIN_AMOUNT, 0.0, 1.0)), vec3(0.32, 0.42, 0.66), moonlit);
-    \\    float soft = min(lum, 0.24 + 0.25 * max(lum - 0.24, 0.0));
-    \\#ifdef LOW_GROUND
-    \\    vec3 brush = mix(calm * soft / max(lum, 0.001), soft * vec3(0.86, 1.08, 0.50), 0.6) * (0.42 + 1.05 * tuft) * (0.62 + 0.62 * smoothstep(0.30, 0.68, 0.5 * (broad + patchy))) * mix(vec3(1.0), hour, 0.55);
-    \\#else
-    \\    vec3 brush = mix(calm * soft / max(lum, 0.001), soft * vec3(0.86, 1.08, 0.50), 0.6) * (0.42 + 1.05 * tuft) * (0.62 + 0.62 * smoothstep(0.30, 0.68, swell(worldPos.xz * 0.135 + 5.0).x)) * mix(vec3(1.0), hour, 0.55);
-    \\#endif
-    \\    float grass = smoothstep(-0.012, 0.04, baked.g - max(0.98 * baked.r, baked.b));
-    \\    float cover = mix(0.48 * grass * smoothstep(-0.65, 0.54, worldPos.y), 1.0, smoothstep(6.0, 16.0, worldPos.y));
-    \\    vec2 slopeUv = mat2(0.87, 0.49, -0.49, 0.87) * worldPos.xz + worldPos.y * vec2(-0.31, 0.47);
-    \\    vec3 mossBed = texture(terrainLib, vec3(slopeUv * 0.21, terrainPick.x)).rgb * terrainInvMean[int(terrainPick.x * 0.5)].rgb;
-    \\    brush *= clamp(1.0 + dot(mossBed - 1.0, vec3(0.17, 0.31, 0.06)), 0.76, 1.24);
-    \\    turf = mix(turf, brush, (1.0 - smoothstep(0.85, 0.93, face.y)) * cover);
-    \\    float bank = smoothstep(1.5, 4.5, worldPos.y) * (1.0 - smoothstep(0.84, 0.93, face.y));
-    \\    float bare = dot(turf, vec3(0.3, 0.59, 0.11));
-    \\    bare = smoothstep(0.15, 0.27, bare) * (1.0 - smoothstep(0.04, 0.16, (turf.g - turf.r) / max(bare, 0.05)));
-    \\    turf = mix(turf, brush, max(moonlit, bare) * bank);
-    \\    float high = smoothstep(4.5, 11.0, worldPos.y);
-    \\    turf = mix(turf, dot(turf, vec3(0.3, 0.59, 0.11)) * vec3(0.66, 0.84, 0.44) * 0.62, high * 0.85);
-    \\    if (stone <= 0.0) return turf;
-    \\    float level = 0.080 + 0.72 * lum - 0.50 * max(lum - 0.36, 0.0);
-    \\    level *= smoothstep(0.0, 0.10, lum + 0.02);
-    \\    float before = max(dot(face, sunDir), 0.0);
-    \\    float after = max(dot(normalize(face + tip * 0.8), sunDir), 0.0);
-    \\    float relief = clamp((0.40 + after) / (0.40 + before), 0.46, 1.48);
-    \\    float g1 = dot(grain, vec3(0.333));
-    \\    vec3 col = mix(vec3(0.94, 1.0, 1.04), vec3(1.03, 1.02, 0.95), smoothstep(0.35, 0.7, broad)) * level * mix(vec3(g1), grain, 0.25) * mix(0.45, 1.2, smoothstep(0.46, 1.16, g1)) * relief * mix(0.42, 0.72, smoothstep(0.34, 0.66, broad));
-    \\    highp vec2 split = vec2(along.x + worldPos.y * 0.20, worldPos.y);
-    \\#ifdef LOW_GROUND
-    \\    float wind = (broad * 0.7 + patchy * 0.3) * 1.25;
-    \\#else
-    \\    float wind = swell(split * vec2(0.060, 0.034) + 21.0).x * 1.25;
-    \\#endif
-    \\    float seam = abs(fract(split.x * 0.092 + wind) - 0.5);
-    \\#ifdef LOW_GROUND
-    \\    float slit = abs(fract(split.x * 0.270 + wind * 1.7 + patchy * 0.5) - 0.5);
-    \\#else
-    \\    float slit = abs(fract(split.x * 0.270 + wind * 1.7 + swell(split * vec2(0.21, 0.09) + 37.0).x * 0.5) - 0.5);
-    \\#endif
-    \\#ifdef LOW_GROUND
-    \\    float keep = 1.0 - broad;
-    \\#else
-    \\    float keep = swell(split * vec2(0.075, 0.050) + 51.0).x;
-    \\#endif
-    \\    col *= (1.0 - 0.50 * smoothstep(0.024, 0.005, seam) * smoothstep(0.36, 0.56, keep)) * (1.0 - 0.36 * smoothstep(0.050, 0.010, slit) * smoothstep(0.60, 0.42, keep));
-    \\    float damp = smoothstep(0.50, 0.70, swell(vec2(split.x * 0.26, split.y * 0.012) + 63.0).x);
-    \\    col *= mix(vec3(1.0), vec3(0.40, 0.42, 0.43), damp * 0.8);
-    \\    float shelf = smoothstep(0.36 - 0.14 * foot, 0.62 - 0.14 * foot, tip.y * 0.55 + face.y + (patchy - 0.5) * 0.7 + (speck - 0.5) * 0.25);
-    \\    vec3 moss = mix(vec3(0.21, 0.29, 0.14), vec3(0.34, 0.41, 0.20), patchy) * level * (0.40 + 0.40 * dot(grain, vec3(0.333)) + 0.55 * tuft);
-    \\    col = mix(col, moss, shelf * 0.9);
-    \\    return mix(turf, col * hour, stone);
+    \\    vec3 bed = texture(terrainLib, vec3(mat2(0.87, 0.49, -0.49, 0.87) * lie * 0.21, terrainPick.x)).rgb * terrainInvMean[int(terrainPick.x * 0.5)].rgb;
+    \\    float clump = smoothstep(0.36, 0.62, patchy * 0.25 + speck * 0.75);
+    \\    vec3 fern = mix(vec3(0.070, 0.112, 0.038), vec3(0.200, 0.262, 0.080), smoothstep(0.32, 0.68, broad * 0.6 + patchy * 0.4));
+    \\    fern *= clamp(1.0 - dot(shrub.yz * 0.5 + leaf.yz * 0.3 * (1.0 - smoothstep(20.0, 90.0, dist)), sunDir.xz), 0.62, 1.38);
+    \\    fern *= mix(0.46, 1.16, clump) * clamp(1.0 + dot(bed - 1.0, vec3(0.3, 0.55, 0.15)), 0.6, 1.4);
+    \\    float lum = clamp(dot(baked, vec3(0.3, 0.59, 0.11)) / 0.17, 0.72, 1.25);
+    \\    if (dist < 45.0) {
+    \\        vec3 near = texture(terrainLib, vec3(lie.yx * 0.83, terrainPick.x)).rgb * terrainInvMean[int(terrainPick.x * 0.5)].rgb;
+    \\        fern *= mix(1.0, clamp(dot(near, vec3(0.3, 0.55, 0.15)) * 1.6 - 0.6, 0.35, 1.9), 1.0 - smoothstep(18.0, 45.0, dist));
+    \\    }
+    \\    float warm = smoothstep(0.80, 1.12, baked.r / max(baked.g, 0.01));
+    \\    fern *= mix(vec3(1.0), vec3(1.20, 0.86, 0.66), warm);
+    \\    return mix(turf, fern * lum * hour, wild);
     \\}
     \\#endif
     \\#if defined(CLIFF_ROCK) && !defined(CLIFFS)
@@ -7707,7 +7572,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\    }
     \\#if defined(TALL_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
-    \\    if (l < 13.5 && n.y < 0.93) col = granite(col, baked, n, dist);
+    \\    if (l < 13.5 && (n.y < 0.93 || mountain() > 0.0)) col = woodland(col, baked, n, dist);
     \\#endif
     \\#if defined(TALL_ROCK) && !defined(GL_ES) && defined(WEAK_CARD)
     \\    if (l < 13.5) {
@@ -7722,7 +7587,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        float damp = smoothstep(0.02, 0.16, texture(groundDetail, vec2(wall.y * 0.021, wall.x * 0.0011)).g - 0.5);
     \\        vec3 rock = mix(vec3(.105, .110, .112), vec3(.215, .217, .206), smoothstep(-.12, .16, drift.y)) * fine * mix(0.42, 1.40, smoothstep(0.5, 1.3, slab)) * (1.0 - 0.5 * damp) * depth;
     \\        float shelf = smoothstep(0.36, 0.54, n.y + drift.x * 1.5 + drift.y * 0.5 + (slab - 1.0) * 0.28);
-    \\        rock = mix(rock, vec3(0.125, 0.170, 0.062) * (0.45 + 0.75 * tone) * depth, shelf * 0.9);
+    \\        rock = mix(rock, mix(vec3(0.070, 0.112, 0.038), vec3(0.185, 0.240, 0.076), smoothstep(-.12, .16, drift.x)) * (0.45 + 0.75 * tone) * depth, 1.0);
     \\        rock *= mix(vec3(1.0), vec3(0.58, 0.62, 0.68), clamp(RAIN_AMOUNT, 0.0, 1.0));
     \\        col = mix(col, rock, crag * (1.0 - 0.10 * sward));
     \\    }
@@ -7809,7 +7674,14 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    }
     \\#endif
     \\#if defined(SOD) && !defined(GL_ES) && !defined(WEAK_CARD)
-    \\    if (l < 13.5) col = turfFloor(col, baked, n, worldPos.xz, l, dist);
+    \\    if (l < 13.5) {
+    \\#ifdef TALL_ROCK
+    \\        float peak = mountain();
+    \\        if (peak < 1.0) col = mix(turfFloor(col, baked, n, worldPos.xz, l, dist), col, peak);
+    \\#else
+    \\        col = turfFloor(col, baked, n, worldPos.xz, l, dist);
+    \\#endif
+    \\    }
     \\#ifdef TALL_ROCK
     \\    if (sunLight.b > 1.09 * sunLight.r) {
     \\        float moon = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));

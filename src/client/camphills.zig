@@ -14,9 +14,9 @@ const smooth = shared.terrain.smooth;
 const Ridge = struct { away: f32, deep: f32, low: f32, tall: f32, seed: f32, veil: f32, turns: f32, columns: usize, rows: usize, canopy: f32 };
 
 pub const ridges = [_]Ridge{
-    .{ .away = 138, .deep = 62, .low = 34, .tall = 42, .seed = 3, .veil = 0.10, .turns = 1.7, .columns = 88, .rows = 26, .canopy = 1.5 },
-    .{ .away = 262, .deep = 100, .low = 65, .tall = 55, .seed = 17, .veil = 0.34, .turns = 2.1, .columns = 72, .rows = 18, .canopy = 2.6 },
-    .{ .away = 470, .deep = 170, .low = 105, .tall = 97, .seed = 41, .veil = 0.60, .turns = 2.6, .columns = 56, .rows = 14, .canopy = 3.6 },
+    .{ .away = 138, .deep = 62, .low = 36, .tall = 58, .seed = 3, .veil = 0.10, .turns = 1.7, .columns = 88, .rows = 26, .canopy = 1.5 },
+    .{ .away = 262, .deep = 100, .low = 74, .tall = 88, .seed = 17, .veil = 0.22, .turns = 2.1, .columns = 72, .rows = 18, .canopy = 2.6 },
+    .{ .away = 470, .deep = 170, .low = 120, .tall = 165, .seed = 41, .veil = 0.26, .turns = 2.6, .columns = 56, .rows = 14, .canopy = 3.6 },
 };
 
 const sectors = 8;
@@ -41,12 +41,6 @@ fn crest(r: Ridge, a: f32) f32 {
     const crag = around(a, r.turns * 17, r.seed + 23) - 0.45;
 
     return r.low + r.tall * (ridged * ridged * 1.0 + 0.16 * spur * spur - 0.2) + r.tall * 0.07 * crag;
-}
-
-fn bare(r: Ridge, a: f32, t: f32) f32 {
-    const n = around(a, r.turns * 5.5, r.seed + 31) * 0.6 + fbm(a * r.turns * 9, t * 4 + r.seed) * 0.4;
-
-    return smooth(0.58, 0.66, n + 0.10 * smooth(0.4, 0.95, t));
 }
 
 pub fn spot(r: Ridge, a: f32, t: f32) Vec3 {
@@ -74,29 +68,21 @@ pub fn treeBase(r: Ridge, a: f32, t: f32) Vec3 {
     return canopied(r, left + step, bottom + rise).scale(u + v - 1).add(right.scale(1 - v)).add(top.scale(1 - u));
 }
 
-pub fn wooded(r: Ridge, a: f32, t: f32) bool {
-    return bare(r, a, t) < 0.35;
-}
-
 fn canopied(r: Ridge, a: f32, t: f32) Vec3 {
     var p = spot(r, a, t);
-    const rock = bare(r, a, t);
     const top = fbm(p.x * 0.42 / r.canopy * 1.5 + 5, p.z * 0.42 / r.canopy * 1.5 + p.y * 0.2) - 0.45;
 
-    p.y += top * 3.4 * r.canopy * (1 - rock) + rock * r.canopy * 5.5 * (0.5 - @abs(2 * fbm(p.x * 0.21 / r.canopy + 7, p.z * 0.21 / r.canopy - 3) - 1));
+    p.y += top * 3.4 * r.canopy;
 
     return p;
 }
 
-fn paint(r: Ridge, a: f32, t: f32, p: Vec3) [3]f32 {
+fn paint(r: Ridge, p: Vec3) [3]f32 {
     const patch = fbm(p.x * 0.05 + r.seed, p.z * 0.05 + p.y * 0.03);
     const speck = fbm(p.x * 0.42 / r.canopy * 1.5 + 5, p.z * 0.42 / r.canopy * 1.5 + p.y * 0.2);
-    const fir = blend(.{ 40, 54, 34 }, .{ 74, 86, 46 }, smooth(0.40, 0.62, patch));
-    const crown = blend(blend(fir, .{ 20, 30, 22 }, 0.7), fir, smooth(0.32, 0.60, speck));
-    const crack = fbm(p.x * 0.30 + p.y * 0.10, p.z * 0.30 + p.y * 0.07);
-    const rock = blend(.{ 66, 66, 68 }, .{ 142, 138, 130 }, smooth(0.32, 0.62, crack));
+    const fir = blend(.{ 36, 56, 32 }, .{ 78, 100, 44 }, smooth(0.40, 0.62, patch));
 
-    return blend(crown, rock, bare(r, a, t));
+    return blend(blend(fir, .{ 14, 26, 18 }, 0.8), fir, smooth(0.32, 0.60, speck));
 }
 
 fn build(r: Ridge, sector: usize, sun: Vec3, haze: [3]f32, glow: f32) ?Sector {
@@ -135,16 +121,17 @@ fn build(r: Ridge, sector: usize, sun: Vec3, haze: [3]f32, glow: f32) ?Sector {
 
             if (normal.y < 0) normal = normal.scale(-1);
 
-            const lit = (0.55 + 0.85 * @max(0, normal.dot(sun))) * glow;
+            const lit = (0.42 + 1.05 * @max(0, normal.dot(sun))) * glow;
+            const veil = @min(0.92, r.veil * (1.75 - 0.95 * smooth(0.1, 0.85, t)));
 
             normal = square;
 
             const at = i * up + j;
-            const tone = paint(r, a, t, p);
+            const tone = paint(r, p);
 
             m.vertices[at * 3 ..][0..3].* = .{ p.x, p.y, p.z };
             m.normals[at * 3 ..][0..3].* = .{ normal.x, normal.y, normal.z };
-            for (0..3) |k| m.colors[at * 4 + k] = @intFromFloat(std.math.clamp((tone[k] * lit * (1 - r.veil) + haze[k] * r.veil) * air[k], 0, 255));
+            for (0..3) |k| m.colors[at * 4 + k] = @intFromFloat(std.math.clamp((tone[k] * lit * (1 - veil) + haze[k] * veil) * air[k], 0, 255));
             m.colors[at * 4 + 3] = 191;
             low = vec(@min(low.x, p.x), @min(low.y, p.y), @min(low.z, p.z));
             high = vec(@max(high.x, p.x), @max(high.y, p.y), @max(high.z, p.z));
@@ -178,7 +165,7 @@ pub fn draw(r: *gfx.Renderer) void {
         const wet = r.environment.rain > 0;
         const warm = r.environment.sunset > 0;
         const grey = r.environment.id == .overcast;
-        const haze: [3]f32 = if (dark) .{ 26, 36, 58 } else if (wet) .{ 78, 88, 98 } else if (warm) .{ 150, 134, 136 } else if (grey) .{ 104, 114, 120 } else .{ 108, 138, 150 };
+        const haze: [3]f32 = if (dark) .{ 26, 36, 58 } else if (wet) .{ 78, 88, 98 } else if (warm) .{ 150, 134, 136 } else if (grey) .{ 104, 114, 120 } else .{ 146, 168, 180 };
         const glow: f32 = if (dark) 0.34 else if (wet) 0.6 else if (grey) 0.68 else 1;
 
         for (ridges, 0..) |ridge, i| {
