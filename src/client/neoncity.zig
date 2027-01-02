@@ -86,6 +86,7 @@ var volume: []u8 = &.{};
 var volume_tex: gl.Id = 0;
 var skin_tex: gl.Id = 0;
 var relief_tex: gl.Id = 0;
+var specks_tex: gl.Id = 0;
 var store_tex: gl.Id = 0;
 var mirror_tex: gl.Id = 0;
 var pools_tex: gl.Id = 0;
@@ -385,6 +386,19 @@ fn loadPools() void {
     gl.bind(0, gl.flat, 0);
 }
 
+fn loadSpecks() void {
+    const side = 128;
+    var data: [side * side * 2]u8 = undefined;
+    var random: std.Random.DefaultPrng = .init(41);
+
+    random.random().bytes(&data);
+    specks_tex = gl.genTexture();
+    gl.bind(0, gl.flat, specks_tex);
+    gl.image2(gl.flat, gl.rg8, side, side, gl.rg, gl.byte, &data);
+    gl.filter(gl.flat, false, true);
+    gl.bind(0, gl.flat, 0);
+}
+
 const channels = [_][4]f32{ .{ -52, 4, 6, 14 }, .{ -4, -14, 6, 4 }, .{ 6, -14, 52, -4 } };
 
 fn surfaces() void {
@@ -588,6 +602,7 @@ pub fn load() void {
     loadFine();
     loadMirror();
     loadPools();
+    if (phone) loadSpecks();
     gl.rest();
     compile();
 }
@@ -629,6 +644,7 @@ pub fn unload() void {
     walls.clearAndFree(gpa);
     gl.dropTexture(&skin_tex);
     gl.dropTexture(&relief_tex);
+    gl.dropTexture(&specks_tex);
     gl.dropTexture(&store_tex);
     gl.dropTexture(&volume_tex);
     gl.dropTexture(&mirror_tex);
@@ -786,7 +802,13 @@ fn textures(on: bool) void {
     gl.bind(Slot.pools, gl.flat, if (on) pools_tex else 0);
     gl.bind(Slot.mirror, gl.volume, if (on) mirror_tex else 0);
     gl.bind(Slot.lamps, gl.volume, if (on) volume_tex else 0);
-    gl.bind(Slot.relief, gl.stack, if (on) relief_tex else 0);
+
+    if (phone) {
+        gl.bind(Slot.relief, gl.flat, if (on) specks_tex else 0);
+    } else {
+        gl.bind(Slot.relief, gl.stack, if (on) relief_tex else 0);
+    }
+
     gl.bind(Slot.skin, gl.stack, if (on) skin_tex else 0);
 }
 

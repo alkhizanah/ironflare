@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const api = @import("api.zig");
 const k = @import("islands_kit.zig");
 
@@ -1852,13 +1851,11 @@ fn deco(b: *Builder, e: K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
 }
 
 fn growth(b: *Builder, e: K, x: f32, z: f32, scale: f32) void {
-    if (builtin.abi.isAndroid()) return;
-
-    deco(b, e, x, tr.height(x, z) - 0.06, z, hrand(x, z, 131) * std.math.tau, scale);
+    trim(b, e, x, tr.height(x, z) - 0.06, z, hrand(x, z, 131) * std.math.tau, scale);
 }
 
 fn trim(b: *Builder, e: K, x: f32, y: f32, z: f32, yaw: f32, scale: f32) void {
-    if (!builtin.abi.isAndroid()) deco(b, e, x, y, z, yaw, scale);
+    b.scenery.append(b.gpa, .{ .kind = of(e), .pos = vec(x, y, z), .yaw = yaw, .scale = scale, .extra = true }) catch {};
 }
 
 fn homestead(b: *Builder, c: i32, t: i32, kind: Kind, floors: f32, yaw: f32) Vec3 {

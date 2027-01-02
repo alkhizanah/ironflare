@@ -1052,6 +1052,10 @@ pub fn shadeArea(eye: Vec3) struct { focus: Vec3, span: f32 } {
     return .{ .focus = .{ .x = eye.x, .z = eye.z }, .span = shade_span };
 }
 
+pub fn shadeSpan() f32 {
+    return shade_span;
+}
+
 pub fn dress() void {
     const current = battle.current() orelse return;
     const g = current.look.ground orelse return;

@@ -646,6 +646,70 @@ fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) vo
     static_map = shared.terrain.current;
 }
 
+const Renewal = struct {
+    step: enum { rest, fresh, props, ground, forest } = .rest,
+    from: usize = 0,
+    view: game_mod.View = undefined,
+    next: gfx.StaticSet = .{},
+};
+
+var renewal: Renewal = .{};
+const renewal_slice: f64 = 0.0025;
+
+fn renewStatic(r: *gfx.Renderer, set: anytype, scenery: anytype) void {
+    const shown = r.holdStatic();
+    const view = renewal.view;
+
+    r.useStatic(renewal.next);
+
+    if (renewal.step == .fresh) {
+        const area = bigground.shadeArea(view.eye);
+
+        r.beginStatic(area.focus, area.span);
+        renewal.step = .props;
+        renewal.from = 0;
+    } else {
+        r.resumeStatic();
+    }
+
+    const span = bigground.shadeSpan();
+
+    propart.Props.shadow_reach = span * 0.75;
+    propart.Props.shadow_bush = span * 0.4;
+    propart.Props.shadow_tree = isleforest.near_cast;
+    bigground.caster_clip = r.light_vp;
+
+    switch (renewal.step) {
+        .rest, .fresh => {},
+        .props => if (scenery.castSome(r, view.eye, view.forward, renewal.from, rl.GetTime() + renewal_slice)) |from| {
+            renewal.from = from;
+        } else {
+            renewal.step = .ground;
+        },
+        .ground => {
+            render.groundCasters(r, set, view);
+            renewal.step = .forest;
+        },
+        .forest => {
+            isleforest.cast(r, scenery, view.eye, isleforest.near_cast, span * 0.75);
+            renewal.step = .rest;
+        },
+    }
+
+    bigground.caster_clip = null;
+    propart.Props.shadow_tree = 1e9;
+    propart.Props.shadow_reach = 75;
+    propart.Props.shadow_bush = 30;
+    r.endShadow();
+
+    if (renewal.step == .rest) {
+        renewal.next = shown;
+    } else {
+        renewal.next = r.holdStatic();
+        r.useStatic(shown);
+    }
+}
+
 fn bakeStatics(r: *gfx.Renderer, ctx: anytype) void {
     render.statics(r, ctx[0], ctx[1], ctx[2]);
 }
@@ -2318,6 +2382,9 @@ fn session(ui_dir: []const u8) bool {
         next.fx = renderer.fx;
         next.scenery = renderer.scenery;
         next.other_scenery = renderer.other_scenery;
+        next.static_fbo = renderer.static_fbo;
+        next.static_depth = renderer.static_depth;
+        next.static_size = renderer.static_size;
         if (renderer.dyn_targets[0][0] != 0) {
             next.dyn_targets = renderer.dyn_targets;
             next.depth_skin = renderer.depth_skin;
@@ -3537,9 +3604,21 @@ fn session(ui_dir: []const u8) bool {
 
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
-        if (staticWanted() or bigground.shadeDue(now.eye)) {
+        if (staticWanted()) {
+            renewal.step = .rest;
             bakeStatic(&renderer, &models, scenery, now);
             render.bakeGround(&renderer);
+        } else if (renewal.step != .rest) {
+            renewStatic(&renderer, &models, scenery);
+        } else if (bigground.shadeDue(now.eye)) {
+            if (assets.mobile) {
+                renewal.step = .fresh;
+                renewal.view = now;
+                renewStatic(&renderer, &models, scenery);
+            } else {
+                bakeStatic(&renderer, &models, scenery, now);
+                render.bakeGround(&renderer);
+            }
         }
 
         gpuparts.cut(.statics);

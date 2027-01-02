@@ -82,12 +82,7 @@ vec4 graded(vec3 c) {
 }
 
 #ifdef PHONE
-#define SPARE 0.0
-const float coarse = 1.0;
 const float lift = 2.3;
-const int marks = 8;
-const float first = 0.8;
-const float pace = 0.72;
 #elif defined(WEAK_CARD)
 #define SPARE 0.0
 const float coarse = 0.0;
@@ -106,6 +101,43 @@ const float pace = 0.49;
 
 float dull = 1.0;
 
+vec3 closed(vec3 sum, float gone, vec3 glow, vec3 m) {
+    sum = vivid(sum * gain.y * 0.36 * lift);
+
+    float top = max(sum.r, max(sum.g, sum.b));
+
+    sum *= 1.25 * top / ((top + 0.16) * (1.0 + 0.16 * top));
+    sum += gone * (glow * vec3(0.028) + skyLow * 0.06) * dull;
+
+    return sum + (1.0 - gone) * airAt(m) * dull;
+}
+
+#ifdef PHONE
+#define MARK(T, GO, LOD) \
+    at = (p + m * T - vec3(-64.0, -2.5, -64.0)) / vec3(128.0, 16.0, 128.0); \
+    s = textureLod(mirror, at, LOD) * step(at.y, 1.0); \
+    peak = max(s.r, max(s.g, s.b)); \
+    solid = min(1.0, s.a * max(1.0, GO * 2.0)) * mix(dull, 1.0, smoothstep(0.02, 0.12, peak * peak)) * (1.0 - gone); \
+    sum += s.rgb * s.rgb * (4.0 * solid / max(s.a, 0.004)); \
+    gone += solid;
+
+vec3 trace(highp vec3 p, vec3 m, vec3 glow) {
+    vec3 sum = vec3(0.0);
+    float gone = 0.0;
+    float solid;
+    float peak;
+    highp vec3 at;
+    vec4 s;
+
+    MARK(0.8, 1.1, 0.0)
+    MARK(1.9, 2.6, 0.0)
+    MARK(4.5, 6.2, 1.0)
+    MARK(10.7, 15.0, 2.0)
+    MARK(25.7, 36.0, 3.0)
+
+    return closed(sum, gone, glow, m);
+}
+#else
 vec3 trace(highp vec3 p, vec3 m, float spread) {
     vec3 sum = vec3(0.0);
     float gone = 0.0;
@@ -131,15 +163,9 @@ vec3 trace(highp vec3 p, vec3 m, float spread) {
         if (gone > 1.0 - 0.02 * SPARE) break;
     }
 
-    sum = vivid(sum * gain.y * 0.36 * lift);
-
-    float top = max(sum.r, max(sum.g, sum.b));
-
-    sum *= 1.25 * top / ((top + 0.16) * (1.0 + 0.16 * top));
-    sum += gone * (lampsAt(p + m * hit / max(gone, 0.05)).rgb * vec3(0.028) + skyLow * 0.06) * dull;
-
-    return sum + (1.0 - gone) * airAt(m) * dull;
+    return closed(sum, gone, lampsAt(p + m * hit / max(gone, 0.05)).rgb, m);
 }
+#endif
 
 #if !defined(WEAK_CARD) && !defined(PHONE)
 vec2 drops(highp vec2 p) {

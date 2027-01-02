@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const api = @import("api.zig");
 const dk = @import("desert_kit.zig");
 const jumppads = @import("../jumppads.zig");
@@ -426,7 +425,7 @@ fn furnish(b: *Builder) void {
     openShed(b, 14.5, -49.5, false);
     openShed(b, -15.3, -12.3, true);
 
-    if (builtin.abi.isAndroid()) return;
+    const first = b.scenery.items.len;
 
     for (touches) |t| garnish(b, t.kind, t.x, t.z, t.yaw, t.scale);
 
@@ -436,6 +435,8 @@ fn furnish(b: *Builder) void {
     slopes(b);
     windows(b);
     fallen(b);
+
+    for (b.scenery.items[first..]) |*p| p.extra = true;
 }
 
 fn windows(b: *Builder) void {
@@ -1218,7 +1219,7 @@ fn kerbs(b: *Builder, r: *Rng, l: Street, a0: f32, a1: f32) void {
 
                 b.put(.kd_scrub, sx, sz, spin, size * (0.55 + 0.75 * u));
 
-                if (builtin.abi.isAndroid()) continue;
+                const first = b.scenery.items.len;
 
                 for (0..3) |k| {
                     const h = scatter(sx + @as(f32, @floatFromInt(k)) * 2.13, sz);
@@ -1230,6 +1231,8 @@ fn kerbs(b: *Builder, r: *Rng, l: Street, a0: f32, a1: f32) void {
 
                     garnish(b, .straw, tx, tz, turn, 0.30 + 0.45 * h);
                 }
+
+                for (b.scenery.items[first..]) |*p| p.extra = true;
             }
         }
     }

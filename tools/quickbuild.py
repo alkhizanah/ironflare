@@ -14,6 +14,7 @@ import time
 NOISE = re.compile(r"is not a recognized feature for this target")
 EMBED = re.compile(r'@embedFile\("([^"]+)"\)')
 IGNORED = {"assets", "android"}
+LIBC_ONLY = ("memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen")
 
 
 def sources(folders):
@@ -40,6 +41,16 @@ def run(command):
     if done.returncode:
         print(said, file=sys.stderr)
         sys.exit(done.returncode)
+
+
+def zig_maths(zig, folder):
+    env = subprocess.run([zig, "env"], check=True, capture_output=True, text=True).stdout
+    root = Path(re.search(r'\.lib_dir = "([^"]+)"', env)[1]) / "compiler_rt.zig"
+    made = folder / "maths.o"
+    run([zig, "build-obj", "-Ofast", "-fstrip", "-ffunction-sections", "-lc", str(root), f"-femit-bin={made}"])
+    run(["llvm-objcopy", *(f"--localize-symbol={name}" for name in LIBC_ONLY), str(made)])
+
+    return str(made)
 
 
 def main():
@@ -80,8 +91,10 @@ def main():
             ready = list(pool.map(prepare, sorted(folder.glob("part*"))))
 
         mark("prepared")
+        maths = zig_maths(command[0], folder)
+        mark("maths")
         run(["clang", "-fuse-ld=lld", "-flto=thin", "-Wl,--lto-O2", "-Wl,-mllvm,-import-instr-limit=40", f"-Wl,--thinlto-jobs={threads}",
-             "-Wl,--gc-sections", "-s", *ready, *args.link, "-lc", "-lm", "-o", str(args.output)])
+             "-Wl,--gc-sections", "-s", *ready, maths, *args.link, "-lc", "-lm", "-o", str(args.output)])
         mark("linked")
 
     if os.environ.get("QUICKBUILD_TIMES"):
@@ -92,7 +105,7 @@ def main():
 
 
 if __name__ == "__main__":
-    for tool in ("llvm-split", "opt", "clang", "ld.lld"):
+    for tool in ("llvm-split", "llvm-objcopy", "opt", "clang", "ld.lld"):
         if not shutil.which(tool):
             sys.exit(f"quickbuild needs {tool}. Build with -Dquick=false to use the standard compiler.")
 

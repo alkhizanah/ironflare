@@ -1,5 +1,16 @@
 in highp vec3 world;
 
+#ifdef PHONE
+uniform mediump sampler2D relief;
+
+vec2 specks(highp vec2 p) {
+    highp vec2 i = floor(p);
+    highp vec2 f = p - i;
+
+    return textureLod(relief, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 128.0, 0.0).rg;
+}
+#endif
+
 out vec4 color;
 
 float room(vec4 r, vec2 p) {
@@ -17,13 +28,16 @@ vec2 slope(highp vec2 p, float far) {
 
     s += vec2(-0.42, 0.91) * cos(dot(p, vec2(-0.42, 0.91)) * 3.3 - clock * 1.25) * 0.011;
 
+#ifdef PHONE
+    highp vec2 q = p + specks(p * 0.5 + clock * 0.06) * 1.3;
+
+    s += (specks(q * 1.7 + vec2(clock * 0.22, clock * 0.2)) - 0.5) * 0.055;
+    s += (vec2(specks(q * 6.3 - clock * 0.5).r, specks(q * 6.3 + 31.0 + clock * 0.45).g) - 0.5) * 0.17 * (1.0 - smoothstep(10.0, 38.0, far));
+#else
     vec2 warp = vec2(speck(p * 0.5 + clock * 0.06), speck(p * 0.5 + 40.0 - clock * 0.05)) * 1.3;
     highp vec2 q = p + warp;
 
     s += vec2(speck(q * 1.7 + vec2(clock * 0.22, 0.0)) - 0.5, speck(q * 1.7 + vec2(19.0, clock * 0.2)) - 0.5) * 0.055;
-#ifdef PHONE
-    s += (vec2(speck(q * 6.3 - clock * 0.5), speck(q * 6.3 + 31.0 + clock * 0.45)) - 0.5) * 0.17 * (1.0 - smoothstep(10.0, 38.0, far));
-#else
     float fine = 1.0 - smoothstep(10.0, 34.0, far);
 
     s += (vec2(speck(q * 5.2 - clock * 0.5), speck(q * 5.2 + 31.0 + clock * 0.45)) - 0.5) * 0.120 * fine;
@@ -58,7 +72,11 @@ void main() {
 #if !defined(WEAK_CARD) && !defined(PHONE)
     seen = trace(world, normalize(vec3(m.x, m.y * 0.5, m.z)), 0.05) * 0.34 + trace(world, normalize(vec3(m.x, m.y * 1.15, m.z)), 0.05) * 0.33 + trace(world, normalize(vec3(m.x, m.y * 2.4, m.z)), 0.05) * 0.33;
 #else
+#ifdef PHONE
+    seen = trace(world, m, here.rgb);
+#else
     seen = trace(world, m, 0.09);
+#endif
 #endif
 
     float grey = dot(seen, vec3(0.3, 0.45, 0.25));

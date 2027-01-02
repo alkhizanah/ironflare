@@ -64,13 +64,17 @@ const pictured = [_]Mark{
 var list: std.ArrayList(world.Placement) = .empty;
 
 pub fn extra() []const world.Placement {
+    return if (assets.mobile) &.{} else list.items;
+}
+
+pub fn all() []const world.Placement {
     return list.items;
 }
 
 pub fn prepare() void {
     list.clearRetainingCapacity();
 
-    if (assets.mobile or terrain.current != .alpine) return;
+    if (terrain.current != .alpine) return;
 
     for ([_][*:0]const u8{ "DF_GROUNDGEN", "DF_LITFILE", "DF_LIGHTBAKE", "DF_PROBEBAKE", "DF_PHONEMODELS", "DF_NOWOODS" }) |name| {
         if (std.c.getenv(name) != null) return;

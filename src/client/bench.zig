@@ -6,6 +6,7 @@ const info = @import("build_info");
 const assets = @import("assets.zig");
 const render = @import("render.zig");
 const settings = @import("settings.zig");
+const bigground = @import("bigground.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
 const chrome = @import("frame.zig");
@@ -357,6 +358,8 @@ fn route(t: f32) Pose {
 
     if (t < 0.25) return .{ .x = home.x, .z = home.z, .yaw = t / 0.25 * std.math.tau, .pitch = 0 };
 
+    if (bigground.active() and shared.world.vehicle_spots.len > 0) return stroll((t - 0.25) / 0.75);
+
     if (t < 0.65) {
         const a = (t - 0.25) / 0.4 * std.math.tau;
         const x = @cos(a) * play * 0.6;
@@ -368,6 +371,20 @@ fn route(t: f32) Pose {
     const k = (t - 0.65) / 0.35;
 
     return .{ .x = (k * 2 - 1) * play * 0.7, .z = play * 0.08, .yaw = std.math.pi / 2.0 + @sin(k * std.math.tau * 2) * 1.1, .pitch = 0 };
+}
+
+const stops = 9;
+
+fn stroll(t: f32) Pose {
+    const spots = shared.world.vehicle_spots;
+    const leg = @min(t * stops, stops - 0.001);
+    const stop: usize = @intFromFloat(leg);
+    const part = leg - @floor(leg);
+    const spot = spots[stop * spots.len / stops];
+    const ahead = shared.math.lookDir(spot.yaw, 0);
+    const out = (part - 0.5) * 14;
+
+    return .{ .x = spot.pos.x + ahead.x * out + ahead.z * 3, .z = spot.pos.z + ahead.z * out - ahead.x * 3, .yaw = spot.yaw + (part - 0.5) * 2.4, .pitch = -0.03 };
 }
 
 fn progress() f32 {

@@ -376,6 +376,14 @@ pub const Builder = struct {
         return true;
     }
 
+    pub fn logged(b: *const Builder) bool {
+        for (0..b.count) |i| {
+            if ((@as(u16, colors[i * 4 + 3]) * 64 + 127) / 255 == 24) return true;
+        }
+
+        return false;
+    }
+
     pub fn bounds(b: *const Builder) rl.BoundingBox {
         const inf = std.math.inf(f32);
         var low: rl.Vector3 = .{ .x = inf, .y = inf, .z = inf };

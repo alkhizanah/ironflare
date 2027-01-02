@@ -87,6 +87,52 @@ pub fn pieces() u64 {
     return mark.stamp();
 }
 
+pub const Group = struct { list: []const world.Placement, kept: bool = true };
+
+pub const Roster = struct {
+    spots: []const Vec3 = &.{},
+    kept: []const u32 = &.{},
+
+    pub fn deinit(r: Roster, gpa: std.mem.Allocator) void {
+        gpa.free(r.spots);
+        gpa.free(r.kept);
+    }
+};
+
+pub fn roster(gpa: std.mem.Allocator, groups: []const Group, kind: usize, spot: *const fn (world.Placement) Vec3) !Roster {
+    const Item = struct { at: Vec3, kept: bool };
+
+    var items: std.ArrayList(Item) = .empty;
+
+    defer items.deinit(gpa);
+
+    for (groups) |group| {
+        for (group.list) |pl| {
+            if (@as(usize, @backingInt(pl.kind)) == kind) try items.append(gpa, .{ .at = spot(pl), .kept = group.kept and !pl.extra });
+        }
+    }
+
+    std.mem.sort(Item, items.items, {}, struct {
+        fn less(_: void, a: Item, b: Item) bool {
+            return cellKey(a.at) < cellKey(b.at);
+        }
+    }.less);
+
+    var spots: std.ArrayList(Vec3) = .empty;
+    var kept: std.ArrayList(u32) = .empty;
+
+    errdefer spots.deinit(gpa);
+    errdefer kept.deinit(gpa);
+
+    for (items.items, 0..) |item, i| {
+        try spots.append(gpa, item.at);
+
+        if (item.kept) try kept.append(gpa, @intCast(i));
+    }
+
+    return .{ .spots = try spots.toOwnedSlice(gpa), .kept = try kept.toOwnedSlice(gpa) };
+}
+
 const Placed = struct { count: usize, hash: u64 };
 
 fn placed(gpa: std.mem.Allocator) !Placed {

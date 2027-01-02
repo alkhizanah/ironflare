@@ -163,7 +163,7 @@ pub fn fastCores() u16 {
         if (max > best) {
             best = max;
             mask = group;
-        } else {
+        } else if (@popCount(mask) < 4) {
             mask |= group;
         }
     }

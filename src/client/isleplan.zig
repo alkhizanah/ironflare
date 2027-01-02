@@ -10,7 +10,7 @@ pub const cells = 256;
 pub const span: f32 = 384;
 const per: f32 = cells / span;
 const drift: f32 = 60;
-const rows_a_frame = 16;
+const fresh_a_frame = 1024;
 
 pub const Window = struct { texture: c_uint, x: f32, z: f32, half: f32 = span / 2 };
 
@@ -19,6 +19,7 @@ var texture: rl.Texture2D = std.mem.zeroes(rl.Texture2D);
 var shown: ?[2]f32 = null;
 var next: [2]f32 = .{ 0, 0 };
 var row: usize = cells;
+var kept: [4]usize = @splat(0);
 var whole_map: rl.Texture2D = std.mem.zeroes(rl.Texture2D);
 var whole_ready = false;
 
@@ -115,10 +116,11 @@ pub fn earth(x: f32, z: f32) ?[3]f32 {
 }
 
 pub fn window(at: Vec3) ?Window {
-    if (row < cells) step(rows_a_frame) else if (shown == null or @max(@abs(at.x - shown.?[0]), @abs(at.z - shown.?[1])) > drift) {
+    if (row < cells) step(fresh_a_frame) else if (shown == null or @max(@abs(at.x - shown.?[0]), @abs(at.z - shown.?[1])) > drift) {
         next = .{ @round(at.x * per) / per, @round(at.z * per) / per };
         row = 0;
-        step(if (shown == null) cells else rows_a_frame);
+        slide();
+        step(if (shown == null) cells * cells else fresh_a_frame);
     }
 
     const c = shown orelse return null;
@@ -126,19 +128,56 @@ pub fn window(at: Vec3) ?Window {
     return .{ .texture = texture.id, .x = c[0], .z = c[1] };
 }
 
-fn step(count: usize) void {
-    const to = @min(cells, row + count);
+fn slide() void {
+    kept = @splat(0);
+
+    const from = shown orelse return;
+    const dx: i32 = @intFromFloat(@round((next[0] - from[0]) * per));
+    const dz: i32 = @intFromFloat(@round((next[1] - from[1]) * per));
+
+    if (@abs(dx) >= cells or @abs(dz) >= cells) return;
+
+    const wide: usize = cells - @abs(dx);
+    const tall: usize = cells - @abs(dz);
+    const x0: usize = @intCast(@max(0, -dx));
+    const z0: usize = @intCast(@max(0, -dz));
+    const from_x: usize = @intCast(@max(0, dx));
+    const from_z: usize = @intCast(@max(0, dz));
+
+    for (0..tall) |k| {
+        const line = if (dz > 0) k else tall - 1 - k;
+        const into = pixels[((z0 + line) * cells + x0) * 2 ..][0 .. wide * 2];
+        const out = pixels[((from_z + line) * cells + from_x) * 2 ..][0 .. wide * 2];
+
+        @memmove(into, out);
+    }
+
+    kept = .{ x0, x0 + wide, z0, z0 + tall };
+}
+
+fn step(budget: usize) void {
     const west = next[0] - span / 2;
     const north = next[1] - span / 2;
+    var fresh: usize = 0;
+    var to = row;
 
-    for (row..to) |j| {
-        const z = north + (@as(f32, @floatFromInt(j)) + 0.5) / per;
+    while (to < cells and fresh < budget) : (to += 1) {
+        const z = north + (@as(f32, @floatFromInt(to)) + 0.5) / per;
+        const known = to >= kept[2] and to < kept[3];
+        var i: usize = 0;
 
-        for (0..cells) |i| {
+        while (i < cells) : (i += 1) {
+            if (known and i == kept[0]) {
+                i = kept[1];
+
+                if (i == cells) break;
+            }
+
             const x = west + (@as(f32, @floatFromInt(i)) + 0.5) / per;
 
-            pixels[(j * cells + i) * 2] = 255;
-            pixels[(j * cells + i) * 2 + 1] = tone(x, z);
+            pixels[(to * cells + i) * 2] = 255;
+            pixels[(to * cells + i) * 2 + 1] = tone(x, z);
+            fresh += 1;
         }
     }
 

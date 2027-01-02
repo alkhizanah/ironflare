@@ -319,6 +319,10 @@ fn work(o: *Order) void {
     o.done.store(true, .release);
 }
 
+fn folder(file: []const u8) []const u8 {
+    return file[0 .. std.mem.lastIndexOfScalar(u8, file, '/') orelse 0];
+}
+
 fn build(o: *Order) !void {
     const s = o.scene;
     var rough: std.heap.ArenaAllocator = .init(gpa);
@@ -338,25 +342,41 @@ fn build(o: *Order) !void {
         kit.close();
     }
 
-    for (o.wanted) |w| {
+    const order_by_kit = try gpa.alloc(u32, o.wanted.len);
+
+    defer gpa.free(order_by_kit);
+
+    for (order_by_kit, 0..) |*id, i| id.* = @intCast(i);
+
+    std.mem.sort(u32, order_by_kit, o.wanted, struct {
+        fn less(wanted: []const Wanted, x: u32, y: u32) bool {
+            return std.mem.lessThan(u8, folder(wanted[x].file), folder(wanted[y].file));
+        }
+    }.less);
+
+    for (order_by_kit) |i| {
+        const w = o.wanted[i];
         const slot = try known.getOrPut(gpa, w.kind);
 
-        if (!slot.found_existing) {
-            slot.value_ptr.* = null;
+        if (slot.found_existing) continue;
 
-            if (kit.read(w.file) orelse kit.painted(w.file)) |bytes| {
-                defer bytes.free();
+        slot.value_ptr.* = null;
 
-                if (parse(a, bytes.data) catch null) |shape| {
-                    slot.value_ptr.* = @intCast(shapes.items.len);
-                    var labelled = shape;
-                    labelled.material = propMaterial(w);
-                    try shapes.append(gpa, labelled);
-                }
-            }
-        }
+        const bytes = kit.read(w.file) orelse kit.painted(w.file) orelse continue;
 
-        const id = slot.value_ptr.* orelse continue;
+        defer bytes.free();
+
+        var labelled = parse(a, bytes.data) catch null orelse continue;
+
+        slot.value_ptr.* = @intCast(shapes.items.len);
+        labelled.material = propMaterial(w);
+        try shapes.append(gpa, labelled);
+    }
+
+    kit.close();
+
+    for (o.wanted) |w| {
+        const id = known.get(w.kind) orelse continue orelse continue;
         const shape = shapes.items[id];
         var t: Thing = .{ .shape = id, .pos = w.pos, .cos = @cos(w.yaw), .sin = @sin(w.yaw), .scale = w.scale, .mid = .{}, .radius = shape.radius * w.scale };
 

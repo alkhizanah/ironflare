@@ -1982,7 +1982,7 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
                 r.setDeco(true);
                 deco = true;
             }
-            r.drawRoadSurface(c.things[0], mesh.identity, dist < 220 + c.r);
+            r.drawRoadSurface(c.things[0], mesh.identity, dist < 220 + c.r, c.things_bounds[0]);
         }
 
         const slabs_first = !shadow and shared.terrain.current == .japan;
@@ -2010,11 +2010,11 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
                     }
 
                     const cast = shadow or dist < 220 + c.r;
-                    const structure = assets.mobile and r.road_surface != null and gfx.combatMap() and !c.painted[i];
+                    const structure = assets.mobile and r.road_surface != null and gfx.combatMap() and !c.painted[i] and !c.logged[i];
                     const road = i == 0 and c.road_surface;
                     if (assets.mobile and !road and (structure or c.roadside[i]) and r.drawStaticChunk(m, piece)) continue;
                     if (road or structure)
-                        r.drawRoadSurface(m, mesh.identity, cast)
+                        r.drawRoadSurface(m, mesh.identity, cast, piece)
                     else if (assets.mobile and c.roadside[i])
                         r.drawRoadside(m, mesh.identity, cast)
                     else
@@ -2139,7 +2139,7 @@ fn drawGroundBake(r: *gfx.Renderer, cam: rl.Camera3D, target: rl.RenderTexture2D
 
     if (bed) |m| {
         if (road)
-            r.drawRoadSurface(m, mesh.identity, false)
+            r.drawRoadSurface(m, mesh.identity, false, null)
         else
             r.drawTerrain(m, mesh.identity, true, 0, !dry_skip, false, false, true);
     }
@@ -2160,7 +2160,7 @@ fn drawBakeChunks(r: *gfx.Renderer, transform: rl.Matrix, road: bool) void {
         if (ground.triangleCount == 0) continue;
 
         if (road)
-            r.drawRoadSurface(ground, transform, false)
+            r.drawRoadSurface(ground, transform, false, null)
         else
             r.drawTerrain(ground, transform, true, bounds.min.y, c.wet or !dry_skip, false, false, true);
     }
@@ -2224,6 +2224,16 @@ pub fn statics(r: *gfx.Renderer, models: anytype, scenery: *propart.Props, v: Vi
     r.setDeco(false);
 
     if (shared.terrain.current != .courtyard) drawChunks(r, v);
+}
+
+pub fn groundCasters(r: *gfx.Renderer, models: anytype, v: View) void {
+    r.setDeco(true);
+    r.draw(models.world, mesh.identity, true);
+
+    for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+
+    r.setDeco(false);
+    drawChunks(r, v);
 }
 
 pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Props, v: View) void {
@@ -2580,11 +2590,11 @@ pub fn headlights(r: *const gfx.Renderer, g: *const Game, eye: Vec3) void {
 // Reserve this ordering for the normal chase pass. Keep wrecks, cockpit,
 // secondary views, weapons and blended glass on their original path.
 fn stageDriver(r: *const gfx.Renderer, g: *const Game, v: View) bool {
-    if (assets.mobile or r.phase != .main or r.skip or g.racing or !battle.active() or !on(1024) or
+    if (r.phase != .main or r.skip or g.racing or (if (assets.mobile) !bigground.active() else !battle.active()) or !on(1024) or
         driving.camera != .chase or driving.place != 0 or nitrofx.pass != .all or !gfx.matchesCullEye(v.eye) or
         dronemode.active or air.flying() or gpuparts.plain()) return false;
     const car = driving.current(g) orelse return false;
-    return car.alive() and !car.twoWheeled() and !car.smash.on() and !car.rush.wrecked() and car.pos.distance(v.eye) <= 8;
+    return car.alive() and !car.twoWheeled() and !car.smash.on() and !car.rush.wrecked() and car.pos.distance(v.eye) <= @as(f32, if (assets.mobile) 16 else 8);
 }
 
 const VehiclePass = enum { ordinary, driver, remaining };

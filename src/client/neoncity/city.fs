@@ -135,7 +135,12 @@ void main() {
         highp vec2 f = fract(uv * span - 0.5);
         st += (smoothstep(0.0, 1.0, f) - f) * (0.54 * smoothstep(0.0, 1.35, -mip) / span);
     }
+#ifdef PHONE
+    vec4 t = texture(skin, vec3(uv, layer));
+    if (layer == 28.0 && mip < 0.0) t = textureGrad(skin, vec3(st, layer), across, along);
+#else
     vec4 t = textureGrad(skin, vec3(st, layer), across, along);
+#endif
 #else
     vec4 t = texture(skin, vec3(uv, layer));
 #endif

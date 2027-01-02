@@ -609,6 +609,73 @@ fn seenPath(buf: []u8) [:0]const u8 {
     return assets.file(buf, sub);
 }
 
+const Made = struct {
+    hash: u64,
+    count: usize,
+    ids: []const u32 = &.{},
+};
+
+const shown_always = std.math.maxInt(u32);
+
+fn pcGroups() [3]vishash.Group {
+    const scenery = if (world.full_scenery.len > 0) world.full_scenery else world.scenery;
+
+    return .{ .{ .list = world.placements }, .{ .list = scenery, .kept = dressing().len > 0 }, .{ .list = snowscape.all(), .kept = false } };
+}
+
+fn pcSpot(pl: world.Placement) Vec3 {
+    var m = mesh.transform(pl.pos, mesh.Basis.yawed(pl.yaw), pl.scale);
+
+    @import("alpinelift.zig").fit(std.mem.sliceTo(props.info(pl.kind).file, 0), &m, true);
+
+    return .{ .x = m.m12, .y = m.m13, .z = m.m14 };
+}
+
+fn made(p: *const Props, gpa: std.mem.Allocator, total: usize) !Made {
+    if (!assets.mobile) return .{ .hash = placementHash(p), .count = total };
+
+    const groups = pcGroups();
+    var sum: vishash.Mark = .{};
+    var count: u32 = 0;
+    var ids: std.ArrayList(u32) = .empty;
+
+    errdefer ids.deinit(gpa);
+
+    for (&p.slots, 0..) |*slot, i| {
+        if (i >= undergrowth.first) break;
+
+        const all = try vishash.roster(gpa, &groups, i, pcSpot);
+
+        defer all.deinit(gpa);
+
+        if (all.spots.len == 0) continue;
+
+        const drawn: usize = if (slot.model != null and !glassy(i)) slot.count else 0;
+
+        if (drawn > 0 and drawn != all.kept.len) return error.Mismatch;
+
+        if (pcGlass(i)) {
+            try ids.appendNTimes(gpa, shown_always, drawn);
+
+            continue;
+        }
+
+        sum.add(@floatFromInt(i * 16));
+
+        for (all.spots) |spot| sum.addVec(spot);
+
+        if (drawn > 0) {
+            for (all.kept) |k| try ids.append(gpa, count + k);
+        }
+
+        count += @intCast(all.spots.len);
+    }
+
+    if (ids.items.len != total) return error.Mismatch;
+
+    return .{ .hash = sum.stamp(), .count = count, .ids = try ids.toOwnedSlice(gpa) };
+}
+
 fn loadSeen(p: *const Props, total: usize) void {
     Seen.ready = false;
 
@@ -628,27 +695,52 @@ fn loadSeen(p: *const Props, total: usize) void {
 
     if (len < @sizeOf(Seen.Header)) return;
 
+    const gpa = std.heap.page_allocator;
     const head = std.mem.bytesToValue(Seen.Header, raw[0..@sizeOf(Seen.Header)]);
+    const now: Made = made(p, gpa, total) catch .{ .hash = 0, .count = 0 };
+
+    defer gpa.free(now.ids);
 
     Seen.layout(total);
 
-    if (head.magic != Seen.magic or head.n != Seen.n or head.count != total or !vishash.Mark.same(head.hash, placementHash(p))) {
-        rl.TraceLog(rl.LOG_WARNING, "%s is out of date, hidden props are drawn: run tools/pvs.sh", path.ptr);
+    if (head.magic != Seen.magic or head.n != Seen.n or head.count != now.count or !vishash.Mark.same(head.hash, now.hash)) {
+        rl.TraceLog(rl.LOG_WARNING, "%s is out of date (made for %u props, now %u), hidden props are drawn: run tools/pvs.sh", path.ptr, head.count, @as(c_uint, @intCast(now.count)));
 
         return;
     }
 
-    if (len != @sizeOf(Seen.Header) + Seen.n * Seen.n * Seen.words * 8) return;
+    const wide = (now.count + 63) / 64;
 
-    const gpa = std.heap.page_allocator;
+    if (len != @sizeOf(Seen.Header) + Seen.n * Seen.n * wide * 8) return;
 
     const next = gpa.alloc(u64, Seen.n * Seen.n * Seen.words) catch return;
 
-    @memcpy(std.mem.sliceAsBytes(next), raw[@sizeOf(Seen.Header)..len]);
+    if (now.ids.len == 0) {
+        @memcpy(std.mem.sliceAsBytes(next), raw[@sizeOf(Seen.Header)..len]);
+    } else {
+        @memset(next, 0);
+
+        const n = Seen.n;
+
+        for (0..n * n) |c| {
+            const row = raw[@sizeOf(Seen.Header) + c * wide * 8 ..][0 .. wide * 8];
+            const x = c % n;
+            const z = c / n;
+
+            for (now.ids, 0..) |id, k| {
+                if (id != shown_always and row[id / 8] & (@as(u8, 1) << @intCast(id % 8)) == 0) continue;
+
+                for (z -| 1..@min(z + 2, n)) |j| {
+                    for (x -| 1..@min(x + 2, n)) |i| next[(j * n + i) * Seen.words + k / 64] |= @as(u64, 1) << @intCast(k % 64);
+                }
+            }
+        }
+    }
+
     gpa.free(Seen.bits);
     Seen.bits = next;
     Seen.ready = true;
-    rl.TraceLog(rl.LOG_INFO, "Prop visibility loaded (%u instances)", head.count);
+    rl.TraceLog(rl.LOG_INFO, "Prop visibility loaded (%u instances)", @as(c_uint, @intCast(total)));
 }
 
 const buried_vs =
@@ -1700,9 +1792,13 @@ fn dropModel(model: rl.Model) void {
 }
 
 fn glassy(i: usize) bool {
+    return if (assets.mobile) std.mem.startsWith(u8, props.info(@fromBackingInt(@intCast(i))).file, "prism/glass_pane") else pcGlass(i);
+}
+
+fn pcGlass(i: usize) bool {
     const file = props.info(@fromBackingInt(@intCast(i))).file;
 
-    return std.mem.startsWith(u8, file, "prism/glass_pane") or (!assets.mobile and std.mem.eql(u8, file, "construction/netting.glb"));
+    return std.mem.startsWith(u8, file, "prism/glass_pane") or std.mem.eql(u8, std.mem.sliceTo(file, 0), "construction/netting.glb");
 }
 
 fn dressing() []const world.Placement {
@@ -3382,6 +3478,18 @@ pub const Props = struct {
         }
 
         for (&p.slots, 0..) |*slot, i| {
+            if (shadow) {
+                if (i < cast_from) continue;
+
+                if (cast_until) |until| {
+                    if (rl.GetTime() > until) {
+                        cast_from = i;
+
+                        return;
+                    }
+                }
+            }
+
             const model = slot.model orelse continue;
             const info = props.info(@fromBackingInt(@intCast(i)));
 
@@ -3437,14 +3545,48 @@ pub const Props = struct {
 
             if (inner) rlgl.rlSetCullFace(rlgl.RL_CULL_FACE_FRONT);
 
-            r.drawInstanced(if (shadow and r.coarse) shadow_model else model, slot.visible[0..n], info.foliage or slot.leafy or glass);
+            r.drawInstanced(if (shadow and r.coarse) shadow_model else if (shadow) casterModel(slot, model, r.static_metres) else model, slot.visible[0..n], info.foliage or slot.leafy or glass);
 
             if (inner) rlgl.rlSetCullFace(rlgl.RL_CULL_FACE_BACK);
 
             r.setMatId(-1);
         }
+
+        if (shadow and cast_until != null) cast_from = p.slots.len;
+    }
+
+    fn casterModel(slot: *const Slot, model: rl.Model, texel: f32) rl.Model {
+        if (!assets.mobile or !bigground.active() or slot.leafy or slot.impostor_pixels > 0) return model;
+
+        const scale = slot.size / @max(slot.extent, 0.001);
+        var best = model;
+
+        for (slot.steps, slot.step_err) |step, err| {
+            if (step == 0 or err * scale > texel * 0.4) break;
+
+            best = step_pool[step - 1];
+        }
+
+        return best;
+    }
+
+    pub fn castSome(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3, from: usize, until: f64) ?usize {
+        cast_from = from;
+        cast_until = until;
+
+        defer {
+            cast_from = 0;
+            cast_until = null;
+        }
+
+        p.drawWhere(r, eye, forward, false, false);
+
+        return if (cast_from >= p.slots.len) null else cast_from;
     }
 };
+
+var cast_from: usize = 0;
+var cast_until: ?f64 = null;
 
 fn noonCrown(file: []const u8) bool {
     if (shared.terrain.current != .forest or shared.maps.forest.hour != .day) return false;

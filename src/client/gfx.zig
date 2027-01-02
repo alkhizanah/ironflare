@@ -126,6 +126,27 @@ pub var sky_desat: f32 = 0.22;
 pub var depth_motion = false;
 pub var speed_blur: f32 = 0;
 pub var headlamps: [6][4]f32 = @splat(@splat(0));
+
+fn lampColumns() [6][4]f32 {
+    var out: [6][4]f32 = @splat(@splat(0));
+
+    for (0..3) |k| {
+        const lamp = headlamps[k * 2];
+        const axis = headlamps[k * 2 + 1];
+
+        out[k][3] = lamp[3];
+        out[k + 3][3] = @max(axis[3], 0.1);
+        out[0][k] = lamp[0] * axis[0] + lamp[2] * axis[2];
+        out[1][k] = lamp[1];
+        out[2][k] = lamp[0] * axis[2] - lamp[2] * axis[0];
+        out[3][k] = axis[0];
+        out[4][k] = axis[2];
+        out[5][k] = axis[1];
+    }
+
+    return out;
+}
+
 pub var road_run: [2]f32 = .{ 0, 0 };
 pub var road_anchor: [4]f32 = @splat(0);
 pub var amb_shape = [4]f32{ 1.0, 0.1, 0.9, 0.5 };
@@ -876,6 +897,9 @@ const probe_slot: c_int = 15;
 const emission_slot: c_int = 8;
 const static_res: c_int = 2048;
 const static_side_glsl = if (assets.mobile) std.fmt.comptimePrint("const highp vec2 staticSize = vec2({d}.0);\n", .{static_res}) else "#define staticSize vec2(textureSize(shadowMap, 0))\n";
+
+pub const StaticView = struct { cam: rl.Camera3D = std.mem.zeroes(rl.Camera3D), half: [2]f32 = .{ 1, 1 }, reach: f32 = 200 };
+pub const StaticSet = struct { target: [2]c_uint = .{ 0, 0 }, vp: rl.Matrix = .{}, texel: f32 = 0, metres: f32 = 0, range: f32 = 399, view: StaticView = .{} };
 
 fn staticSide() c_int {
     if (assets.mobile) return static_res;
@@ -2422,8 +2446,29 @@ const light_library = "uniform vec3 fogColor;\n" ++ light_functions ++ "\n" ++
     \\#if !defined(TERRAIN_BAKE) && (defined(RACE_SURFACE) || defined(LIT_TERRAIN) || defined(GROUND_RECEIVER) || (defined(OPEN_ROAD) && !defined(HAND_SKIN)))
     \\#define HEADLAMP_RECEIVER
     \\uniform highp vec4 headlamps[6];
+    \\#ifdef GL_ES
+    \\float lowBeam(highp vec3 at, highp vec3 axis, float spread, float strength) {
+    \\    if (strength <= 0.0) return 0.0;
+    \\    highp float along = worldPos.x * axis.x + worldPos.z * axis.y - at.x;
+    \\    if (along <= 0.0 || along >= 35.0) return 0.0;
+    \\    float run = along;
+    \\    float edge = 1.5873 - 1.5873 * abs(worldPos.x * axis.y - worldPos.z * axis.x - at.z) / (spread + 0.265 * run);
+    \\    if (edge <= 0.0) return 0.0;
+    \\    float height = worldPos.y - at.y - along * axis.z;
+    \\    vec4 s = clamp(vec4(edge, 0.24444 - 2.2222 * height - 0.026667 * run, (height + 2.1 + run * 0.12) / (1.4 + run * 0.12), run * 0.33333), 0.0, 1.0);
+    \\    float fall = min(1.25 - run * 0.0357143, 1.0);
+    \\    s *= s * (3.0 - 2.0 * s);
+    \\    return strength * (s.x * s.y) * (s.z * s.w) * (fall * fall * (3.0 - 2.0 * fall));
+    \\}
+    \\#endif
     \\vec3 lowBeams(vec3 col) {
     \\    if (headlamps[0].w <= 0.0 || worldNormal.y < 0.32) return col;
+    \\#ifdef GL_ES
+    \\    float power = lowBeam(vec3(headlamps[0].x, headlamps[1].x, headlamps[2].x), vec3(headlamps[3].x, headlamps[4].x, headlamps[5].x), headlamps[3].w, headlamps[0].w);
+    \\    power += lowBeam(vec3(headlamps[0].y, headlamps[1].y, headlamps[2].y), vec3(headlamps[3].y, headlamps[4].y, headlamps[5].y), headlamps[4].w, headlamps[1].w);
+    \\    power += lowBeam(vec3(headlamps[0].z, headlamps[1].z, headlamps[2].z), vec3(headlamps[3].z, headlamps[4].z, headlamps[5].z), headlamps[5].w, headlamps[2].w);
+    \\    if (power <= 0.0) return col;
+    \\#else
     \\    float power = 0.0;
     \\    for (int i = 0; i < 6; i += 2) {
     \\        if (headlamps[i].w <= 0.0) break;
@@ -2439,6 +2484,7 @@ const light_library = "uniform vec3 fogColor;\n" ++ light_functions ++ "\n" ++
     \\        float pool = smoothstep(0.0, 3.0, run) * (1.0 - smoothstep(7.0, 35.0, run));
     \\        power += headlamps[i].w * pool * cutoff * edge;
     \\    }
+    \\#endif
     \\    return col + vec3(0.93, 0.97, 1.0) * min(power, 1.3) * (0.105 + 0.48 * col) * max(1.0 - col, 0.0);
     \\}
     \\#endif
@@ -4152,6 +4198,10 @@ const lit_fs_deco =
     \\            facing *= facing;
     \\            facing *= facing;
     \\            vec3 glint = vec3(0.032, 0.047, 0.085) + vec3(0.136, 0.066, 0.025) * (facing * facing);
+    \\#ifdef OPEN_ASPHALT
+    \\            const float deck = 0.0;
+    \\            const float tunnel = 0.0;
+    \\#else
     \\            float corridor = 1.0 - smoothstep(10.0, 14.0, abs(worldPos.x - 330.0));
     \\            float deck = corridor * (1.0 - smoothstep(85.0, 96.0, abs(worldPos.z)));
     \\#ifndef GL_ES
@@ -4167,6 +4217,7 @@ const lit_fs_deco =
     \\                float ceiling = 1.0 - smoothstep(86.0, 93.0, abs(lamps.y));
     \\                tunnel = mix(deck, ceiling * corridor, aperture * (1.0 - smoothstep(115.0, 144.0, abs(worldPos.z))));
     \\            }
+    \\#endif
     \\#ifdef GL_ES
     \\            highp vec2 reflected = worldPos.xz * 0.020 + delta * (8.7 / max(dist, 0.35));
     \\            float block = abs(fract((abs(delta.x) > abs(delta.y) ? reflected.y : reflected.x) + aggregate) - 0.5);
@@ -4195,6 +4246,7 @@ const lit_fs_deco =
     \\            glint += vec3(0.024, 0.043, 0.067) * rim;
     \\#endif
     \\#endif
+    \\#ifndef OPEN_ASPHALT
     \\            if (tunnel > 0.0) {
     \\                float run = abs(fract(lamps.y / 9.0) - 0.5) * 9.0;
     \\                float row = abs(abs(lamps.x - 330.0) - 6.4 + aggregate * 3.8);
@@ -4203,7 +4255,12 @@ const lit_fs_deco =
     \\                vec3 amber = vec3(1.0, 0.60, 0.27) * (0.071 + pool * 0.12 + beam * 0.56);
     \\                glint = mix(glint, amber, tunnel);
     \\            }
+    \\#endif
+    \\#ifdef OPEN_ASPHALT
+    \\            const float quay = 0.0;
+    \\#else
     \\            float quay = (1.0 - smoothstep(8.6, 10.0, abs(worldPos.z + 235.0))) * (1.0 - smoothstep(124.0, 135.0, abs(worldPos.x - 40.0)));
+    \\#endif
     \\            float grit = clamp(1.0 + aggregate * 5.0 - cracks * 0.65, 0.18, 1.7);
     \\            float lateral = (uv.x - 0.5) * 17.2;
     \\            float pole = (tint.r * 255.0 - 128.0) / 127.0 * (1.0 - stripe);
@@ -4418,6 +4475,7 @@ const lit_fs_deco =
     \\#endif
     \\#endif
     \\#ifndef RACE_SURFACE
+    \\#ifndef NO_LOGS
     \\            // Log ends carry local coordinates for one cut in the
     \\            // end-grain atlas. Other layer-12 meshes use world detail.
     \\#ifdef FRONTIER_HIGHWAY
@@ -4429,6 +4487,7 @@ const lit_fs_deco =
     \\#endif
     \\            bool sawn = lay > 21.5 && lay < 22.5;
     \\            vec4 gd = logEnd ? vec4(texture(matLib, vec3(uv + vec2(2.0, 0.0), 12.0)).r) : sawn ? vec4(texture(matLib, vec3(uv.y < -1.0 ? uv : wuv * 0.83, 11.0)).r) : lay > 23.5 && lay < 24.5 ? texture(groundDetail, wuv * 0.42) : vec4(0.5);
+    \\#endif
     \\            float dt = texture(matLib, vec3(wuv * 0.11, 0.0)).r * 2.0;
     \\#if defined(INDOOR_FLAG) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\            if (lay > 0.5) {
@@ -4447,6 +4506,7 @@ const lit_fs_deco =
     \\                }
     \\            } else
     \\#endif
+    \\#ifndef NO_LOGS
     \\            if (lay < 22.5 && lay > 21.5) {
     \\                base *= max(1.0 + (gd.g - 0.5) * 2.6, 0.2) * mix(1.0, dt, 0.35);
     \\            } else if (lay < 24.5 && lay > 23.5) {
@@ -4459,6 +4519,10 @@ const lit_fs_deco =
     \\                base *= (0.9 + 0.3 * grit) * (1.0 - 0.62 * smoothstep(0.2, 0.32, 0.5 - grit + 0.05 * traffic));
     \\#endif
     \\            } else {
+    \\#else
+    \\            {
+    \\                bool sawn = lay > 21.5 && lay < 22.5;
+    \\#endif
     \\#if !defined(FLAT_STRUCTURE) && !defined(COMBAT_NO_PAINT)
     \\                if (lay < 0.5 && abs(tint.g - tint.b) < 0.002 && tint.r > tint.b - 0.002) {
     \\                    lampFace = max(tint.r - tint.b, 0.0);
@@ -4471,8 +4535,18 @@ const lit_fs_deco =
     \\#ifndef FRONTIER_HIGHWAY
     \\                if (lay == 58.0 && uv.y < -1.0) grainUv = uv;
     \\#endif
+    \\#ifdef NO_LOGS
+    \\                if (sawn) {
+    \\                    grainUv = uv.y < -1.0 ? uv : wuv * 0.83;
+    \\                    sl = 11.0;
+    \\                }
+    \\#endif
     \\                vec3 m = vec3(texture(matLib, vec3(grainUv, sl)).r * 2.0);
+    \\#ifdef NO_LOGS
+    \\                base *= max(1.0 + (m - 1.0) * (sawn ? 1.3 : 1.5), vec3(sawn ? 0.2 : 0.0)) * mix(1.0, dt, sawn ? 0.35 : 0.3);
+    \\#else
     \\                base *= max(1.0 + (m - 1.0) * 1.5, vec3(0.0)) * mix(1.0, dt, 0.3);
+    \\#endif
     \\                lampFace *= mix(max(1.0 + (m.r - 1.0) * 1.5, 0.0), 1.0, step(0.6, lampFace));
     \\#ifdef WARM_PANES
     \\                if (lay > 17.5 && lay < 18.5) lampFace = 0.62 * lampGrid.w * step(1.5 * tint.r, tint.b);
@@ -12444,6 +12518,7 @@ pub const Renderer = struct {
     static_chunk_ready: bool = false,
     roadside: ?struct { shader: rl.Shader, locs: Locs, soft: bool } = null,
     road_surface: ?Road = null,
+    road_open: ?Road = null,
     lit_terrain: [terrain_program_count]rl.Shader,
     solid_generic: rl.Shader,
     terrain_generic: [terrain_program_count]rl.Shader,
@@ -12506,6 +12581,7 @@ pub const Renderer = struct {
     sea_time: f32 = 0,
     view_probe: c_uint = 0,
     fine: [2]c_uint = .{ 0, 0 },
+    static_view: StaticView = .{},
     static_fbo: c_uint = 0,
     static_depth: c_uint = 0,
     static_texel: f32 = 1.0 / @as(f32, @floatFromInt(static_res)),
@@ -13407,7 +13483,20 @@ pub const Renderer = struct {
 
         r.static_metres = @max(hw, hh) * 2 / @as(f32, @floatFromInt(r.static_size));
         r.static_range = reach * 2 - 1;
+        r.static_view = .{ .cam = light_cam, .half = .{ hw, hh }, .reach = reach };
         r.staticTarget();
+        r.enterStatic(true);
+        r.static_texel = 1.0 / @as(f32, @floatFromInt(r.static_size));
+        r.static_shadow = true;
+    }
+
+    pub fn resumeStatic(r: *Renderer) void {
+        r.enterStatic(false);
+    }
+
+    fn enterStatic(r: *Renderer, fresh: bool) void {
+        const reach = r.static_view.reach;
+
         cullOff();
         r.phase = .shadow;
         r.skip = false;
@@ -13416,16 +13505,29 @@ pub const Renderer = struct {
         const detail: c_int = if (r.fine[0] != 0) 2 else 1;
         rlgl.rlEnableFramebuffer(if (r.fine[0] != 0) r.fine[0] else r.static_fbo);
         rlgl.rlViewport(0, 0, r.static_size * detail, r.static_size * detail);
-        rlgl.rlClearScreenBuffers();
-        rl.BeginMode3D(light_cam);
-        lightOrtho(hw, hh);
+        if (fresh) rlgl.rlClearScreenBuffers();
+
+        rl.BeginMode3D(r.static_view.cam);
+        lightOrtho(r.static_view.half[0], r.static_view.half[1]);
 
         const view = retype(rm.Matrix, rlgl.rlGetMatrixModelview());
         const proj = retype(rm.Matrix, rlgl.rlGetMatrixProjection());
 
         r.light_vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
-        r.static_texel = 1.0 / @as(f32, @floatFromInt(r.static_size));
-        r.static_shadow = true;
+    }
+
+    pub fn holdStatic(r: *const Renderer) StaticSet {
+        return .{ .target = .{ r.static_fbo, r.static_depth }, .vp = r.light_vp, .texel = r.static_texel, .metres = r.static_metres, .range = r.static_range, .view = r.static_view };
+    }
+
+    pub fn useStatic(r: *Renderer, set: StaticSet) void {
+        r.static_fbo = set.target[0];
+        r.static_depth = set.target[1];
+        r.light_vp = set.vp;
+        r.static_texel = set.texel;
+        r.static_metres = set.metres;
+        r.static_range = set.range;
+        r.static_view = set.view;
     }
 
     pub fn endShadow(r: *Renderer) void {
@@ -13629,6 +13731,9 @@ pub const Renderer = struct {
         r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, &lighting);
         if (r.road_surface) |road| {
             if (road.baking or road.lightmap.id != 0 or r.surfaceFilterMatches(road.soft)) r.setLit(road.shader, road.locs, view, sun, texel, &lighting);
+            if (r.road_open) |plain| {
+                if (road.lightmap.id != 0) r.setLit(plain.shader, plain.locs, view, sun, texel, &lighting);
+            }
         }
         if (r.static_chunk) |program| {
             r.static_chunk_ready = r.chunkLightingReady(program.soft);
@@ -14209,7 +14314,12 @@ pub const Renderer = struct {
         const no_detail: f32 = 0;
 
         litUniform(l.post, &post_on, rl.SHADER_UNIFORM_FLOAT);
-        if (l.headlamps >= 0) rlgl.rlSetUniform(l.headlamps, &headlamps, rl.SHADER_UNIFORM_VEC4, headlamps.len);
+        if (l.headlamps >= 0) {
+            const lamps = if (assets.mobile) lampColumns() else headlamps;
+
+            rlgl.rlSetUniform(l.headlamps, &lamps, rl.SHADER_UNIFORM_VEC4, lamps.len);
+        }
+
         const still = [2]f32{ 0, 0 };
         litUniform(l.road_motion, if (!assets.mobile and groundpages.painting) &still else &road_run, rl.SHADER_UNIFORM_VEC2);
         litUniform(l.road_anchor, &road_anchor, rl.SHADER_UNIFORM_VEC4);
@@ -14645,6 +14755,10 @@ pub const Renderer = struct {
             if (road.lightmap.id != 0) rl.UnloadTexture(road.lightmap);
         }
         r.road_surface = null;
+
+        if (r.road_open) |road| rl.UnloadShader(road.shader);
+
+        r.road_open = null;
         if (r.static_chunk) |program| rl.UnloadShader(program.shader);
         r.static_chunk = null;
         r.static_chunk_ready = false;
@@ -14723,7 +14837,7 @@ pub const Renderer = struct {
             var street_buf: [4224]u8 = undefined;
             // Night and rain retain ambient lift, wet surfaces and lamp pools.
             const unlit = if (r.lamps.params[3] == 0) "#define NO_WINDOW_LIGHT\n" else "";
-            const street_flags = std.fmt.bufPrint(&street_buf, "{s}#define FLAT_STRUCTURE\n{s}{s}", .{ solid_flags, unlit, surface_flags }) catch unreachable;
+            const street_flags = std.fmt.bufPrint(&street_buf, "{s}#define FLAT_STRUCTURE\n#define NO_LOGS\n{s}{s}", .{ solid_flags, unlit, surface_flags }) catch unreachable;
             const street_vs = "#version 330\n#define FLAT_STRUCTURE" ++ lit_rigid_vs["#version 330".len..];
             const sh = mapShader(street_vs, lit_fs_opaque, street_flags);
             if (sh.id != 0) {
@@ -14740,7 +14854,7 @@ pub const Renderer = struct {
             if (assets.mobile and !generate) {
                 var roadside_buf: [960]u8 = undefined;
                 const unlit = if (r.lamps.params[3] == 0) "#define NO_WINDOW_LIGHT\n" else "";
-                const flags_roadside = std.fmt.bufPrint(&roadside_buf, "{s}#define ROADSIDE\n{s}{s}", .{ fixed, unlit, surface_flags }) catch unreachable;
+                const flags_roadside = std.fmt.bufPrint(&roadside_buf, "{s}{s}#define ROADSIDE\n{s}{s}", .{ fixed, if (shared.terrain.current == .neon_race) "#define NO_LOGS\n" else "", unlit, surface_flags }) catch unreachable;
                 const roadside = mapShader(lit_rigid_vs, lit_fs_opaque, flags_roadside);
                 if (roadside.id != 0) {
                     attachSky(roadside);
@@ -14775,15 +14889,11 @@ pub const Renderer = struct {
                 if (lightmap_ok) {
                     // The bake uses the selected sky. Evaluate its upward SH
                     // once per map, including toneLinear's dark-surface slope.
-                    const irr = r.lightingParams().irradiance;
-                    var fill: [3]f32 = undefined;
-                    for (&fill, 0..) |*v, i| {
-                        const up = irr[0][i] + irr[2][i] + 2 * irr[7][i];
-                        v.* = std.math.pow(f32, @max(up * 0.8, 0), 1.0 / 2.2);
-                    }
-                    rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "roadSky"), &fill, rl.SHADER_UNIFORM_VEC3);
+                    sendRoadSky(r, sh);
                 }
                 r.road_surface = .{ .shader = sh, .locs = locsFor(sh), .soft = soft_road and !lightmap_ok and !generate, .lightmap = if (lightmap_ok) lightmap orelse .{} else .{}, .baking = generate, .runtime = runtime and lightmap_ok };
+
+                if (assets.mobile and lightmap_ok and shared.terrain.current == .neon_race) r.loadOpenRoad(road_flags);
             }
         }
 
@@ -15533,6 +15643,30 @@ pub const Renderer = struct {
         return true;
     }
 
+    fn loadOpenRoad(r: *Renderer, flags: []const u8) void {
+        var buf: [896]u8 = undefined;
+        const sh = mapShader(lit_rigid_vs, lit_fs_road_baked, std.fmt.bufPrint(&buf, "{s}#define OPEN_ASPHALT\n", .{flags}) catch unreachable);
+
+        if (sh.id == 0) return;
+
+        attachSky(sh);
+        sendRoadSky(r, sh);
+        r.road_open = .{ .shader = sh, .locs = locsFor(sh) };
+    }
+
+    fn sendRoadSky(r: *Renderer, sh: rl.Shader) void {
+        const irr = r.lightingParams().irradiance;
+        var fill: [3]f32 = undefined;
+
+        for (&fill, 0..) |*v, i| {
+            const up = irr[0][i] + irr[2][i] + 2 * irr[7][i];
+
+            v.* = std.math.pow(f32, @max(up * 0.8, 0), 1.0 / 2.2);
+        }
+
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "roadSky"), &fill, rl.SHADER_UNIFORM_VEC3);
+    }
+
     // Keep the receiver separate until the complete texture is available.
     // The general surface path stays usable if the bake fails or is skipped.
     pub fn beginRoadBake(r: *Renderer) ?Road {
@@ -15554,7 +15688,7 @@ pub const Renderer = struct {
         r.road_surface.?.lightmap = texture;
     }
 
-    pub fn drawRoadSurface(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool) void {
+    pub fn drawRoadSurface(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool, box: ?rl.BoundingBox) void {
         if (r.skip) return;
         const road = r.road_surface orelse return r.draw(m, transform, cast);
         if (road.runtime and road.lightmap.id == 0) return r.draw(m, transform, cast);
@@ -15564,7 +15698,7 @@ pub const Renderer = struct {
             return r.draw(m, transform, cast);
 
         var material = r.solid_material;
-        material.shader = road.shader;
+        material.shader = if (r.road_open != null and road.lightmap.id != 0 and openAsphalt(box)) r.road_open.?.shader else road.shader;
         const map = &material.maps[@intCast(ground_lit_slot)].texture;
         const old = map.*;
 
@@ -15579,6 +15713,14 @@ pub const Renderer = struct {
         defer code.* = old_code;
         tally(m, 1);
         r.submitChunk(m, material, transform);
+    }
+
+    fn openAsphalt(at: ?rl.BoundingBox) bool {
+        const box = at orelse return false;
+        const tunnel = box.max.x > 315 and box.min.x < 345 and box.max.z > -145 and box.min.z < 145;
+        const quay = box.max.x > -96 and box.min.x < 176 and box.max.z > -246 and box.min.z < -224;
+
+        return !tunnel and !quay;
     }
 
     pub fn drawRoadside(r: *Renderer, m: rl.Mesh, transform: rl.Matrix, cast: bool) void {

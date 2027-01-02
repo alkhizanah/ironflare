@@ -97,7 +97,14 @@ fn loadKind(kind: Kind, with_code: bool) ?Baked {
 
     const payload = if (kind == .road) @as(usize, 0) else @as(usize, n) * n;
     if (n == 0 or data.len != 12 + payload) return stale();
-    if (stored != key()) return stale();
+
+    const wanted = key();
+
+    if (stored != wanted) {
+        rl.TraceLog(rl.LOG_WARNING, "GROUND: %s was baked for %016llx, this build needs %016llx", code_path.ptr, @as(c_ulonglong, stored), @as(c_ulonglong, wanted));
+
+        return stale();
+    }
 
     const color = etc.load(color_path) orelse return null;
 

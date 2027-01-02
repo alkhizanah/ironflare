@@ -19,7 +19,11 @@ pub const Placement = struct {
     pos: Vec3,
     yaw: f32,
     scale: f32,
+    extra: bool = false,
 };
+
+pub var lean: bool = @import("builtin").abi.isAndroid();
+pub var full_scenery: []Placement = &.{};
 
 pub var placements: []Placement = &.{};
 /// Render-only props never participate in camera sweeps, floor queries or collision.
@@ -984,10 +988,12 @@ pub fn safeSpawns(gpa: std.mem.Allocator) void {
 pub fn reset(gpa: std.mem.Allocator) void {
     gpa.free(placements);
     gpa.free(scenery);
+    gpa.free(full_scenery);
     gpa.free(pieces);
     gpa.free(structures);
     placements = &.{};
     scenery = &.{};
+    full_scenery = &.{};
     pieces = &.{};
     structures = &.{};
     spawns = &.{};
@@ -1054,6 +1060,21 @@ fn tidy(b: *Builder) void {
     }
 }
 
+fn spareExtras(gpa: std.mem.Allocator) void {
+    if (!lean) return;
+
+    var kept: std.ArrayList(Placement) = .empty;
+
+    for (scenery) |pl| {
+        if (!pl.extra) kept.append(gpa, pl) catch return;
+    }
+
+    if (kept.items.len == scenery.len) return kept.deinit(gpa);
+
+    full_scenery = scenery;
+    scenery = kept.toOwnedSlice(gpa) catch &.{};
+}
+
 fn unblock(b: *Builder, pos: Vec3) void {
     for (b.solids.items, 0..) |piece, i| {
         const at = switch (piece.shape) {
@@ -1096,6 +1117,7 @@ pub fn build(gpa: std.mem.Allocator) void {
 
     placements = b.placed.toOwnedSlice(gpa) catch &.{};
     scenery = b.scenery.toOwnedSlice(gpa) catch &.{};
+    spareExtras(gpa);
     pieces = b.solids.toOwnedSlice(gpa) catch &.{};
     structures = b.masses.toOwnedSlice(gpa) catch &.{};
     terrain.bakeHeights(gpa);

@@ -34,6 +34,7 @@ pub const Chunk = struct {
     things_bounds: [6]rl.BoundingBox = undefined,
     painted: [6]bool = @splat(false),
     roadside: [6]bool = @splat(false),
+    logged: [6]bool = @splat(false),
     things_n: usize = 0,
     road_surface: bool = false,
     wet: bool = true,
@@ -1130,8 +1131,11 @@ fn finishChunkPiece(chunk: *Chunk, builder: *Builder) void {
     const slot = chunk.things_n;
     chunk.things_bounds[slot] = builder.bounds();
     if (assets.mobile and (shared.terrain.current == .forest_race or shared.terrain.current == .desert_race or shared.terrain.current == .neon_race)) {
-        chunk.roadside[slot] = builder.roadsideLayers();
+        chunk.roadside[slot] = builder.roadsideLayers() and !(shared.terrain.current == .neon_race and builder.logged());
     }
+
+    if (assets.mobile and gfx.combatMap()) chunk.logged[slot] = builder.logged();
+
     // Share identical vertices without changing UV seams or triangle order.
     // On the A21s this also helped Forest Camp's roads over a complete race.
     const indexed = assets.mobile and (gfx.combatMap() or shared.terrain.current == .forest_race or shared.terrain.current == .neon_race);
