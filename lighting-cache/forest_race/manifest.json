@@ -1,9 +1,9 @@
 {
-  "key": "9296460b817e2084d3e0956102e856f8156201607a0ab9a620238781b7b5e38a",
+  "key": "ab1592a62869ee57e8fbdbb0a49357023c20a49951471c8555ec14acd1d8ac60",
   "files": {
     "tracks/forest_race.probes": "1896bf98526ced4448a606c93cd976a59ff06177cdc60976933781635f084d54",
-    "tracks/forest_race.ao.png": "613f0155099dac9e50044fee4e3db4604e07c6e98ca640ea2108312f9fbd4d24",
-    "tracks/forest_race.sky.png": "8c3a755f617861c89b41651aa57b093adcedcb29dbbdbbd58b96240dfb5f031d",
+    "tracks/forest_race.ao.png": "319fc941db6533b66388facbb9e5564dfecaa78d42d74e17440914fa7885eae4",
+    "tracks/forest_race.sky.png": "23b63009ad79db45719f2ce6c0be7a5a1a911ed477a523f6eee97359d726bb7f",
     "tracks/forest_race.probe0.jpg": "3516f71ea6a1ebda4d35dc365a738c13e3685ac5ba62fad42e07accbc7ecc912",
     "tracks/forest_race.probe1.jpg": "3742dddf506b8cf6189d316329662f995dbdbee2ba831ebb04011f5465690750",
     "tracks/forest_race.probe2.jpg": "6d3975daf2f8b2d330015a1b70a3e98c5a6dfcf2196211881f4a8ba2f1c3e5e4",
@@ -13,7 +13,7 @@
     "tracks/forest_race.probe6.jpg": "2a6bab807d64160bd3297a9857cbde9db9aa551e1bbc4cd041a496898aa316d4",
     "tracks/forest_race.probe7.jpg": "6f13c09113d933879766a1fbfd69ef11d5512f6eb5f1f5847a75e218bff0eacb",
     "tracks/forest_race.probe8.jpg": "ccf5cf54cccf3189099d493293223e0aa153413f10cfe41677705bb9d8c8ec3f",
-    "textures/forest_race_lit.etc": "e673705ba068f13383c671221dd9e83d4f74d5a9a097292f2ddf66d4161ad8d1",
+    "textures/forest_race_lit.etc": "e3f05c6ec835ebe202504233c5854348e7690cac6e0478ff64dcc6f1a9520e81",
     "textures/forest_race_lit.bin.zst": "63b20ddedd5ef745626b29a16bffe28f09a15b0aeb098ce70429d99b373966a8",
     "textures/forest_race_road_lit.etc": "238b17151da33f79c1b3dc377ea70e7d39dcb66917daba12087de7fc7302e443",
     "textures/forest_race_road_lit.bin.zst": "a37cdfb02af964316c5647b94cf3caae2ff82217139e3ebaef555dbe97fb84cc"
