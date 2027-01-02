@@ -45,6 +45,23 @@ fn readGlb(data: []const u8) !Glb {
     return .{ .json = json, .bin = data[at + 8 .. at + 8 + bin_len] };
 }
 
+pub fn largestPicture(arena: Allocator, data: []const u8) usize {
+    const file = readGlb(data) catch return 0;
+    const root = std.json.parseFromSliceLeaky(Value, arena, file.json, .{}) catch return 0;
+    const views = items(root, "bufferViews");
+    var largest: usize = 0;
+
+    for (items(root, "images")) |image| {
+        const view = int(image, "bufferView") orelse continue;
+
+        if (view < 0 or view >= views.len) continue;
+
+        largest = @max(largest, @as(usize, @intCast(@max(0, int(views[@intCast(view)], "byteLength") orelse 0))));
+    }
+
+    return largest;
+}
+
 fn field(v: Value, key: []const u8) ?Value {
     if (v != .object) return null;
 
@@ -1186,8 +1203,11 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
     const sword = std.mem.startsWith(u8, rel, "sword/");
     const strike = std.mem.startsWith(u8, rel, "cars/strike_");
     const drone = std.mem.startsWith(u8, rel, "cars/drone_");
+    const tank = for ([_][]const u8{ "cars/battle_tank/", "cars/abrams/", "cars/predator/", "cars/rover/", "cars/t12/" }) |folder| {
+        if (std.mem.startsWith(u8, rel, folder)) break true;
+    } else false;
     const frontier_study = std.mem.startsWith(u8, rel, "props/frontier_study/");
-    const authored_vehicle = drone or strike;
+    const authored_vehicle = drone or strike or tank;
     const frontier_section = std.mem.startsWith(u8, rel, "props/frontier_sections/") and
         !std.mem.endsWith(u8, rel, ".distant.glb");
     const has_etc = try arena.alloc([etc_slots.len]?usize, materials.len);
@@ -1200,8 +1220,8 @@ fn dropEtcImages(options: Options, arena: Allocator, root: *Value, rel: []const 
         for (etc_slots, 0..) |slot, k| {
             const normal = std.mem.eql(u8, slot.key, "normalTexture");
             const added_normal = normal and (authored_vehicle or frontier_section or sword);
-            const packed_mr = (strike or sword) and std.mem.eql(u8, slot.suffix, "r");
-            if (k > 0 and !guns and !(normal and frontier_study) and !added_normal and !drone and !packed_mr) continue;
+            const packed_mr = (strike or sword or tank) and std.mem.eql(u8, slot.suffix, "r");
+            if (k > 0 and !guns and !(normal and frontier_study) and !added_normal and !drone and !tank and !packed_mr) continue;
 
             const holder = if (slot.pbr) field(m, "pbrMetallicRoughness") orelse continue else m;
             const ref = field(holder, slot.key) orelse continue;
@@ -1399,6 +1419,13 @@ fn rebuild(arena: Allocator, root: *Value, accessors: []Accessor, views: []const
         if (imgs.* == .array) {
             for (imgs.array.items) |*im| {
                 const vi: usize = @intCast(int(im.*, "bufferView") orelse continue);
+
+                if (vi >= views.len) {
+                    _ = im.object.orderedRemove("bufferView");
+
+                    continue;
+                }
+
                 const v = views[vi];
                 const bytes = bin[v.offset .. v.offset + v.length];
                 const smaller = if (crunch_images) png.crunch(arena, bytes) catch null else null;

@@ -17,8 +17,15 @@ import etcpak
 from PIL import Image, ImageFilter
 
 MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "etcgen.json")
+REPO_ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/client/assets")
 COVERAGE_CUT = 0.45
 FILTERS = {"L": Image.LANCZOS, "B": Image.BOX, "C": Image.BICUBIC, "R": Image.BILINEAR, "N": Image.NEAREST, "H": Image.HAMMING}
+
+
+def located(root, rel):
+    staged = os.path.join(root, rel)
+
+    return staged if os.path.exists(staged) else os.path.join(REPO_ASSETS, rel)
 
 
 def sha(data):
@@ -112,6 +119,10 @@ def float_chain(image, count):
     return out
 
 
+def split_reduce(image):
+    return Image.merge(image.mode, [channel.reduce(2) for channel in image.split()])
+
+
 def mip_chain(image, count, mode):
     if mode == "J":
         from blender.suburb.ground import road_chain
@@ -122,6 +133,14 @@ def mip_chain(image, count, mode):
 
     if mode == "F":
         return coverage_chain(image, count)
+
+    if mode == "S":
+        out = [image]
+
+        while len(out) < count:
+            out.append(split_reduce(out[-1]))
+
+        return out
 
     if mode == "D":
         out = [image]
@@ -142,7 +161,7 @@ def mip_chain(image, count, mode):
 
 def encode(entry, root):
     source = entry["src"]
-    path = os.path.join(root, source[0])
+    path = located(root, source[0])
 
     if len(source) == 2:
         image = glb_image(path, source[1])
@@ -151,6 +170,13 @@ def encode(entry, root):
 
     image = image.convert("RGBA")
     w, h = entry["w"], entry["h"]
+
+    if "alpha" in entry:
+        image.putalpha(Image.open(located(root, entry["alpha"])).convert("L"))
+
+    if entry["rf"] == "S":
+        while image.size[0] > w:
+            image = split_reduce(image)
 
     if image.size != (w, h):
         image = image.resize((w, h), FILTERS[entry["rf"]])
@@ -199,7 +225,7 @@ def plan(root, entries):
             if not entry.get("required") or sha(open(existing, "rb").read()) == entry["o"]:
                 continue
 
-        src = os.path.join(root, entry["src"][0])
+        src = located(root, entry["src"][0])
 
         if not os.path.exists(src):
             continue
@@ -209,7 +235,7 @@ def plan(root, entries):
         if src not in cache:
             cache[src] = sha(open(src, "rb").read())
 
-        if cache[src] == entry["s"]:
+        if cache[src] == entry["s"] and (not entry.get("alpha") or sha(open(located(root, entry["alpha"]), "rb").read()) == entry["a"]):
             jobs[entry["p"]] = entry
 
     return list(jobs.values()), sorted(candidates - set(jobs))

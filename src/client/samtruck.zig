@@ -123,6 +123,8 @@ fn loadPart(kind: rules.Kind, part: Part, suffix: []const u8) ?rl.Model {
 
     etc.apply(m, path);
 
+    if (assets.mobile and suffix.len == 0 and ownsTextures(kind, part)) sidecars(m, path);
+
     if (ownsTextures(kind, part) and suffix.len == 0) {
         if (kind != .strela) {
             for (m.materials[1..@intCast(m.materialCount)]) |material| tankFinish(material);
@@ -138,6 +140,36 @@ fn loadPart(kind: rules.Kind, part: Part, suffix: []const u8) ?rl.Model {
     mesh.dropCpu(m);
 
     return m;
+}
+
+fn sidecar(path: []const u8, material: usize, tag: []const u8) ?rl.Texture2D {
+    var buf: [512]u8 = undefined;
+    const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}{s}.etc", .{ path[0 .. path.len - 4], material, tag }, 0) catch return null;
+
+    return etc.load(file);
+}
+
+fn sidecars(m: rl.Model, path: []const u8) void {
+    for (1..@intCast(m.materialCount)) |j| {
+        const maps = m.materials[j].maps;
+
+        if (sidecar(path, j, "r")) |orm| {
+            const old = maps[rl.MATERIAL_MAP_OCCLUSION].texture;
+
+            if (mips.pictured(old.id)) rl.UnloadTexture(old);
+
+            maps[rl.MATERIAL_MAP_OCCLUSION].texture = orm;
+        }
+
+        if (sidecar(path, j, "e")) |light| {
+            const old = maps[rl.MATERIAL_MAP_EMISSION].texture;
+
+            if (mips.pictured(old.id)) rl.UnloadTexture(old);
+
+            maps[rl.MATERIAL_MAP_EMISSION].texture = light;
+            maps[rl.MATERIAL_MAP_EMISSION].color = rl.WHITE;
+        }
+    }
 }
 
 fn strelaSheet(comptime name: []const u8) rl.Texture2D {

@@ -634,6 +634,16 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
         generate.addFileArg(b.path("tools/etcgen.py"));
         generate.addFileInput(b.path("tools/etcgen.json"));
         generate.addFileInput(b.path("tools/blender/suburb/ground.py"));
+
+        for ([_][]const u8{
+            "props/neon/layers.hd.jpg",        "props/neon/layers.glow.png",
+            "supply/missiles/air.c.pc.jpg",    "supply/missiles/air.m.pc.jpg",
+            "supply/missiles/air.n.pc.jpg",    "supply/missiles/ground.c.pc.jpg",
+            "supply/missiles/ground.m.pc.jpg", "supply/missiles/ground.n.pc.jpg",
+            "supply/missiles/sea.c.pc.jpg",    "supply/missiles/sea.m.pc.jpg",
+            "supply/missiles/sea.n.pc.jpg",
+        }) |source_file| generate.addFileInput(b.path(b.fmt("src/client/assets/{s}", .{source_file})));
+
         generate.addDirectoryArg(staged.getDirectory());
 
         const generated = generate.addOutputDirectoryArg("etc");

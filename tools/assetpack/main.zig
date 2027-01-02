@@ -15,6 +15,7 @@ const Ctx = struct {
     out: Io.Dir,
     platform: Platform,
     level: []const u8,
+    gaps: std.atomic.Value(u32) = .init(0),
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -50,6 +51,8 @@ pub fn main(init: std.process.Init) !void {
     }
 
     try together([]const u8, &ctx, files.items, process);
+
+    if (platform == .android) checkPhoneTextures(&ctx);
 
     if (args.len == 7) {
         const result = try std.process.run(arena, ctx.io, .{ .argv = &.{ args[5], "-B", args[6], args[3], args[1] } });
@@ -624,9 +627,96 @@ fn process(ctx: *Ctx, source: []const u8) !void {
     };
     const bytes = converted orelse data;
 
+    if (ctx.platform == .android) plainPicture(ctx, arena, rel, bytes);
+
     if (std.fs.path.dirname(rel)) |dir| try ctx.out.createDirPath(ctx.io, dir);
 
     try ctx.out.writeFile(ctx.io, .{ .sub_path = rel, .data = bytes });
+}
+
+const plain_limit = 16 * 1024;
+
+const named_textures = [_][]const u8{
+    "props/neon/layers.etc",
+    "supply/missiles/air.c.etc",
+    "supply/missiles/air.m.etc",
+    "supply/missiles/air.n.etc",
+    "supply/missiles/ground.c.etc",
+    "supply/missiles/ground.m.etc",
+    "supply/missiles/ground.n.etc",
+    "supply/missiles/sea.c.etc",
+    "supply/missiles/sea.m.etc",
+    "supply/missiles/sea.n.etc",
+    "textures/blast.etc",
+};
+
+const plain_models = [_][]const u8{
+    "cars/chiron/lamps.glb",
+    "cars/cslhommage/lamps.glb",
+    "cars/gsxr/lamps.glb",
+    "cars/gsxr750/lamps.glb",
+    "cars/launcher/head.glb",
+    "cars/trevita/lamps.glb",
+    "cars/vayanne/lamps.glb",
+    "cars/veneno/lamps.glb",
+    "cars/venomf5/lamps.glb",
+    "cars/xdiavel/lamps.glb",
+    "cars/zonda/lamps.glb",
+    "props/alpine/larch.glb",
+    "props/alpine/pine.glb",
+    "props/alpine/pines.glb",
+    "props/alpine/spruce.glb",
+    "props/forest/birch.glb",
+    "props/forest/dead.glb",
+    "props/forest/oak.glb",
+    "props/forest/pine.glb",
+    "props/forest/pines.glb",
+    "props/frontier/shrub.glb",
+    "props/islands/cypress.glb",
+    "props/islands/olive.glb",
+    "props/islands/pine.glb",
+    "props/japan/cherry.ph.glb",
+    "props/japan/maple.ph.glb",
+    "props/japan/olive.ph.glb",
+    "props/japan/potted.ph.glb",
+    "props/japan/tree.ph.glb",
+    "props/volcano/stack_a.pc.glb",
+    "props/volcano/stack_b.pc.glb",
+    "props/volcano/steps.pc.glb",
+    "supply/ammo.glb",
+    "supply/bandage.glb",
+    "supply/heavy.glb",
+    "supply/light.glb",
+    "sword/longsword.glb",
+    "sword/tempest.glb",
+};
+
+fn gap(ctx: *Ctx, comptime format: []const u8, args: anytype) void {
+    _ = ctx.gaps.fetchAdd(1, .monotonic);
+    std.debug.print("missing phone texture: " ++ format ++ "\n", args);
+}
+
+fn plainPicture(ctx: *Ctx, arena: Allocator, rel: []const u8, data: []const u8) void {
+    if (std.mem.startsWith(u8, rel, "sky/") and (std.mem.endsWith(u8, rel, ".jpg") or std.mem.endsWith(u8, rel, ".png")))
+        return gap(ctx, "{s} has no .etc", .{rel});
+
+    if (!std.mem.endsWith(u8, rel, ".glb")) return;
+
+    for (plain_models) |name| {
+        if (std.mem.eql(u8, rel, name)) return;
+    }
+
+    const size = glb.largestPicture(arena, data);
+
+    if (size >= plain_limit) gap(ctx, "{s} still carries a {d} KB picture", .{ rel, size / 1024 });
+}
+
+fn checkPhoneTextures(ctx: *Ctx) void {
+    for (named_textures) |name| ctx.src.access(ctx.io, name, .{}) catch gap(ctx, "{s}", .{name});
+
+    const gaps = ctx.gaps.load(.monotonic);
+
+    if (gaps > 0) std.process.fatal("{d} phone textures are missing: add a recipe to tools/etcgen.json or track the .etc file", .{gaps});
 }
 
 fn phoneName(buf: []u8, source: []const u8) []const u8 {
