@@ -364,6 +364,14 @@ pub const Rig = struct {
         rig.looks_loaded |= bit;
     }
 
+    pub fn looksLeft(rig: *const Rig) bool {
+        for (shared.characters.wire_ids) |i| {
+            if (rig.looks_loaded & (@as(u32, 1) << @intCast(i)) == 0) return true;
+        }
+
+        return false;
+    }
+
     pub fn loadMoreLooks(rig: *Rig, path: [:0]const u8) bool {
         for (shared.characters.wire_ids) |i| {
             if (rig.looks_loaded & (@as(u32, 1) << @intCast(i)) != 0) continue;

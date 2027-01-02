@@ -64,6 +64,7 @@ const audio = @import("audio.zig");
 const ui = @import("ui.zig");
 const settings = @import("settings.zig");
 const strain = @import("strain.zig");
+const vram = @import("vram.zig");
 const menu_mod = @import("menu.zig");
 const loadout_mod = @import("loadout.zig");
 const lobby = @import("lobby.zig");
@@ -881,6 +882,8 @@ const FrameQueue = struct {
 
 var scene_targets: [if (assets.mobile) 2 else 1]?rl.RenderTexture2D = @splat(null);
 var scene_target_index: usize = 0;
+var scene_settle: f64 = 0;
+var scene_late = false;
 var galaxy_a21s = false;
 
 fn applyLive() void {
@@ -1684,20 +1687,72 @@ fn sceneTarget(game: *const game_mod.Game, post: bool) ?rl.RenderTexture2D {
     scene_target_index = (scene_target_index + 1) % scene_targets.len;
 
     if (slot.*) |rt| {
-        if (rt.texture.width == w and rt.texture.height == h) return rt;
+        if (rt.texture.width == w and rt.texture.height == h) {
+            if (scene_settle != 0 and rl.GetTime() > scene_settle) return settledTarget(slot, rt);
+
+            return rt;
+        }
 
         rl.UnloadRenderTexture(rt);
         slot.* = null;
     }
 
+    const rt = loadTarget(w, h) orelse return null;
+
+    scene_late = true;
+
+    if (vram.wanted()) scene_settle = rl.GetTime() + vram.settle_time;
+
+    slot.* = rt;
+
+    return rt;
+}
+
+fn loadTarget(w: c_int, h: c_int) ?rl.RenderTexture2D {
     const rt = rl.LoadRenderTexture(w, h);
 
     if (rt.id == 0) return null;
 
     rl.SetTextureFilter(rt.texture, rl.TEXTURE_FILTER_BILINEAR);
-    slot.* = rt;
 
     return rt;
+}
+
+fn settledTarget(slot: *?rl.RenderTexture2D, old: rl.RenderTexture2D) rl.RenderTexture2D {
+    scene_settle = 0;
+
+    if (!vram.wanted()) return old;
+
+    const before = vram.left();
+    const rt = loadTarget(old.texture.width, old.texture.height) orelse return old;
+
+    rl.UnloadRenderTexture(old);
+    slot.* = rt;
+    scene_late = !vram.placed(before, rt.texture.width, rt.texture.height, 8);
+
+    return rt;
+}
+
+fn reserveMemory() void {
+    if (!vram.wanted()) return;
+
+    scene_targets[0] = loadTarget(rl.GetRenderWidth(), rl.GetRenderHeight());
+    gfx.reserveTargets();
+}
+
+fn secureMemory(carried: *?gfx.Renderer) void {
+    vram.free();
+
+    if (!vram.wanted()) return;
+
+    if (carried.*) |*r| r.secure() else if (kept_renderer) |*r| r.secure();
+
+    const late = scene_targets[0] orelse return;
+
+    if (!scene_late) return;
+
+    vram.settle(1);
+    _ = settledTarget(&scene_targets[0], late);
 }
 
 fn viewer(path: [:0]const u8) void {
@@ -1973,6 +2028,8 @@ pub fn main() void {
 
     if (assets.mobile) pinMain();
 
+    if (!assets.mobile) reserveMemory();
+
     memlog.at("before sessions");
     while (session(ui_dir)) {}
 }
@@ -2110,6 +2167,8 @@ fn session(ui_dir: []const u8) bool {
         }
         show_loading = true;
     }
+
+    if (!assets.mobile) secureMemory(&carried);
 
     gunart.tick = &loadTick;
     vehicleart.tick = &loadTick;

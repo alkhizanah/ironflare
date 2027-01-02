@@ -575,6 +575,28 @@ fn bakeCell(r: *gfx.Renderer, level: usize, i: usize, j: usize) void {
     r.drawTerrain(node.mesh, identity, true, node.low, true, false, false, true);
 }
 
+pub fn drawPage(r: *gfx.Renderer, lo: [2]f32, hi: [2]f32, distance: f32) void {
+    for (0..across(level_n - 1)) |j| {
+        for (0..across(level_n - 1)) |i| pageCell(r, level_n - 1, i, j, lo, hi, distance);
+    }
+}
+
+fn pageCell(r: *gfx.Renderer, level: usize, i: usize, j: usize, lo: [2]f32, hi: [2]f32, distance: f32) void {
+    const node = &nodes[base[level] + j * across(level) + i];
+    const at = corner(level, i, j);
+    const w = width(level);
+
+    if (node.mesh.vaoId == 0 or at[0] > hi[0] or at[1] > hi[1] or at[0] + w < lo[0] or at[1] + w < lo[1]) return;
+
+    if (level > 0 and node.err >= useless) {
+        for ([4][2]usize{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }) |c| pageCell(r, level - 1, i * 2 + c[0], j * 2 + c[1], lo, hi, distance);
+
+        return;
+    }
+
+    r.drawPage(node.mesh, distance);
+}
+
 const rings = 26;
 const spokes = 48;
 pub const horizon: f32 = 42000;

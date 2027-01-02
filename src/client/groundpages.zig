@@ -7,10 +7,12 @@ const glproc = @import("glproc.zig");
 const gfx = @import("gfx.zig");
 const models_mod = @import("models.zig");
 const settings = @import("settings.zig");
+const strain = @import("strain.zig");
 
 const Vec3 = shared.math.Vec3;
 
 pub const levels = 7;
+var used: usize = levels;
 var side: i32 = 3584;
 const unit: c_int = 22;
 const array: c_uint = 0x8C1A;
@@ -100,7 +102,10 @@ fn texel(k: usize) f32 {
 }
 
 pub fn wanted() bool {
-    return !assets.mobile and gfx.combatMap() and shared.maps.battle.current() == null and std.c.getenv("DF_NOPAGES") == null;
+    if (assets.mobile or std.c.getenv("DF_NOPAGES") != null) return false;
+    if (shared.maps.battle.current() == null) return gfx.combatMap();
+
+    return settings.map_detail < settings.max_map_detail and !strain.plain;
 }
 
 pub fn drop() void {
@@ -126,7 +131,7 @@ fn make() bool {
     rlgl.rlActiveTextureSlot(unit);
     glGenTextures(1, &texture);
     glBindTexture(array, texture);
-    glproc.texImage3D(array, 0, 0x8058, side, side, levels, 0, 0x1908, 0x1401, null);
+    glproc.texImage3D(array, 0, 0x8058, side, side, @intCast(used), 0, 0x1908, 0x1401, null);
     glTexParameteri(array, 0x2801, 0x2601);
     glTexParameteri(array, 0x2800, 0x2601);
     glTexParameteri(array, 0x2802, 0x2901);
@@ -175,12 +180,12 @@ pub fn send(sh: rl.Shader) void {
 
     const whole: f32 = @floatFromInt(half - stride * 4);
     var centres: [levels][4]f32 = undefined;
-    var first: f32 = levels;
+    var first: f32 = @floatFromInt(used);
     var room: f32 = @floatFromInt(half);
     var near: f32 = 1e6;
 
-    for (0..levels) |i| {
-        const k = levels - 1 - i;
+    for (0..used) |i| {
+        const k = used - 1 - i;
         const reach = extent(k);
 
         if (reach < stride * 2) break;
@@ -202,9 +207,9 @@ pub fn send(sh: rl.Shader) void {
         c.* = .{ seen.x, seen.z, (room - 8) * t, 1 / (@as(f32, @floatFromInt(side)) * t) };
     }
 
-    if (first >= levels) centres[0][2] = 1e-6;
+    if (first >= @as(f32, @floatFromInt(used))) centres[0][2] = 1e-6;
 
-    const span = [4]f32{ finest, first, levels - 1, near };
+    const span = [4]f32{ finest, first, @floatFromInt(used - 1), near };
 
     rl.SetShaderValueV(sh, at, &centres, rl.SHADER_UNIFORM_VEC4, levels);
     rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "pageSpan"), &span, rl.SHADER_UNIFORM_VEC4);
@@ -256,6 +261,8 @@ fn tile(r: *gfx.Renderer, k: usize, at: [2]i32, rect: Rect) void {
     const lo = [2]f32{ x + @as(f32, @floatFromInt(rect.x0)) * t, z + @as(f32, @floatFromInt(rect.y0)) * t };
     const hi = [2]f32{ x + @as(f32, @floatFromInt(rect.x1)) * t, z + @as(f32, @floatFromInt(rect.y1)) * t };
 
+    if (shared.maps.battle.current() != null) return @import("bigground.zig").drawPage(r, lo, hi, t / pixel);
+
     for (models_mod.chunks) |c| {
         const fine = c.hi.triangleCount > 0;
         const ground = if (fine) c.hi else c.lo;
@@ -275,12 +282,21 @@ fn snap(v: f32, t: f32) i32 {
 fn suit(detail: i32) void {
     const want: i32 = if (detail >= settings.max_map_detail) 3584 else if (detail > 0) 2560 else 1792;
 
-    if (side == want) return;
+    const grain: f32 = if (shared.maps.battle.current() != null) 0.0024 else 0.0024 * 3584 / @as(f32, @floatFromInt(want));
+
+    if (finest != grain) {
+        drop();
+        finest = grain;
+    }
+
+    const count: usize = if (shared.maps.battle.current() != null) 5 else levels;
+
+    if (side == want and used == count) return;
 
     release();
+    used = count;
     side = want;
     half = @divExact(want, 2);
-    finest = 0.0024 * 3584 / @as(f32, @floatFromInt(want));
 }
 
 pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
@@ -306,12 +322,12 @@ pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
 
     glGetIntegerv(0x8CA6, &had);
 
-    for (0..levels) |i| {
-        const k = levels - 1 - i;
+    for (0..used) |i| {
+        const k = used - 1 - i;
         const l = &set[k];
         const t = texel(k);
 
-        if (usable and k + 1 < levels and tooFast(k)) {
+        if (usable and k + 1 < used and tooFast(k)) {
             l.* = .{ .rest = true };
 
             continue;
@@ -377,7 +393,7 @@ pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
     }
 
     painting = false;
-    usable = usable or set[levels - 1].full;
+    usable = usable or set[used - 1].full;
 
     if (!open) return;
 

@@ -25,6 +25,7 @@ const daysh = @import("daysh.zig");
 const lightbake = @import("lightbake.zig");
 const bigground = @import("bigground.zig");
 const strain = @import("strain.zig");
+const vram = @import("vram.zig");
 const lava = @import("lava.zig");
 const lavacrust = @import("lavacrust.zig");
 const snowbake = @import("snowbake.zig");
@@ -3025,7 +3026,7 @@ const lit_fs_relief =
     \\#if !defined(MICRO_FN) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\#define MICRO_FN
     \\uniform sampler2DArray noiseLib;
-    \\#if defined(THRIFT) && defined(GROUND_CACHED) && !defined(TREELINE)
+    \\#if defined(THRIFT) && defined(GROUND_CACHED) && !defined(TREELINE) && !defined(BIG_GROUND)
     \\uniform sampler2D swellMips;
     \\vec3 swellAt(highp vec2 p, float wide) {
     \\    vec3 s = textureLod(swellMips, p * (1.0 / 64.0) + 0.5 / 512.0, max(log2(wide) + 2.0, 0.0)).rgb;
@@ -6912,7 +6913,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    return col;
     \\}
     \\#endif
-    \\#ifdef GROUND_CACHED
+    \\#if defined(GROUND_CACHED) && !defined(FAR_GROUND)
     \\uniform sampler2DArray groundPages;
     \\uniform highp vec4 pageSpan;
     \\uniform highp vec4 pageAt[7];
@@ -6936,10 +6937,17 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    if (reach > pageSpan.z) return false;
     \\    float ring = ceil(reach);
     \\    float need = log2(thin / pageSpan.x);
+    \\#ifdef BIG_GROUND
+    \\    if (up.y < 0.84 || need > pageSpan.z) return false;
+    \\    if (length(roadMotion) > 0.15 || distance(viewPos, worldPos) > 40.0) return false;
+    \\#endif
     \\#ifdef LOW_GROUND
     \\    if (up.y < 0.8 && log2(thin / 0.0024) < ring - pageStretch - 0.8) return false;
     \\#else
     \\    if (log2(thin / 0.0024) < ring - pageStretch - (pageSpan.x > 0.003 ? 0.8 : 0.0)) return false;
+    \\#endif
+    \\#ifdef BIG_GROUND
+    \\    need -= 0.2;
     \\#endif
     \\    float lod = max(need + 0.2, max(ring + smoothstep(-0.25, 0.0, reach - ring), 0.0));
     \\    float ready = max(away.x, away.y) > pageSpan.w ? pageSpan.y + 1.0 : pageSpan.y;
@@ -6975,7 +6983,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\void main() {
     \\    highp float dist = length(viewPos - worldPos);
-    \\#ifdef GROUND_CACHED
+    \\#if defined(GROUND_CACHED) && !defined(FAR_GROUND)
     \\    {
     \\        vec3 up = normalize(worldNormal);
     \\        vec4 page = vec4(0.0);
@@ -12677,7 +12685,12 @@ pub const Renderer = struct {
         depth_material.shader = shader(depth_vs, opaque_depth_fs);
         depth_material.maps[0].texture.id = 0;
 
+        const reserved = early orelse Post{};
+
+        early = null;
+
         return .{
+            .fx = reserved,
             .post = !assets.mobile and !envOff("DF_POST") and std.c.getenv("DF_VIEW") == null,
             .ssao = std.c.getenv("DF_NOAO") == null,
             .bloom = std.c.getenv("DF_NOBLOOM") == null,
@@ -13037,7 +13050,11 @@ pub const Renderer = struct {
                 if (limit >= car_atlas_width + car_res) dyn_res = @min(dyn_res, limit - car_atlas_width);
             }
             atlas_w = dyn_res + car_atlas_width;
-            for (&r.dyn_targets) |*atlas| atlas.* = depthAtlas(atlas_w, dyn_res);
+            for (&r.dyn_targets) |*atlas| {
+                atlas_late = early_atlas[0] == 0 or dyn_res != default_dyn_res;
+                atlas.* = if (atlas_late) depthAtlas(atlas_w, dyn_res) else early_atlas;
+                early_atlas = .{ 0, 0 };
+            }
             r.depth_skin = shader(depth_skin_vs, depth_fs);
             r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneIndices");
             r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneWeights");
@@ -13215,6 +13232,18 @@ pub const Renderer = struct {
         rlgl.rlDisableFramebuffer();
 
         return .{ fbo, tex };
+    }
+
+    pub fn secure(r: *Renderer) void {
+        r.fx.secure();
+
+        if (!atlas_late or r.dyn_targets[0][0] == 0 or !vram.wanted()) return;
+
+        const next = depthAtlas(atlas_w, dyn_res);
+
+        freeTarget(r.dyn_targets[0]);
+        r.dyn_targets[0] = next;
+        atlas_late = false;
     }
 
     pub fn freeTarget(t: [2]c_uint) void {
@@ -14181,7 +14210,8 @@ pub const Renderer = struct {
 
         litUniform(l.post, &post_on, rl.SHADER_UNIFORM_FLOAT);
         if (l.headlamps >= 0) rlgl.rlSetUniform(l.headlamps, &headlamps, rl.SHADER_UNIFORM_VEC4, headlamps.len);
-        litUniform(l.road_motion, &road_run, rl.SHADER_UNIFORM_VEC2);
+        const still = [2]f32{ 0, 0 };
+        litUniform(l.road_motion, if (!assets.mobile and groundpages.painting) &still else &road_run, rl.SHADER_UNIFORM_VEC2);
         litUniform(l.road_anchor, &road_anchor, rl.SHADER_UNIFORM_VEC4);
         litUniform(l.fog_color, if (battlesea.air(r.environment.id)) |c| c else if (hazy or photo.sky != null) &r.haze_color else &r.fog_color, rl.SHADER_UNIFORM_VEC3);
         litUniform(l.detail, &no_detail, rl.SHADER_UNIFORM_FLOAT);
@@ -18093,7 +18123,24 @@ fn leanShader(comptime defines: []const u8) ?rl.Shader {
     return if (sh.id == rlgl.rlGetShaderIdDefault()) null else sh;
 }
 
+var early: ?Post = null;
+var early_atlas: [2]c_uint = .{ 0, 0 };
+var atlas_late = false;
+
+pub fn reserveTargets() void {
+    if (!vram.wanted()) return;
+
+    var p: Post = .{};
+
+    p.reserve();
+    early = p;
+    early_atlas = Renderer.depthAtlas(atlas_w, dyn_res);
+    vram.fillRoom(rl.GetRenderWidth(), rl.GetRenderHeight());
+}
+
 pub const Post = struct {
+    late: bool = false,
+    settle_at: f64 = 0,
     focal_pixels: f32 = 0,
     destination: c_uint = 0,
     size: ?[2]c_int = null,
@@ -18157,10 +18204,74 @@ pub const Post = struct {
 
         if (sw == p.sw and sh == p.sh and scale == p.scale and p.samples == p.active_samples) {
             if (p.target_failed) return false;
-            if (p.scene_fbo != 0) return true;
+
+            if (p.scene_fbo != 0) {
+                if (p.settle_at != 0 and rl.GetTime() > p.settle_at) p.renew();
+
+                return p.scene_fbo != 0;
+            }
         }
 
         p.release();
+
+        p.late = true;
+
+        if (vram.wanted()) {
+            p.settle_at = rl.GetTime() + vram.settle_time;
+            vram.openRoom();
+        }
+
+        return p.build(sw, sh, scale);
+    }
+
+    pub fn secure(p: *Post) void {
+        if (!vram.wanted()) return;
+
+        if (p.scene_fbo == 0) return p.reserve();
+        if (!p.late) return;
+
+        vram.openRoom();
+        vram.settle(1);
+        p.renew();
+    }
+
+    fn reserve(p: *Post) void {
+        p.samples = 0;
+
+        if (!p.ensure(1)) return;
+
+        p.late = false;
+        p.settle_at = 0;
+    }
+
+    fn renew(p: *Post) void {
+        p.settle_at = 0;
+
+        if (!vram.wanted()) return;
+
+        vram.settle(0);
+
+        const before = vram.left();
+        var next = p.*;
+
+        next.scene_fbo = 0;
+        next.scene_color = 0;
+        next.scene_depth = 0;
+        next.ms_fbo = 0;
+        next.ms_color = 0;
+        next.ms_depth = 0;
+        next.blooms = @splat(.{});
+        next.contact = .{};
+
+        if (!next.build(p.sw, p.sh, p.scale)) return;
+
+        next.late = !vram.placed(before, p.w, p.h, 10);
+        p.release();
+        p.* = next;
+        vram.fillRoom(p.w, p.h);
+    }
+
+    fn build(p: *Post, sw: c_int, sh: c_int, scale: f32) bool {
         p.sw = sw;
         p.sh = sh;
         p.scale = scale;
@@ -18213,7 +18324,13 @@ pub const Post = struct {
             bh = @divTrunc(bh, 2);
         }
 
+        if (vram.wanted()) p.contact = p.contactSized() orelse .{};
+
         return true;
+    }
+
+    fn contactSized(p: *const Post) ?Target {
+        return contactTarget(@max(8, @divTrunc(p.w + 1, 2)), @max(8, @divTrunc(p.h + 1, 2)));
     }
 
     fn failTarget(p: *Post) bool {
@@ -18311,7 +18428,7 @@ pub const Post = struct {
 
     fn drawContact(p: *Post, f: Finish) bool {
         if (!strain.modest) return false;
-        if (p.contact.fbo == 0) p.contact = contactTarget(@max(8, @divTrunc(p.w + 1, 2)), @max(8, @divTrunc(p.h + 1, 2))) orelse return false;
+        if (p.contact.fbo == 0) p.contact = p.contactSized() orelse return false;
 
         begin(p.contact_sh, p.contact);
         sampler(p.contact_sh, "depthTex", p.scene_depth);

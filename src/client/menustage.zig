@@ -13,6 +13,7 @@ const theme = @import("theme.zig");
 const app = @import("main.zig");
 const settings = @import("settings.zig");
 const pack = @import("pack.zig");
+const vram = @import("vram.zig");
 const plate = @import("plate.zig");
 const ride = @import("ride.zig");
 const homeview = @import("homeview.zig");
@@ -90,7 +91,10 @@ pub fn preload() void {
 }
 
 pub fn finishArts(dir: []const u8) void {
+    defer vram.free();
+
     if (app.kept_arts == null) {
+        vram.hold();
         app.kept_arts = gunart.loadAll(dir);
 
         return;
@@ -102,6 +106,7 @@ pub fn finishArts(dir: []const u8) void {
         if (arts[i].body == null and !tried[i]) {
             if (gunart.tick) |t| t();
 
+            vram.hold();
             gunart.loadWeapon(dir, arts, i);
         }
     }
@@ -146,6 +151,8 @@ fn loadNext() bool {
     }
 
     if (!rig.nextLookReady()) return false;
+
+    if (rig.looksLeft()) vram.hold();
     if (rig.loadMoreLooks(char_path)) return true;
 
     var pending: usize = 0;
@@ -165,12 +172,19 @@ fn loadNext() bool {
 
         if (arts[i].body != null) continue;
 
+        vram.hold();
         gunart.loadWeapon(assets.dir(&gun_buf, "guns"), arts, i);
 
         return true;
     }
 
-    if (pending > 0 or gunart.optics_loaded) return false;
+    if (pending > 0) return false;
+
+    if (gunart.optics_loaded) {
+        vram.free();
+
+        return false;
+    }
 
     if (!asked_optics) {
         asked_optics = true;
