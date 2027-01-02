@@ -680,7 +680,7 @@ fn ground(x: f32, z: f32) api.Rgb {
     const treeline = t.smooth(10, 28, h + (p1 - 0.5) * 25) * rim;
     const scree = t.smooth(0.28, 0.66, p2 + n.x * 0.15);
     const ledge = 0.35 + 0.65 * t.smooth(0.1, 0.3, slope);
-    const mount = t.smooth(def.play - 3, def.play + 3, api.arenaEdge(x, z));
+    const mount = t.smooth(def.play - 20, def.play - 9, api.arenaEdge(x, z));
     const bare = @max(face, treeline * (0.48 + scree * 0.52) * ledge) * (1 - mount);
 
     if (bare > 0) {
