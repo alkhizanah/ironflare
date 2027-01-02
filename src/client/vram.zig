@@ -1,7 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
 const assets = @import("assets.zig");
-const settings = @import("settings.zig");
 const skygl = @import("skygl.zig");
 
 extern fn glGetError() callconv(.c) c_uint;
@@ -45,7 +44,7 @@ fn radeon() bool {
 }
 
 pub fn wanted() bool {
-    if (assets.mobile or settings.map_detail >= settings.max_map_detail) return false;
+    if (assets.mobile) return false;
     if (dedicated_kb == null) dedicated_kb = if (radeon()) read(dedicated) else 0;
 
     return dedicated_kb.? > 0 and dedicated_kb.? <= most_dedicated;

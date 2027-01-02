@@ -1799,11 +1799,15 @@ fn settledTarget(slot: *?rl.RenderTexture2D, old: rl.RenderTexture2D) rl.RenderT
     return rt;
 }
 
+fn wantedSamples() c_int {
+    return if (settings.msaa and !(race.active and settings.preset == .high)) 2 else 0;
+}
+
 fn reserveMemory() void {
     if (!vram.wanted()) return;
 
     scene_targets[0] = loadTarget(rl.GetRenderWidth(), rl.GetRenderHeight());
-    gfx.reserveTargets();
+    gfx.reserveTargets(wantedSamples());
 }
 
 fn secureMemory(carried: *?gfx.Renderer) void {
@@ -1811,7 +1815,7 @@ fn secureMemory(carried: *?gfx.Renderer) void {
 
     if (!vram.wanted()) return;
 
-    if (carried.*) |*r| r.secure() else if (kept_renderer) |*r| r.secure();
+    if (carried.*) |*r| r.secure(wantedSamples()) else if (kept_renderer) |*r| r.secure(wantedSamples());
 
     const late = scene_targets[0] orelse return;
 
@@ -2234,7 +2238,10 @@ fn session(ui_dir: []const u8) bool {
         show_loading = true;
     }
 
-    if (!assets.mobile) secureMemory(&carried);
+    if (!assets.mobile) {
+        secureMemory(&carried);
+        @import("groundpages.zig").trim();
+    }
 
     gunart.tick = &loadTick;
     vehicleart.tick = &loadTick;
@@ -2531,7 +2538,11 @@ fn session(ui_dir: []const u8) bool {
     const char_path = assets.file(&char_buf, "characters/soldier.glb");
     loadStep("Loading soldiers", 0.8);
 
+    if (kept_rig == null or kept_rig.?.looksLeft()) vram.hold();
+
     if (kept_rig == null) kept_rig = soldier.Rig.load(char_path) else kept_rig.?.finishLooks(char_path);
+
+    vram.free();
 
     const robot_lineup = if (std.c.getenv("DF_LINEUP")) |line| line[0] != 0 and !parading() else false;
 

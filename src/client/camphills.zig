@@ -14,13 +14,13 @@ const smooth = shared.terrain.smooth;
 const Ridge = struct { away: f32, deep: f32, low: f32, tall: f32, seed: f32, veil: f32, turns: f32, columns: usize, rows: usize, canopy: f32 };
 
 pub const ridges = [_]Ridge{
-    .{ .away = 138, .deep = 62, .low = 36, .tall = 58, .seed = 3, .veil = 0.10, .turns = 1.7, .columns = 88, .rows = 26, .canopy = 1.5 },
-    .{ .away = 262, .deep = 100, .low = 74, .tall = 88, .seed = 17, .veil = 0.22, .turns = 2.1, .columns = 72, .rows = 18, .canopy = 2.6 },
+    .{ .away = 138, .deep = 62, .low = 36, .tall = 58, .seed = 3, .veil = 0.02, .turns = 1.7, .columns = 88, .rows = 26, .canopy = 1.5 },
+    .{ .away = 262, .deep = 100, .low = 74, .tall = 88, .seed = 17, .veil = 0.10, .turns = 2.1, .columns = 72, .rows = 18, .canopy = 2.6 },
     .{ .away = 470, .deep = 170, .low = 120, .tall = 165, .seed = 41, .veil = 0.26, .turns = 2.6, .columns = 56, .rows = 14, .canopy = 3.6 },
 };
 
 const sectors = 8;
-const air = [3]f32{ 0.97, 1.03, 1.17 };
+const air = [3]f32{ 0.97, 1.01, 1.13 };
 
 const Sector = struct { mesh: rl.Mesh, centre: Vec3, radius: f32 };
 
@@ -80,9 +80,9 @@ fn canopied(r: Ridge, a: f32, t: f32) Vec3 {
 fn paint(r: Ridge, p: Vec3) [3]f32 {
     const patch = fbm(p.x * 0.05 + r.seed, p.z * 0.05 + p.y * 0.03);
     const speck = fbm(p.x * 0.42 / r.canopy * 1.5 + 5, p.z * 0.42 / r.canopy * 1.5 + p.y * 0.2);
-    const fir = blend(.{ 36, 56, 32 }, .{ 78, 100, 44 }, smooth(0.40, 0.62, patch));
+    const fir = blend(.{ 20, 32, 21 }, .{ 36, 48, 26 }, smooth(0.40, 0.62, patch));
 
-    return blend(blend(fir, .{ 14, 26, 18 }, 0.8), fir, smooth(0.32, 0.60, speck));
+    return blend(blend(fir, .{ 13, 22, 18 }, 0.8), fir, smooth(0.32, 0.60, speck));
 }
 
 fn build(r: Ridge, sector: usize, sun: Vec3, haze: [3]f32, glow: f32) ?Sector {
@@ -121,7 +121,7 @@ fn build(r: Ridge, sector: usize, sun: Vec3, haze: [3]f32, glow: f32) ?Sector {
 
             if (normal.y < 0) normal = normal.scale(-1);
 
-            const lit = (0.42 + 1.05 * @max(0, normal.dot(sun))) * glow;
+            const lit = (0.52 + 0.74 * @max(0, normal.dot(sun))) * glow;
             const veil = @min(0.92, r.veil * (1.75 - 0.95 * smooth(0.1, 0.85, t)));
 
             normal = square;

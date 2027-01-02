@@ -37,7 +37,7 @@ pub fn pinery(x: f32, z: f32) bool {
 pub const Plant = struct { file: []const u8, x: f32, y: f32, z: f32, yaw: f32, scale: f32 };
 
 fn roomy(x: f32, z: f32, scale: f32) bool {
-    if (1 - terrain.normal(x, z).y > 0.56) return false;
+    if (1 - terrain.normal(x, z).y > 0.70) return false;
 
     const h = terrain.height(x, z);
 
@@ -72,7 +72,7 @@ pub fn settle(x: f32, z: f32, scale: f32) ?[2]f32 {
 }
 
 fn cliff(x: f32, z: f32, scale: f32) bool {
-    if (terrain.normal(x, z).y < 0.45) return true;
+    if (terrain.normal(x, z).y < 0.30) return true;
 
     const h = terrain.height(x, z);
     const r = 1.7 * scale;
@@ -100,6 +100,7 @@ pub fn gather(gpa: std.mem.Allocator) []Plant {
     }
 
     g.list.items.len = kept;
+    g.young();
     g.hills();
 
     return g.list.toOwnedSlice(gpa) catch &.{};
@@ -195,7 +196,7 @@ const Grower = struct {
     }
 
     fn belt(g: *Grower) void {
-        const step: f32 = 2.9;
+        const step: f32 = 2.8;
         var z: f32 = -half + 2;
 
         while (z < half - 2) : (z += step) {
@@ -214,15 +215,15 @@ const Grower = struct {
                 const steep = 1 - terrain.normal(px, pz).y;
                 const h = terrain.height(px, pz);
 
-                if (h < water + 0.7 or steep > 0.60) continue;
+                if (h < water + 0.7 or steep > 0.74) continue;
 
                 const foot = smooth(46, 9, h);
                 const thick = smooth(0.30, 0.56, fbm(px * 0.045 + 31, pz * 0.045 - 12));
-                const chance = (0.26 + 0.90 * foot) * (0.66 + 0.65 * thick) * (1 - 0.25 * smooth(0.36, 0.58, steep));
+                const chance = (0.50 + 0.66 * foot) * (0.74 + 0.50 * thick);
 
                 const glade = smooth(0.36, 0.52, fbm(px * 0.07 - 40, pz * 0.07 + 27));
 
-                if (luck > chance * (0.34 + 0.66 * glade) or !clear(px, pz, 1.0)) continue;
+                if (luck > chance * (0.58 + 0.42 * glade) or !clear(px, pz, 1.0)) continue;
 
                 const front = 1 - smooth(play + 3, play + 11, edge);
                 const stand = fbm(px * 0.036 - 8, pz * 0.036 + 21);
@@ -274,8 +275,44 @@ const Grower = struct {
         }
     }
 
+    fn young(g: *Grower) void {
+        const grown = g.list.items.len;
+        const step: f32 = 1.9;
+        var z: f32 = -half + 2;
+
+        while (z < half - 2) : (z += step) {
+            var x: f32 = -half + 2;
+
+            next: while (x < half - 2) : (x += step) {
+                const px = x + g.range(0, step * 0.9);
+                const pz = z + g.range(0, step * 0.9);
+                const luck = g.roll();
+                const big = g.roll();
+                const pick = g.roll();
+                const edge = @max(@abs(px), @abs(pz));
+
+                if (edge < play - 1.5 or edge > half - 2) continue;
+
+                const h = terrain.height(px, pz);
+                const steep = 1 - terrain.normal(px, pz).y;
+                const drift = smooth(0.34, 0.60, fbm(px * 0.11 + 17, pz * 0.11 - 9));
+
+                if (h < water + 0.9 or steep > 0.82 or luck > 0.30 + 0.50 * drift or !clear(px, pz, 0.6)) continue;
+
+                for (g.list.items[0..grown]) |other| {
+                    const dx = other.x - px;
+                    const dz = other.z - pz;
+
+                    if (dx * dx + dz * dz < 1.3) continue :next;
+                }
+
+                g.plant(if (pick < 0.7) "camp/fir" else "camp/pine", px, pz, (0.30 + 0.34 * big * big) * (0.55 + 0.45 * smooth(play - 1.5, play + 3, edge)), 0.5);
+            }
+        }
+    }
+
     fn hills(g: *Grower) void {
-        for (hillside.ridges[0..2], [_]usize{ 1230, 810 }, 0..) |r, wanted, k| {
+        for (hillside.ridges[0..2], [_]usize{ 1900, 1250 }, 0..) |r, wanted, k| {
             for (0..wanted) |_| {
                 const a = g.range(0, std.math.tau);
                 const t = 0.30 + 0.70 * @sqrt(g.roll());

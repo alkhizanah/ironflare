@@ -499,15 +499,15 @@ fn height(x: f32, z: f32) f32 {
     const m = t.smooth(def.play - 14, def.half - 6, e);
     const ridged = 1 - @abs(2 * t.fbm(x * 0.012 + 9, z * 0.012 + 2) - 1);
     const foothill = m * m * (16 + 24 * ridged + 6 * n2);
-    const rim = t.smooth(def.play - 2, def.play + 12, api.arenaEdge(x, z));
+    const rim = t.smooth(def.play - 2, def.play + 16, api.arenaEdge(x, z));
 
     h += foothill;
     if (rim > 0) {
         const spur = ridged * ridged;
         const fold = 1 - @abs(2 * t.fbm(x * 0.034 - 6, z * 0.034 + 13) - 1);
-        const shaped = m * (10 + 20 * spur * m + 15 * (fold - 0.5) + 4 * n2);
+        const shaped = m * (7 + 12 * spur * m + 5 * (fold - 0.5) + 3 * n2);
 
-        h += (shaped - foothill) * rim;
+        h += (shaped * (0.62 + 0.38 * t.smooth(4, 22, lakeDist(x, z))) - foothill) * rim;
     }
 
     for ([_][5]f32{ .{ 62, -5, 4.3, 8, 13 }, .{ -26, 66, 0.6, 6.2, 8.2 } }) |lot| {

@@ -299,6 +299,10 @@ fn suit(detail: i32) void {
     half = @divExact(want, 2);
 }
 
+pub fn trim() void {
+    if (!wanted()) release();
+}
+
 pub fn update(r: *gfx.Renderer, eye: Vec3, budget: usize) void {
     if (!wanted() or !r.canPage()) {
         usable = false;

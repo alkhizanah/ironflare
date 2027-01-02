@@ -6276,11 +6276,11 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#endif
     \\#if defined(TALL_ROCK) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\float mountain() {
-    \\    return smoothstep(3.5, 8.0, worldPos.y) * smoothstep(74.0, 79.0, max(abs(worldPos.x), abs(worldPos.z)));
+    \\    return smoothstep(2.0, 5.0, worldPos.y) * smoothstep(73.5, 76.5, max(abs(worldPos.x), abs(worldPos.z)));
     \\}
     \\vec3 woodland(vec3 turf, vec3 baked, vec3 face, float dist) {
     \\    float high = mountain();
-    \\    float wild = max(high, 1.0 - smoothstep(0.80, 0.93, face.y));
+    \\    float wild = max(high, 0.5 * (1.0 - smoothstep(0.58, 0.78, face.y)));
     \\    float broad = swell(worldPos.xz * 0.043).x;
     \\    float patchy = swell(worldPos.xz * 0.23 + 4.0).x;
     \\    highp vec2 lie = worldPos.xz - worldPos.y * 0.8 * (abs(face.x) > abs(face.z) ? vec2(sign(face.x), 0.0) : vec2(0.0, sign(face.z))) * step(face.y, 0.86);
@@ -6291,13 +6291,14 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    vec3 hour = mix(mix(vec3(1.0), vec3(0.60, 0.64, 0.70), clamp(RAIN_AMOUNT, 0.0, 1.0)), vec3(0.32, 0.42, 0.66), moonlit);
     \\    vec3 bed = texture(terrainLib, vec3(mat2(0.87, 0.49, -0.49, 0.87) * lie * 0.21, terrainPick.x)).rgb * terrainInvMean[int(terrainPick.x * 0.5)].rgb;
     \\    float clump = smoothstep(0.36, 0.62, patchy * 0.25 + speck * 0.75);
-    \\    vec3 fern = mix(vec3(0.070, 0.112, 0.038), vec3(0.200, 0.262, 0.080), smoothstep(0.32, 0.68, broad * 0.6 + patchy * 0.4));
-    \\    fern *= clamp(1.0 - dot(shrub.yz * 0.5 + leaf.yz * 0.3 * (1.0 - smoothstep(20.0, 90.0, dist)), sunDir.xz), 0.62, 1.38);
-    \\    fern *= mix(0.46, 1.16, clump) * clamp(1.0 + dot(bed - 1.0, vec3(0.3, 0.55, 0.15)), 0.6, 1.4);
+    \\    vec3 fern = mix(vec3(0.046, 0.066, 0.034), vec3(0.096, 0.126, 0.058), smoothstep(0.32, 0.68, broad * 0.6 + patchy * 0.4));
+    \\    fern = mix(fern, vec3(0.082, 0.070, 0.050), 0.45 * smoothstep(0.50, 0.70, shrub.x));
+    \\    fern *= clamp(1.0 - dot(shrub.yz * 0.5 + leaf.yz * 0.3 * (1.0 - smoothstep(20.0, 90.0, dist)), sunDir.xz), 0.76, 1.22);
+    \\    fern *= mix(0.72, 1.08, clump) * clamp(1.0 + dot(bed - 1.0, vec3(0.3, 0.55, 0.15)), 0.6, 1.4);
     \\    float lum = clamp(dot(baked, vec3(0.3, 0.59, 0.11)) / 0.17, 0.72, 1.25);
-    \\    if (dist < 45.0) {
-    \\        vec3 near = texture(terrainLib, vec3(lie.yx * 0.83, terrainPick.x)).rgb * terrainInvMean[int(terrainPick.x * 0.5)].rgb;
-    \\        fern *= mix(1.0, clamp(dot(near, vec3(0.3, 0.55, 0.15)) * 1.6 - 0.6, 0.35, 1.9), 1.0 - smoothstep(18.0, 45.0, dist));
+    \\    if (dist < 80.0) {
+    \\        vec3 near = texture(terrainLib, vec3(lie.yx * 0.57, terrainPick.x)).rgb * terrainInvMean[int(terrainPick.x * 0.5)].rgb;
+    \\        fern *= mix(1.0, clamp(dot(near, vec3(0.3, 0.55, 0.15)) * 1.6 - 0.6, 0.35, 1.9), 1.0 - smoothstep(40.0, 80.0, dist));
     \\    }
     \\    float warm = smoothstep(0.80, 1.12, baked.r / max(baked.g, 0.01));
     \\    fern *= mix(vec3(1.0), vec3(1.20, 0.86, 0.66), warm);
@@ -8904,6 +8905,9 @@ const flora_fs_start =
     \\#else
     \\    vec4 texel = texture(texture0, uv, -0.6);
     \\#endif
+    \\#ifdef FLORA_LAID
+    \\    const float leafCover = 1.0;
+    \\#else
     \\#ifdef FLORA_CARD
     \\    float small = 0.35;
     \\#else
@@ -8921,6 +8925,7 @@ const flora_fs_start =
     \\        finalColor = vec4(0.0, 0.0, 0.0, leafCover);
     \\        return;
     \\    }
+    \\#endif
     \\#endif
     \\
 ;
@@ -13310,8 +13315,8 @@ pub const Renderer = struct {
         return .{ fbo, tex };
     }
 
-    pub fn secure(r: *Renderer) void {
-        r.fx.secure();
+    pub fn secure(r: *Renderer, samples: c_int) void {
+        r.fx.secure(samples);
 
         if (!atlas_late or r.dyn_targets[0][0] == 0 or !vram.wanted()) return;
 
@@ -14651,7 +14656,7 @@ pub const Renderer = struct {
             fit.tried = true;
 
             var buf: [1024]u8 = undefined;
-            const defines = std.fmt.bufPrint(&buf, "{s}#define FLORA_PASS {s}\n", .{ r.prop_kind_defines[0..length], if (lay) "1.0" else "0.0" }) catch return null;
+            const defines = std.fmt.bufPrint(&buf, "{s}#define FLORA_PASS {s}\n{s}", .{ r.prop_kind_defines[0..length], if (lay) "1.0" else "0.0", if (lay or slot == 2) "" else "#define FLORA_LAID\n" }) catch return null;
             const sh = switch (slot) {
                 0 => mapShader(flora_vs, flora_leaf_fs, defines),
                 1 => mapShader(flora_card_vs, flora_card_fs, defines),
@@ -18269,12 +18274,12 @@ var early: ?Post = null;
 var early_atlas: [2]c_uint = .{ 0, 0 };
 var atlas_late = false;
 
-pub fn reserveTargets() void {
+pub fn reserveTargets(samples: c_int) void {
     if (!vram.wanted()) return;
 
     var p: Post = .{};
 
-    p.reserve();
+    p.reserve(samples);
     early = p;
     early_atlas = Renderer.depthAtlas(atlas_w, dyn_res);
     vram.fillRoom(rl.GetRenderWidth(), rl.GetRenderHeight());
@@ -18344,8 +18349,9 @@ pub const Post = struct {
             p.loaded = true;
         }
 
-        if (sw == p.sw and sh == p.sh and scale == p.scale and p.samples == p.active_samples) {
+        if (sw == p.sw and sh == p.sh and scale == p.scale and (p.samples == p.active_samples or p.scene_fbo != 0)) {
             if (p.target_failed) return false;
+            if (p.samples != p.active_samples) p.resample();
 
             if (p.scene_fbo != 0) {
                 if (p.settle_at != 0 and rl.GetTime() > p.settle_at) p.renew();
@@ -18366,10 +18372,21 @@ pub const Post = struct {
         return p.build(sw, sh, scale);
     }
 
-    pub fn secure(p: *Post) void {
+    fn resample(p: *Post) void {
+        p.dropMultisample();
+        p.active_samples = p.samples;
+
+        if (p.samples > 1) p.loadMultisample();
+    }
+
+    pub fn secure(p: *Post, samples: c_int) void {
         if (!vram.wanted()) return;
 
-        if (p.scene_fbo == 0) return p.reserve();
+        if (p.scene_fbo == 0) return p.reserve(samples);
+
+        p.samples = samples;
+
+        if (p.samples != p.active_samples) p.resample();
         if (!p.late) return;
 
         vram.openRoom();
@@ -18377,8 +18394,8 @@ pub const Post = struct {
         p.renew();
     }
 
-    fn reserve(p: *Post) void {
-        p.samples = 0;
+    fn reserve(p: *Post, samples: c_int) void {
+        p.samples = samples;
 
         if (!p.ensure(1)) return;
 
@@ -18569,7 +18586,7 @@ pub const Post = struct {
     }
 
     fn drawContact(p: *Post, f: Finish) bool {
-        if (!strain.modest) return false;
+        if (assets.mobile) return false;
         if (p.contact.fbo == 0) p.contact = p.contactSized() orelse return false;
 
         begin(p.contact_sh, p.contact);
@@ -18662,7 +18679,7 @@ pub const Post = struct {
         }
 
         speed_blur = 0;
-        float(p.comp_sh, "modest", if (strain.modest) 1 else 0);
+        float(p.comp_sh, "modest", if (assets.mobile) 0 else 1);
         quad();
 
         done();

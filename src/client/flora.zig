@@ -1742,7 +1742,7 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
 
                 if (gap > reach or !gfx.sphereVisible(middle, s.radius * scale)) continue;
 
-                const distant: f32 = if (camp and @max(@abs(tree.m[12]), @abs(tree.m[14])) > 78) 0.5 else 1;
+                const distant: f32 = if (camp and @max(@abs(tree.m[12]), @abs(tree.m[14])) > 76) 0.36 else 1;
                 const want = pick(gap - 0.5 * s.radius * scale, std.math.clamp(s.radius * scale / 8.6, 0.3, 1.25) * settings.view_dist * lean * distant, zoom);
                 const near = binOf(tree, want.level);
                 const tiny = 1 - smooth(gap * 0.0022 / zoom, gap * 0.0034 / zoom, s.radius * scale);
