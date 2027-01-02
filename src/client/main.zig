@@ -1734,7 +1734,7 @@ fn bufferNativeScene() bool {
 }
 
 fn finished(game: *const game_mod.Game, post: bool) bool {
-    return !assets.mobile and post and settings.surface_detail and
+    return !assets.mobile and post and
         shared.terrain.current != .prism and !fpvcam.wanted() and !dronereplay.split() and
         !hud.scopeFilled(game);
 }
@@ -3650,11 +3650,15 @@ fn session(ui_dir: []const u8) bool {
 
         renderer.post = finished(&game, pristine.post) and (sceneScale() >= 0.99 or target == null or raced);
         renderer.fx.size = if (raced) .{ target.?.texture.width, target.?.texture.height } else null;
-        renderer.ssao = renderer.post and pristine.ssao;
+        const basic = !settings.surface_detail;
+
+        renderer.ssao = renderer.post and pristine.ssao and !basic;
+        renderer.bloom = pristine.bloom and !basic;
+        renderer.fx.basic = basic;
         renderer.fx.destination = if (target) |rt| rt.id else 0;
         strain.sampled = settings.msaa and !(nitroview.racing and settings.preset == .high) and std.c.getenv("DF_NOMSAA") == null;
         const two_samples = !assets.mobile and renderer.post;
-        renderer.fxaa = renderer.post and (!strain.sampled or two_samples);
+        renderer.fxaa = renderer.post and !basic and (!strain.sampled or two_samples);
         renderer.fx.samples = if (!strain.sampled) 0 else if (two_samples) 2 else 4;
         strain.widened = !assets.mobile and renderer.fx.samples < 4;
 

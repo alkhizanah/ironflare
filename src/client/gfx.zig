@@ -187,6 +187,7 @@ fn mapGain(map: shared.terrain.Map) f32 {
         .alpine => 1.2,
         .forest, .construction, .japan => 1.14,
         .forest_race => 1.07,
+        .neon_race => 1.55,
         else => 1,
     };
 }
@@ -713,7 +714,7 @@ fn neonNight(comptime from: Environment.Id, comptime label: [:0]const u8, compti
 }
 
 const skyline_dusk = blk: {
-    var p = neonNight(.moonlight, "Harbour Lights", 0.95, .{ 0.009, 0.017, 0.054 }, .{ 0.157, 0.166, 0.311 }, .{ 0.70, 0.75, 0.95 });
+    var p = neonNight(.moonlight, "Harbour Lights", 0.95, .{ 0.034, 0.048, 0.120 }, .{ 0.300, 0.270, 0.430 }, .{ 0.88, 0.91, 1.05 });
     p.fill = .{ 0.81, 0.85, 0.94 };
     p.ambient = 0.58;
     p.night = 0.84;
@@ -5059,6 +5060,7 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\        streetShine = mix(streetShine, min(streetShine, streetLit * asphaltReflectionCap), matteAsphalt);
     \\        vec3 street = finish(streetLit + streetShine, 0.85) + interior;
     \\        street = mix(street, vec3(dot(street, vec3(0.3, 0.59, 0.11))), roadGrey) + roadGlow;
+    \\        street += (0.05 + base) * vec3(0.30, 0.33, 0.43) * (1.0 - smoothstep(0.02, 0.24, dot(street, vec3(0.3, 0.59, 0.11)))) * (1.0 - 0.7 * roadHood);
     \\#if !defined(GL_ES) && !defined(TERRAIN_BAKE)
     \\        streetAo *= 1.0 - 0.9 * roadHood;
     \\#endif
@@ -5745,6 +5747,9 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\#endif
     \\    return;
     \\#endif
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
+    \\    col += (0.04 + base) * vec3(0.23, 0.25, 0.35) * (1.0 - smoothstep(0.02, 0.28, dot(col, vec3(0.3, 0.59, 0.11))));
+    \\#endif
     \\#ifdef FXSW
     \\    if ((fxBits & 4) == 0) col = airFog(col, dist);
     \\#else
@@ -6019,6 +6024,9 @@ const lit_fs_road_baked = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID
     \\    highp vec2 bakedUv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    vec4 illumination = texture(groundLit, vec2(bakedUv.x, 1.0 - bakedUv.y));
     \\    vec3 light = illumination.rgb * 3.0;
+    \\#ifdef NEON_ROAD
+    \\    light = sqrt(light * light + vec3(0.33, 0.37, 0.50) * vec3(0.33, 0.37, 0.50));
+    \\#endif
     \\    light = mix(light, vec3(dot(light, vec3(0.3, 0.59, 0.11))), roadGrey);
     \\    // A moving caster blocks direct sun. Keep the sky contribution and
     \\    // avoid darkening a patch already in static shade a second time.
@@ -7940,7 +7948,10 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    col = mix(col, mix(col, dot(col, vec3(0.3, 0.59, 0.11)) * vec3(0.74, 0.88, 1.06), 0.62) * 0.86, moonlit);
     \\#endif
     \\#if defined(WEAK_CARD) && !defined(GL_ES) && !defined(TERRAIN_BAKE)
-    \\    col *= mix(vec3(1.0), vec3(0.895, 0.915, 0.98), smoothstep(0.02, 0.10, (col.g - max(col.r * 0.95, col.b * 1.15)) / max(col.g, 0.01)));
+    \\    col *= mix(vec3(1.0), vec3(0.955, 0.945, 0.985), smoothstep(0.02, 0.10, (col.g - max(col.r * 0.95, col.b * 1.15)) / max(col.g, 0.01)));
+    \\#endif
+    \\#if defined(TREELINE) && !defined(GL_ES) && defined(WEAK_CARD) && !defined(TERRAIN_BAKE)
+    \\    col *= mix(vec3(1.0), vec3(0.74, 0.92, 0.83), smoothstep(0.02, 0.14, 1.0 - n.y) * smoothstep(0.0, 0.05, col.r - col.b) * (1.0 - smoothstep(140.0, 260.0, dist)));
     \\#endif
     \\#if (defined(TREELINE) || defined(TALL_ROCK)) && !defined(GL_ES) && defined(WEAK_CARD)
     \\    float moonlit = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
@@ -17732,7 +17743,9 @@ fn linkShader(v_in: [:0]const u8, f_in: [:0]const u8, defines: []const u8) rl.Sh
     const f: [:0]const u8 = testTurf(f_in) orelse f_in;
     const at = std.mem.indexOf(u8, f, library_marker);
     const stored = std.mem.indexOf(u8, defines, "#define GROUND_CACHED") != null or std.mem.indexOf(u8, defines, "#define GROUND_PAGE") != null;
-    const plain = if (strain.plain and !stored and std.mem.indexOf(u8, defines, "#define WATER_PLACE") == null and std.mem.indexOf(u8, f, "WEAK_CARD") != null) (if (std.mem.indexOf(u8, defines, "#define STRATA") != null) "#define PLAIN_SURFACE\n" else "#define WEAK_CARD\n") else "";
+    const foliage = std.mem.indexOf(u8, f[0..@min(f.len, 400)], "#define LIT_LEAF") != null;
+    const soft = strain.modest or (strain.plain and foliage and !assets.mobile);
+    const plain = if (strain.plain and !stored and !(foliage and !assets.mobile) and std.mem.indexOf(u8, defines, "#define WATER_PLACE") == null and std.mem.indexOf(u8, f, "WEAK_CARD") != null) (if (std.mem.indexOf(u8, defines, "#define STRATA") != null) "#define PLAIN_SURFACE\n" else "#define WEAK_CARD\n") else "";
     if (at == null and defines.len == 0 and plain.len == 0) {
         if (!assets.mobile and surfaceaudit.enabled and std.mem.indexOf(u8, f, "#define FLORA_BLADE") != null) {
             const measured = surfaceaudit.bladeShader(f) catch return loadProgram(v_in, f);
@@ -17744,9 +17757,9 @@ fn linkShader(v_in: [:0]const u8, f_in: [:0]const u8, defines: []const u8) rl.Sh
     const cut = (std.mem.indexOfScalar(u8, f, '\n') orelse return std.mem.zeroes(rl.Shader)) + 1;
     const end = at orelse f.len;
     const tail = if (at) |offset| f[offset + library_marker.len ..] else "";
-    const leafy = strain.modest and at != null and std.mem.indexOf(u8, f[0..@min(f.len, 400)], "#define LIT_LEAF") != null and std.mem.indexOf(u8, f[0..@min(f.len, 400)], "#define FLORA") == null and std.mem.indexOf(u8, v_in, "#ifdef LEAF_VERTEX") != null;
+    const leafy = soft and at != null and foliage and std.mem.indexOf(u8, f[0..@min(f.len, 400)], "#define FLORA") == null and std.mem.indexOf(u8, v_in, "#ifdef LEAF_VERTEX") != null;
     const spare = if ((strain.plain or settings.map_detail < settings.max_map_detail) and stored and !assets.mobile) "#define LOW_GROUND\n" else "";
-    const modest = if (leafy) "#define MODEST\n#define LEAF_VERTEX\n" else if ((strain.modest or (strain.plain and stored)) and at != null) "#define MODEST\n" else "";
+    const modest = if (leafy) "#define MODEST\n#define LEAF_VERTEX\n" else if ((soft or (strain.plain and stored)) and at != null) "#define MODEST\n" else "";
     const first = (std.mem.indexOfScalar(u8, v_in, '\n') orelse 0) + 1;
     const raised = if (leafy) std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ v_in[0..first], "#define LEAF_VERTEX\n", v_in[first..] }, 0) catch return std.mem.zeroes(rl.Shader) else null;
     defer if (raised) |text| std.heap.c_allocator.free(text);
@@ -18251,6 +18264,26 @@ const composite_fs =
     \\}
 ;
 
+const tone_fs =
+    \\#version 330
+    \\in vec2 uv;
+    \\out vec4 finalColor;
+    \\uniform sampler2D texture0;
+    \\uniform vec3 waterTint;
+    \\void main() {
+    \\    vec3 c = clamp(texture(texture0, uv).rgb, 0.0, 1.0);
+    \\    vec3 lin = c * c * (0.541598 + c * (1.071995 + c * ((-1.027366) + c * 0.416554)));
+    \\    float value = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+    \\    float mid = smoothstep(0.024, 0.36, value);
+    \\    vec3 balance = mix(vec3(0.89, 0.96, 1.08), vec3(1.045, 1.007, 0.954), mid);
+    \\    lin *= mix(balance, vec3(1.0), smoothstep(0.42, 0.92, value));
+    \\    lin *= 0.89 + 0.28 * mid - 0.21 * smoothstep(0.34, 0.96, value);
+    \\    c = pow(max(lin * waterTint, vec3(0.0)), vec3(1.0 / 2.2));
+    \\    c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    \\    finalColor = vec4(c, 1.0);
+    \\}
+;
+
 const Target = struct {
     fbo: c_uint = 0,
     tex: c_uint = 0,
@@ -18326,6 +18359,8 @@ pub const Post = struct {
     down_sh: rl.Shader = undefined,
     up_sh: rl.Shader = undefined,
     comp_sh: rl.Shader = undefined,
+    tone_sh: rl.Shader = undefined,
+    basic: bool = false,
     full_sh: rl.Shader = undefined,
     plain_sh: rl.Shader = undefined,
     lean_sh: ?rl.Shader = null,
@@ -18343,6 +18378,7 @@ pub const Post = struct {
             p.up_sh = shader(post_vs, up_fs);
             p.full_sh = shader(post_vs, "#version 330\n" ++ composite_fs);
             p.plain_sh = shader(post_vs, "#version 330\n#define PLAIN\n" ++ composite_fs);
+            p.tone_sh = shader(post_vs, tone_fs);
             p.comp_sh = p.plain_sh;
 
             if (!assets.mobile) {
@@ -18650,7 +18686,7 @@ pub const Post = struct {
         const spare = halved and f.fxaa and gun_albedo < 2 and p.packed_hdr and @import("settings.zig").map_detail < @import("settings.zig").max_map_detail;
         const streaming = @abs(p.motion_axis[2]) > 0.01;
 
-        p.comp_sh = if (spare and !moving and p.lean_sh != null) p.lean_sh.? else if (spare and moving and streaming and p.swift_sh != null) p.swift_sh.? else if (wet_road or moving or gun_albedo >= 2 or (f.ao > 0 and !halved)) p.full_sh else p.plain_sh;
+        p.comp_sh = if (p.basic) p.tone_sh else if (spare and !moving and p.lean_sh != null) p.lean_sh.? else if (spare and moving and streaming and p.swift_sh != null) p.swift_sh.? else if (wet_road or moving or gun_albedo >= 2 or (f.ao > 0 and !halved)) p.full_sh else p.plain_sh;
 
         begin(p.comp_sh, .{ .fbo = p.destination, .w = p.sw, .h = p.sh });
         float(p.comp_sh, "smoothing", if (f.fxaa) 1 else 0);
