@@ -1648,6 +1648,8 @@ extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int
 var shot_list: usize = 0;
 
 fn nextShot() bool {
+    if (builtin.os.tag == .windows) return false;
+
     const spec = std.mem.sliceTo(std.c.getenv("DF_SHOTS") orelse return false, 0);
     var it = std.mem.tokenizeAny(u8, spec[@min(shot_list, spec.len)..], "; ");
     const cam = it.next() orelse return false;
