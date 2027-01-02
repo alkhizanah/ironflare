@@ -14,6 +14,7 @@ const identity = @import("mesh.zig").identity;
 const dense = @import("isledense.zig");
 const strain = @import("strain.zig");
 const settings = @import("settings.zig");
+const models = @import("models.zig");
 
 pub const cell: f32 = 48;
 const across = 48;
@@ -292,9 +293,10 @@ pub fn soaked(color: [3]f32) [3]f32 {
     if (!shared.maps.desert.rain) return color;
 
     const pale = shared.terrain.smooth(120, 230, (color[0] + color[1] + color[2]) / 3);
-    const k = 1 - 0.5 * pale;
+    const k = 0.84 - 0.36 * pale;
+    const grey = (color[0] * 0.3 + color[1] * 0.59 + color[2] * 0.11) * 0.25;
 
-    return .{ color[0] * k, color[1] * k, color[2] * k };
+    return .{ (color[0] * 0.75 + grey) * k, (color[1] * 0.75 + grey) * k, (color[2] * 0.75 + grey) * k };
 }
 
 pub fn weathered(c: Vec3, p: Part) [3]f32 {
@@ -326,6 +328,21 @@ pub fn glazed(c: Vec3, n: Vec3, p: Part) [3]f32 {
 
     for (rooms) |m| {
         if (within(c.add(n.scale(0.2)), m.min, m.max, 0.16)) return .{ 3.6, 4.0, 4.2 };
+    }
+
+    if (coastal() and shared.maps.forest_race.night) return .{ 0.40 + 0.46 * sky, 0.40 + 0.50 * sky, 0.40 + 0.54 * sky };
+
+    if (coastal() and models.dull_sky) {
+        const room = 0.62 + 0.4 * luck;
+
+        return .{ room + 0.78 * sky, room + 0.80 * sky, room + 0.82 * sky };
+    }
+
+    if (coastal() and shared.maps.desert.rain) {
+        const room = 0.46 + 0.4 * luck;
+        const drip = (0.10 + side * 0.5) * (1 - rise);
+
+        return .{ room + 0.50 * sky + drip, room + 0.46 * sky + drip, room + 0.42 * sky + drip };
     }
 
     if (coastal()) {

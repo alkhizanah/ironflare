@@ -4027,6 +4027,7 @@ fn runRows(g: *GroundGrid, rows: usize, comptime f: fn (*GroundGrid, usize, usiz
 
 pub var fresh_snow = false;
 pub var low_sun = false;
+pub var dull_sky = false;
 
 pub fn configureWeather(selected: shared.environment.Id) void {
     shared.maps.forest_race.noon = selected == .midday;
@@ -4035,6 +4036,7 @@ pub fn configureWeather(selected: shared.environment.Id) void {
     shared.maps.forest_race.night = selected.definition().night > 0;
     fresh_snow = selected == .aurora;
     low_sun = selected == .golden_hour;
+    dull_sky = selected == .overcast;
     shared.maps.construction.noon = selected == .midday;
     shared.maps.islands.noon = selected == .midday;
     shared.maps.japan.noon = selected == .midday;
@@ -4063,7 +4065,7 @@ pub fn configureWeather(selected: shared.environment.Id) void {
         .midday => .{ 224, 233, 245 },
         .golden_hour, .dawn => .{ 235, 240, 248 },
         .overcast => .{ 244, 245, 249 },
-        .rainy => .{ 226, 229, 234 },
+        .rainy => .{ 184, 186, 192 },
         .galaxy, .aurora, .moonlight => .{ 213, 217, 225 },
     };
     shared.maps.forest.hour = switch (selected) {

@@ -246,7 +246,7 @@ pub fn solid(r: *gfx.Renderer, eye: Vec3) void {
 
     const held = r.surface;
 
-    r.setSurface(.{ .roughness = 0.92 });
+    r.setSurface(.{ .roughness = 0.923 });
 
     defer if (held) |s| r.setSurface(s);
 

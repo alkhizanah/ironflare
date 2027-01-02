@@ -97,8 +97,44 @@ uniform sampler2D groundCode;
 #endif
 #endif
 
+#if !defined(GL_ES) && defined(NO_RAIN)
+vec3 wetSky(vec3 ray, float turned, float still, float ragged) { return fogColor; }
+#elif !defined(GL_ES)
+uniform sampler2D stormSky;
+vec3 wetSky(vec3 ray, float turned, float still, float ragged) {
+    vec2 level = vec2(dot(ray.xz,sunDir.xz) + 1e-6,dot(ray.xz,vec2(sunDir.z,-sunDir.x)));
+    vec2 size = abs(level);
+    float ratio = min(size.x,size.y)/max(max(size.x,size.y),1e-6);
+    float sweep = ratio*(1.0584 - 0.273*ratio);
+
+    if (size.y > size.x) sweep = 1.5708 - sweep;
+    if (level.x < 0.0) sweep = 3.14159 - sweep;
+    if (level.y < 0.0) sweep = -sweep;
+
+    float h = clamp(ray.y,0.012,0.98);
+    float around = (0.1875 - sweep)*0.159155 + 0.5;
+    vec3 seen = textureLod(stormSky,vec2(around,h),mix(5.0,2.0,still)).rgb;
+    float glow = dot(seen,vec3(0.3,0.59,0.11));
+    seen = mix(vec3(glow)*vec3(0.94,1.0,1.06),seen,0.45)*(0.95 + 0.35*still + 2.1*still*smoothstep(0.20,0.52,glow));
+    seen = min(seen,vec3(0.78,0.80,0.82));
+#ifdef NEON_ROAD
+    seen = min(seen*0.9,vec3(0.46))*vec3(0.72,0.92,1.28) + fogColor*0.25;
+#endif
+    float land = 0.07 + 0.30*abs(ragged - 0.5);
+    return mix(seen,fogColor*0.42,0.72*still*(1.0 - smoothstep(land*0.6,land,ray.y))*smoothstep(0.55,0.9,turned));
+}
+#endif
+
 vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
+#ifndef GL_ES
+    float lying = smoothstep(0.65,0.975,normal.y);
+#ifndef NEON_ROAD
+    col *= 1.0 - (1.0 - lying)*RAIN_AMOUNT*open*vec3(0.27,0.25,0.21);
+#endif
+    float amount = RAIN_AMOUNT * lying * open;
+#else
     float amount = RAIN_AMOUNT * smoothstep(0.65,0.975,normal.y) * open;
+#endif
     if (amount <= 0.0) return col;
     vec3 v = (viewPos - worldPos) / max(dist,0.001);
     float nv = dot(v,normal);
@@ -136,17 +172,30 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     water *= 1.0 - 0.88 * beach * (1.0 - road);
 #endif
 #ifndef GL_ES
-    float turf = smoothstep(0.0,0.045,col.g - max(col.r,col.b)) * (1.0 - 0.8*road);
-    water = smoothstep(0.50,0.575,basin + 0.012*road) * smoothstep(0.971,0.999,normal.y) * (1.0 - 0.7*turf);
+    float turf = smoothstep(0.0,0.045,col.g - max(col.r,col.b)) * (1.0 - 0.8*max(road,0.0));
+#ifndef RAIN_FILM
+    float shape = film + (grit-0.5)*0.15 + 0.020*road;
+#else
+    float shape = basin;
+#endif
+    float shore = 0.016 + 0.0005*min(dist,80.0);
+    vec3 even = normalize(worldNormal);
+    water = smoothstep(0.560 - shore,0.560 + shore,shape) * smoothstep(0.971,0.999,even.y) * (1.0 - 0.7*turf);
 #if defined(BIG_GROUND) && defined(CLEAN_ROAD)
     water *= 1.0 - 0.88 * beach * (1.0 - road);
+#endif
+#if defined(POROUS_SAND) || defined(FRONTIER_RECEIVER)
+    water *= 0.62;
 #endif
 #ifdef WET_SNOW
     float snowy = smoothstep(0.10,0.22,col.b) * smoothstep(-0.02,0.03,col.b - col.r);
     water *= 1.0 - 0.85*snowy;
 #endif
+    normal = normalize(mix(normal,even,water));
+    nv = dot(v,normal);
+    angle = clamp(1.0-nv,0.0,1.0);
     float glance = angle*angle;
-    float mirror = mix(0.03 + 0.26*glance,0.12 + 0.70*glance,water) * (1.0 - 0.72*turf) * (1.0 - 0.6*smoothstep(60.0,170.0,dist));
+    float mirror = mix(0.02 + 0.17*glance,0.15 + 0.74*glance,water) * (1.0 - 0.72*turf) * (1.0 - 0.6*smoothstep(60.0,170.0,dist));
 #ifdef WET_SNOW
     mirror *= 1.0 - 0.7*snowy;
 #endif
@@ -154,14 +203,13 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
     ray.y += (grit-0.5)*(0.50 - 0.42*water);
     if (water > 0.0 && dist < 13.0) {
         highp vec2 at = q*4.096;
-        vec2 ring = drops(at,dropAway(at),dist,1.0)*water*0.35;
-        ray.xz += ring;
+        vec2 ring = drops(at,dropAway(at),dist,1.0)*water;
+        ray.xz += 0.45*ring;
+        ray.y += 0.30*dot(ring,v.xz);
     }
-    float cloud = textureLod(matLib,vec3(ray.xz/max(ray.y + 0.12,0.12)*0.045,44.0),4.0).r;
-    vec3 seen = mix(skyTint(ray),fogColor,0.35*angle) * (0.70 + 1.5*smoothstep(0.47,0.60,cloud)*(1.0 - smoothstep(0.80,0.97,angle)) - 0.22*smoothstep(0.88,0.985,angle));
-    seen = min(seen,fogColor*1.25 + 0.07) * 1.2;
+    vec3 seen = wetSky(ray,angle,water,grit);
     vec3 soak = max(mix(vec3(dot(col,vec3(0.3,0.59,0.11))),col,1.25),vec3(0.0));
-    float dark = mix(0.60 - 0.12*water,0.80,turf);
+    float dark = mix(0.66 - 0.10*smoothstep(0.44,0.55,shape) - 0.20*water,0.80,turf);
 #if defined(POROUS_SAND) || defined(FRONTIER_RECEIVER)
     soak *= vec3(1.0,0.90,0.80);
     dark *= 0.86;
@@ -169,6 +217,7 @@ vec3 wetSurface(vec3 col, vec3 normal, float dist, float road, float open) {
 #ifdef WET_SNOW
     dark = mix(dark,0.93 - 0.2*water,snowy);
 #endif
+    soak = mix(soak,fogColor*0.55,0.6*water);
     puddle = amount*(0.25 + 0.60*water)*(1.0 - 0.6*turf);
     return mix(col,soak*dark*(1.0 - mirror) + seen*mirror,amount);
 #endif

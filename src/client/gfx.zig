@@ -193,9 +193,9 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
     if (map == .battle_volcano and id == .golden_hour) return 0.95;
     if (map == .japan and id == .moonlight) return 0.95;
     if (map == .japan and id == .galaxy) return 1.54;
-    if (map == .alpine and id == .aurora) return 1.15;
+    if (map == .alpine and id == .aurora) return 0.88;
     if (map == .alpine and id == .moonlight) return 0.78;
-    if (id == .aurora and shared.maps.battle.get(map) != null) return if (map == .battle_volcano) 2.4 else 1.3;
+    if (id == .aurora and shared.maps.battle.get(map) != null) return if (map == .battle_volcano) 1.25 else 0.78;
 
     return switch (shared.maps.battle.kin(map)) {
         .alpine => switch (id) {
@@ -203,10 +203,10 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
             .dawn => 1.07,
             .golden_hour => 1.25,
             .overcast => 1.15,
-            .rainy => 1.2,
+            .rainy => 0.8,
             .moonlight => 1.0,
             .aurora => 0.7,
-            .galaxy => 1.3,
+            .galaxy => if (map == .alpine) 0.98 else 1.3,
         },
         .desert_race => switch (id) {
             .midday => 1,
@@ -223,9 +223,9 @@ fn weatherGain(map: shared.terrain.Map, id: Environment.Id) f32 {
             .dawn => 1.3,
             .golden_hour => 1.4,
             .overcast => 1.3,
-            .rainy => 1.4,
+            .rainy => 1.2,
             .moonlight => if (map == .battle_volcano) 0.95 else if (map == .islands) 0.42 else 0.63,
-            .aurora => 0.82,
+            .aurora => if (map == .islands) 0.62 else 0.82,
             .galaxy => 1.1,
         },
         else => switch (id) {
@@ -341,8 +341,18 @@ fn weatherLight(map: shared.terrain.Map, id: Environment.Id) Daylight {
         day.sky *= if (id == .dawn) @as(f32, 1.22) else 1.72;
         day.bounce = 0.76;
     }
+    if (map == .alpine and (id == .moonlight or id == .galaxy)) {
+        day.shade = if (id == .galaxy) .{ 0.66, 1.0, 1.42 } else .{ 0.74, 1.0, 1.3 };
+        day.sky *= if (id == .galaxy) 1.45 else 1.12;
+
+        if (id == .galaxy) day.grey = 1;
+    }
+    if (map == .forest and id == .rainy) {
+        day.sun = 0.4;
+        day.sky = 1.12;
+    }
     if (id == .aurora and (map == .alpine or map == .japan or map == .forest)) {
-        day.shade = .{ 0.94, 1.38, 1.05 };
+        day.shade = .{ 0.98, 1.10, 1.08 };
         day.ground *= 1.15;
     }
 
@@ -598,6 +608,19 @@ const alpine_moonlight = blk: {
     break :blk p;
 };
 
+const japan_golden_hour = blk: {
+    var p = Environment.Id.golden_hour.definition().*;
+    p.direct = .{ 1.72, 1.36, 0.98 };
+    break :blk p;
+};
+
+const alpine_galaxy = blk: {
+    var p = Environment.Id.galaxy.definition().*;
+    p.direct = .{ 0.28, 0.38, 0.50 };
+    p.fill = .{ 0.76, 0.93, 1.08 };
+    break :blk p;
+};
+
 const alpine_dawn = blk: {
     var p = Environment.Id.dawn.definition().*;
     p.direct = .{ 1.5, 1.15, 0.9 };
@@ -646,7 +669,7 @@ const frontier_midday = blk: {
 const alpine_aurora = blk: {
     var p = Environment.Id.aurora.definition().*;
     p.direct = .{ 0.18, 0.36, 0.38 };
-    p.fill = .{ 0.48, 0.82, 0.91 };
+    p.fill = .{ 0.50, 0.80, 0.97 };
     break :blk p;
 };
 const frontier_moonlight = frontierNight(.moonlight);
@@ -738,6 +761,8 @@ pub fn mapEnvironment(own: shared.terrain.Map, id: Environment.Id) *const Enviro
     if (map == .alpine and id == .moonlight) return &alpine_moonlight;
     if (map == .alpine and id == .dawn) return &alpine_dawn;
     if (map == .alpine and id == .aurora) return &alpine_aurora;
+    if (map == .alpine and id == .galaxy) return &alpine_galaxy;
+    if (map == .japan and id == .golden_hour) return &japan_golden_hour;
     if (map == .islands and id == .dawn) return &islands_dawn;
     if (map == .islands and id == .midday) return &islands_midday;
     if (map == .islands and id == .golden_hour) return &islands_golden_hour;
@@ -825,6 +850,7 @@ fn shBasis(x: f32, y: f32, z: f32) [9]f32 {
 }
 
 const env_slot: c_int = 14;
+const storm_slot: c_int = 19;
 const sky_volume_slot: c_int = if (assets.mobile) env_slot else 30;
 const cloud_slot: c_int = 11;
 var cloud_tex: c_uint = 0;
@@ -1983,6 +2009,9 @@ const lit_fs_head =
     \\float lampFace = 0.0;
     \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
     \\vec3 roadGlow = vec3(0.0);
+    \\#ifndef GL_ES
+    \\float roadHood = 0.0;
+    \\#endif
     \\#if !defined(GL_ES) && !defined(WEAK_CARD)
     \\float roadFilm = 0.0;
     \\#endif
@@ -4124,6 +4153,9 @@ const lit_fs_deco =
     \\            vec3 glint = vec3(0.032, 0.047, 0.085) + vec3(0.136, 0.066, 0.025) * (facing * facing);
     \\            float corridor = 1.0 - smoothstep(10.0, 14.0, abs(worldPos.x - 330.0));
     \\            float deck = corridor * (1.0 - smoothstep(85.0, 96.0, abs(worldPos.z)));
+    \\#ifndef GL_ES
+    \\            roadHood = deck;
+    \\#endif
     \\            float tunnel = deck;
     \\            highp vec2 lamps = vec2(0.0);
     \\            if (corridor > 0.0 && abs(worldPos.z) < 144.0) {
@@ -4952,6 +4984,9 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\        streetShine = mix(streetShine, min(streetShine, streetLit * asphaltReflectionCap), matteAsphalt);
     \\        vec3 street = finish(streetLit + streetShine, 0.85) + interior;
     \\        street = mix(street, vec3(dot(street, vec3(0.3, 0.59, 0.11))), roadGrey) + roadGlow;
+    \\#if !defined(GL_ES) && !defined(TERRAIN_BAKE)
+    \\        streetAo *= 1.0 - 0.9 * roadHood;
+    \\#endif
     \\        street = wetSurface(street, n, dist, matteAsphalt, smoothstep(0.3, 0.96, streetAo));
     \\        finalColor = vec4(airFog(street, dist), 1.0 + roadFilm);
     \\        return;
@@ -5485,12 +5520,16 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\            sky = toLinear(mix(fogColor, reflectedAir.rgb, smoothstep(0.0, 0.6, ray.y)));
     \\            sky = mix(sky, air * (dot(sky, vec3(0.2126, 0.7152, 0.0722)) / max(dot(air, vec3(0.2126, 0.7152, 0.0722)), 1e-4)), 0.5);
     \\        }
-    \\        sky *= reflectedAir.w > 0.5 ? 1.7 : max(lightLook.z, 0.0);
+    \\        float dim = 1.0 - smoothstep(0.12, 0.26, dot(reflectedAir.rgb, vec3(0.3333)));
+    \\        sky *= reflectedAir.w > 0.5 ? mix(1.7, 0.75, dim) : max(lightLook.z, 0.0);
     \\        float bright = dot(sky, vec3(0.2126, 0.7152, 0.0722));
     \\        float puff = smoothstep(0.42, 0.74, view);
     \\        float trees = 1.0 - smoothstep(0.17, 0.25, view);
     \\        vec3 scene = mix(sky * (reflectedAir.w > 0.5 ? vec3(0.80, 0.94, 1.08) : vec3(0.66, 0.60, 0.88)), mix(sky, vec3(bright), reflectedAir.w > 0.5 ? 0.0 : 0.6) * 1.6, 0.6 * puff);
     \\        scene = mix(scene, mix(sky, vec3(bright), 0.7) * vec3(0.17, 0.22, 0.13), 0.85 * trees);
+    \\#if !defined(NO_RAIN) && !defined(GL_ES)
+    \\        scene = mix(scene, dot(scene, vec3(0.2126, 0.7152, 0.0722)) * vec3(0.34, 0.42, 0.50), RAIN_AMOUNT);
+    \\#endif
     \\        lin = mix(lin * vec3(0.57, 0.61, 0.62), scene * mix(0.55, 1.0, min(ao, 1.0)), 0.29 + 0.62 * pow(1.0 - nv, 3.0)) + sunSpec * 0.6;
     \\    }
     \\#endif
@@ -5531,12 +5570,17 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\#endif
     \\    if (gunMr > 1.5 && gunMr < 2.5) { finalColor = vec4(base, 1.0); return; }
     \\    vec3 col = finish(lin, toeSat) + interior;
-    \\#if defined(SURFACE_CLASS) && !defined(NO_RAIN) && !defined(GL_ES) && !defined(HELD_SUN) && !defined(VERTEX_SKY) && defined(MICRO_FN)
-    \\    if (RAIN_AMOUNT > 0.0 && abs(n.y) < 0.5) {
-    \\        bool glazing = (propData.y > -4.0 && propData.y != 0.0) || (tint.a >= 0.9706 && tint.a < 0.9745);
-    \\        float blue = propData.y < -8.5 && propData.y > -9.5 ? 1.0 : (glazing ? smoothstep(0.01, 0.09, col.b - col.r) : 0.0);
-    \\        col = mix(col, dot(col, vec3(0.3, 0.59, 0.11)) * vec3(0.60, 0.67, 0.75), blue * RAIN_AMOUNT);
+    \\#if (defined(WEAK_CARD) || (defined(SURFACE_CLASS) && defined(MICRO_FN))) && !defined(GL_ES) && !defined(LIT_SOLID) && !defined(LIT_TERRAIN) && !defined(OPEN_ROAD) && !defined(HELD_SUN)
+    \\    bool stained = propData.y < -8.5 && propData.y > -9.5;
+    \\    bool dullPane = stained || (propData.y > -4.0 && propData.y != 0.0) || (tint.a >= 0.9706 && tint.a < 0.9745);
+    \\    if (dullPane && abs(n.y) < 0.5 && reflectedAir.w > 0.5) {
+    \\        float night = 1.0 - smoothstep(0.14, 0.26, dot(reflectedAir.rgb, vec3(0.3333)));
+    \\        float cloudy = 1.0 - smoothstep(0.16, 0.30, (reflectedAir.b - reflectedAir.r) / max(reflectedAir.b, 0.01));
+    \\        vec3 dusk = mix(vec3(0.38, 0.58, 1.0), vec3(0.52, 0.60, 0.70), smoothstep(0.06, 0.12, dot(reflectedAir.rgb, vec3(0.3333))));
+    \\        col = mix(col, dot(col, vec3(0.3, 0.59, 0.11)) * mix(vec3(0.82, 0.88, 0.94), dusk, night), max(night, cloudy) * (stained ? 1.0 : smoothstep(0.01, 0.09, col.b - col.r)));
     \\    }
+    \\#endif
+    \\#if defined(SURFACE_CLASS) && !defined(NO_RAIN) && !defined(GL_ES) && !defined(HELD_SUN) && !defined(VERTEX_SKY) && defined(MICRO_FN)
     \\    if (RAIN_AMOUNT > 0.0 && glassAlpha <= 0.0 && sway <= 0.0 && propData.y > -4.0) {
     \\        vec3 flatUp = normalize(worldNormal);
     \\        float reach = RAIN_AMOUNT * smoothstep(0.34, 0.80, skyOpen) * smoothstep(0.25, 0.75, ao);
@@ -5544,7 +5588,7 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\        if (level > 0.0) {
     \\            highp vec2 at = worldPos.xz;
     \\            float lie = swell(at * 0.37).x * 0.62 + swell(at * 1.45 + 13.0).x * 0.38;
-    \\            float pond = smoothstep(0.46, 0.55, lie + 0.10 * (1.0 - smoothstep(0.10, 0.45, dot(base, vec3(0.3, 0.59, 0.11)))) - 0.05) * smoothstep(0.985, 0.999, flatUp.y);
+    \\            float pond = (1.0 - smoothstep(0.30, 0.50, (col.r - col.b) / max(col.r, 0.05))) * smoothstep(0.46, 0.55, lie + 0.10 * (1.0 - smoothstep(0.10, 0.45, dot(base, vec3(0.3, 0.59, 0.11)))) - 0.05) * smoothstep(0.985, 0.999, flatUp.y);
     \\            vec3 skin = normalize(mix(flatUp, n, 0.75 * (1.0 - pond) * (1.0 - smoothstep(8.0, 34.0, dist))));
     \\            if (pond > 0.0 && dist < 13.0) {
     \\                highp vec2 p = at * 4.096;
@@ -5553,25 +5597,18 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\            }
     \\            float turned = 1.0 - max(dot(skin, v), 0.0);
     \\            float mirror = turned * turned;
-    \\            mirror = mix(0.05 + 0.46 * mirror, 0.12 + 0.70 * mirror, pond) * level;
+    \\            mirror = mix(0.04 + 0.34 * mirror, 0.15 + 0.74 * mirror, pond) * level;
     \\            vec3 ray = reflect(-v, skin);
-    \\            float cloud = swell(ray.xz / max(ray.y + 0.12, 0.12) * vec2(1.1, 0.7) + 5.0).x;
-    \\            vec3 seen = mix(skyTint(ray), fogColor, 0.35 * turned) * (0.85 + 1.5 * smoothstep(0.42, 0.78, cloud) * (1.0 - smoothstep(0.80, 0.97, turned)));
-    \\            seen = min(seen, fogColor * 1.5 + 0.10);
+    \\            vec3 seen = wetSky(ray, turned, pond, lie);
     \\            puddle = level * (0.25 + 0.6 * pond);
     \\            vec3 soak = mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))), col, 1.25);
-    \\            col = mix(col, max(soak, vec3(0.0)) * (0.66 - 0.16 * pond), level) * (1.0 - mirror) + seen * mirror * 1.3;
-    \\        } else if (abs(flatUp.y) < 0.35) {
+    \\            col = mix(col, max(soak, vec3(0.0)) * (0.66 - 0.16 * pond), level) * (1.0 - mirror) + seen * mirror;
+    \\        } else {
     \\            vec2 side = abs(flatUp.x) > abs(flatUp.z) ? worldPos.zy : worldPos.xy;
     \\            float run = swell(side * vec2(0.55, 0.30)).x * 0.5 + swell(side * vec2(3.9, 0.45) + 31.0).x * 0.3 + swell(side * vec2(11.0, 1.1) + 7.0).x * 0.2;
-    \\            col *= mix(vec3(1.0), vec3(0.80, 0.82, 0.85), reach * smoothstep(0.38, 0.66, run));
+    \\            float pale = smoothstep(0.25, 0.75, dot(col, vec3(0.3, 0.59, 0.11)));
+    \\            col *= mix(vec3(1.0), mix(vec3(0.90, 0.91, 0.92), vec3(0.70, 0.72, 0.75), smoothstep(0.34, 0.64, run)) * (1.0 - 0.12 * pale), reach);
     \\        }
-    \\    }
-    \\#endif
-    \\#if defined(CHUNK_LIT) && !defined(SURFACE_CLASS) && !defined(NO_RAIN) && !defined(GL_ES) && !defined(TERRAIN_BAKE)
-    \\    if (RAIN_AMOUNT > 0.0 && abs(n.y) < 0.5) {
-    \\        float blue = smoothstep(0.05, 0.14, base.b - base.r) * smoothstep(0.66, 0.78, base.g / max(base.b, 0.01)) * step(abs(worldNormal.y), 0.3);
-    \\        col = mix(col, dot(col, vec3(0.3, 0.59, 0.11)) * vec3(0.60, 0.67, 0.75), blue * RAIN_AMOUNT);
     \\    }
     \\#endif
     \\#if defined(LIT_SOLID) && !defined(ROAD_LIGHT_BAKE) && !defined(FLAT_STRUCTURE) && !defined(COMBAT_NO_PAINT)
@@ -5587,7 +5624,14 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\#ifdef INDOOR_FLAG
     \\    if (indoor < 0.5)
     \\#endif
+    \\#ifdef GL_ES
     \\    col = wetSurface(col, n, dist, max(matteAsphalt, wetRoad), smoothstep(0.3, 0.96, ao));
+    \\#else
+    \\#if defined(NEON_ROAD) && !defined(TERRAIN_BAKE)
+    \\    ao *= 1.0 - 0.9 * roadHood;
+    \\#endif
+    \\    col = wetSurface(col, n, dist, max(matteAsphalt, wetRoad) - 20.0 * step(abs(roughness - 0.923), 0.001), smoothstep(0.3, 0.96, ao));
+    \\#endif
     \\#if defined(WET_SNOW) && !defined(TERRAIN_BAKE)
     \\    col = frozenPond(col, dist);
     \\#endif
@@ -5907,6 +5951,9 @@ const lit_fs_road_baked = "#version 330\n#define RACE_SURFACE\n#define LIT_SOLID
     \\    vec3 col = base * mix(shade, light, vary) + lampFace * vec3(0.94, 0.88, 0.80);
     \\#ifdef NEON_ROAD
     \\    col += roadGlow;
+    \\#ifndef GL_ES
+    \\    illumination.a *= 1.0 - roadHood;
+    \\#endif
     \\#endif
     \\#ifdef FOREST_GRANITE
     \\    col *= 1.0 + roadGrey * 0.44 * (1.0 - smoothstep(0.09, 0.32, col.g));
@@ -10778,6 +10825,7 @@ fn locsFor(sh: rl.Shader) Locs {
 
         inline for (.{
             .{ "envMap", env_slot },
+            .{ "stormSky", storm_slot },
             .{ "specVolume", sky_volume_slot },
             .{ "displayLut", cloud_slot },
             .{ "gradedLut", cloud_slot },
@@ -12949,7 +12997,24 @@ pub const Renderer = struct {
             for (&r.fog_color, [3]f32{ 1.03, 0.94, 1.02 }) |*c, k| c.* *= k;
         }
 
-        if (!assets.mobile and shared.terrain.current == .islands and id == .rainy) r.fog_color = .{ 0.27, 0.325, 0.385 };
+        if (!assets.mobile and id == .rainy) {
+            if (shared.terrain.current == .islands) r.fog_color = .{ 0.27, 0.325, 0.385 };
+
+            const veil: ?[2]f32 = switch (shared.terrain.current) {
+                .alpine => .{ 0.0105, 34 },
+                .construction => .{ 0.0068, 40 },
+                .forest => .{ 0.0062, 42 },
+                .desert => .{ 0.0058, 44 },
+                .japan => .{ 0.0050, 45 },
+                else => null,
+            };
+
+            if (veil) |v| {
+                r.fog = v[0];
+                r.fog_start = v[1];
+                r.fog_color = .{ 0.265, 0.31, 0.35 };
+            }
+        }
 
         if (shared.terrain.current == .forest_race and id == .rainy) {
             // Keep the braking zone clear. Low cloud fills the hollows
@@ -13452,6 +13517,11 @@ pub const Renderer = struct {
 
         rlgl.rlActiveTextureSlot(env_slot);
         rlgl.rlEnableTexture(if (photo.tex.id != 0) photo.tex.id else r.env.id);
+
+        if (!assets.mobile and r.environment.rain > 0) {
+            rlgl.rlActiveTextureSlot(storm_slot);
+            rlgl.rlEnableTexture(r.night_field.id);
+        }
 
         // Texture creation unbinds GL_TEXTURE_2D on the active unit.
         // Keep the panorama bound for the very first cubemap bake.

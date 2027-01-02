@@ -1663,7 +1663,7 @@ fn atlasMaterial(model: rl.Model, atlas: KitAtlas) void {
         var path: [512]u8 = undefined;
         var name_buf: [96]u8 = undefined;
         const extension = if (assets.mobile) "etc" else if (cutoutAtlas(atlas)) "png" else "jpg";
-        const sheet = if (atlas == .frontier_rock and !shared.maps.forest_race.noon) (if (assets.mobile) "frontier_rock_pale" else "frontier_rock_pale.pc") else @tagName(atlas);
+        const sheet = if (atlas == .frontier_rock and !shared.maps.forest_race.noon) (if (assets.mobile) "frontier_rock_pale" else if (@import("strain.zig").plain) "frontier_rock" else "frontier_rock_pale.pc") else @tagName(atlas);
         const name = std.fmt.bufPrint(&name_buf, "textures/{s}.{s}", .{ sheet, extension }) catch return;
         if (assets.mobile) {
             texture.* = etc.load(assets.file(&path, name)) orelse return;
