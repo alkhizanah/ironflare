@@ -7939,6 +7939,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float moonlit = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
     \\    col = mix(col, mix(col, dot(col, vec3(0.3, 0.59, 0.11)) * vec3(0.74, 0.88, 1.06), 0.62) * 0.86, moonlit);
     \\#endif
+    \\#if defined(WEAK_CARD) && !defined(GL_ES) && !defined(TERRAIN_BAKE)
+    \\    col *= mix(vec3(1.0), vec3(0.895, 0.915, 0.98), smoothstep(0.02, 0.10, (col.g - max(col.r * 0.95, col.b * 1.15)) / max(col.g, 0.01)));
+    \\#endif
     \\#if (defined(TREELINE) || defined(TALL_ROCK)) && !defined(GL_ES) && defined(WEAK_CARD)
     \\    float moonlit = smoothstep(0.08, 0.35, (sunLight.b - sunLight.r) / max(sunLight.b, 0.01));
     \\    float pallor = dot(col, vec3(0.3, 0.59, 0.11));

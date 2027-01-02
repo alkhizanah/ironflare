@@ -72,9 +72,9 @@ pub const Paint = struct {
 };
 
 pub const paint = Paint{
-    .lush = .{ 78, 94, 47 },
-    .dry = .{ 92, 105, 55 },
-    .wood = .{ 63, 79, 32 },
+    .lush = .{ 52, 67, 37 },
+    .dry = .{ 78, 84, 50 },
+    .wood = .{ 40, 54, 27 },
     .sand = .{ 207, 193, 173 },
     .wet = .{ 145, 128, 98 },
     .wet_rock = .{ 86, 85, 78 },
@@ -83,14 +83,14 @@ pub const paint = Paint{
     .deep = .{ 62, 84, 84 },
     .rock = .{ 126, 119, 106 },
     .soil = .{ 98, 80, 56 },
-    .scrub = .{ 74, 90, 38 },
+    .scrub = .{ 49, 62, 32 },
     .yard = .{ 111, 109, 104 },
     .asphalt = .{ 102, 99, 94 },
     .worn = .{ 117, 113, 106 },
     .setts = .{ 129, 132, 138 },
-    .mown = .{ 94, 107, 59 },
+    .mown = .{ 64, 76, 45 },
     .line = .{ 196, 194, 186 },
-    .straw = .{ 100, 114, 51 },
+    .straw = .{ 101, 99, 62 },
     .dust = .{ 190, 176, 150 },
     .chalk = .{ 158, 144, 122 },
     .track = .{ 142, 122, 97 },
@@ -100,17 +100,17 @@ pub const Crop = enum { stubble, green, grove };
 pub const Plot = struct { x: f32, z: f32, hx: f32, hz: f32, color: [3]f32, crop: Crop };
 
 pub const plots = [_]Plot{
-    .{ .x = 130, .z = 420, .hx = 44, .hz = 60, .color = .{ 122, 127, 62 }, .crop = .stubble },
-    .{ .x = 130, .z = 556, .hx = 44, .hz = 58, .color = .{ 96, 112, 48 }, .crop = .green },
+    .{ .x = 130, .z = 420, .hx = 44, .hz = 60, .color = .{ 122, 108, 72 }, .crop = .stubble },
+    .{ .x = 130, .z = 556, .hx = 44, .hz = 58, .color = .{ 58, 74, 38 }, .crop = .green },
     .{ .x = 380, .z = 440, .hx = 48, .hz = 44, .color = .{ 104, 86, 60 }, .crop = .grove },
-    .{ .x = 380, .z = 556, .hx = 48, .hz = 52, .color = .{ 88, 104, 42 }, .crop = .green },
-    .{ .x = 250, .z = 372, .hx = 60, .hz = 44, .color = .{ 104, 112, 52 }, .crop = .grove },
-    .{ .x = -560, .z = 748, .hx = 64, .hz = 42, .color = .{ 126, 130, 66 }, .crop = .stubble },
-    .{ .x = -418, .z = 742, .hx = 54, .hz = 46, .color = .{ 104, 118, 52 }, .crop = .grove },
+    .{ .x = 380, .z = 556, .hx = 48, .hz = 52, .color = .{ 56, 71, 36 }, .crop = .green },
+    .{ .x = 250, .z = 372, .hx = 60, .hz = 44, .color = .{ 78, 84, 50 }, .crop = .grove },
+    .{ .x = -560, .z = 748, .hx = 64, .hz = 42, .color = .{ 126, 112, 74 }, .crop = .stubble },
+    .{ .x = -418, .z = 742, .hx = 54, .hz = 46, .color = .{ 72, 82, 46 }, .crop = .grove },
     .{ .x = -676, .z = 716, .hx = 40, .hz = 44, .color = .{ 108, 90, 62 }, .crop = .grove },
-    .{ .x = 706, .z = -92, .hx = 34, .hz = 40, .color = .{ 122, 126, 64 }, .crop = .stubble },
+    .{ .x = 706, .z = -92, .hx = 34, .hz = 40, .color = .{ 122, 109, 72 }, .crop = .stubble },
     .{ .x = 694, .z = -196, .hx = 32, .hz = 46, .color = .{ 104, 88, 60 }, .crop = .grove },
-    .{ .x = -668, .z = -66, .hx = 34, .hz = 48, .color = .{ 108, 120, 54 }, .crop = .grove },
+    .{ .x = -668, .z = -66, .hx = 34, .hz = 48, .color = .{ 74, 84, 47 }, .crop = .grove },
 };
 
 pub const palette: api.Palette = .{

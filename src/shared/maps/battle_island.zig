@@ -242,6 +242,11 @@ pub fn ground(x: f32, z: f32) Rgb {
     const dry = tr.smooth(-0.16, 0.16, broad + patch * 0.5);
     var c = mix3(mix3(paint.lush, paint.dry, dry), paint.wood, land.forest(x, z) * 0.6);
 
+    const hollow = tr.smooth(0.04, -0.17, broad + patch * 0.35) * (1 - 0.6 * tr.smooth(30, 90, h));
+    const parched = tr.smooth(0.05, 0.24, broad * 0.8 + patch * 0.75 + fine * 0.25 + 0.10 * tr.smooth(14, 60, h));
+
+    c = mix3(c, paint.wood, hollow * 0.55);
+    c = mix3(c, paint.straw, parched * 0.72);
     c = mix3(c, paint.scrub, tr.smooth(0.03, 0.2, patch + clump * 0.55) * tr.smooth(0.06, 0.3, slope + wild * 0.2) * 0.5);
 
     const swell = std.math.clamp(1 + clump * 0.5 - broad * 0.3, 0.88, 1.12);
@@ -378,7 +383,7 @@ pub fn ground(x: f32, z: f32) Rgb {
     if (h < sea_level + 1.6 or g < r * 1.13 or b >= g * 0.78) return base;
     const sun = tr.smooth(-0.24, 0.32, dz * 0.15 - dx * 0.09 + broad + fine * 0.35);
     const drying = sun * tr.smooth(-0.16, 0.09, patch - clump * 0.74);
-    const pasture = [3]f32{ @min(0.84 * g, r + drying * g * 0.03) * 0.86, g * 0.86, b * 0.98 };
+    const pasture = [3]f32{ @min(0.88 * g, r + drying * g * 0.03), g, b };
     const tint = api.shade(pasture, 0.95 + 0.05 * drying + 0.04 * sun);
     return if (@as(f32, @floatFromInt(tint[1])) > @as(f32, @floatFromInt(tint[0])) * 1.1) tint else base;
 }
