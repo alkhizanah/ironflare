@@ -52,7 +52,7 @@ pub fn tick(g: *const game_mod.Game, dt: f32) void {
         const own = driving.seat == i;
 
         if (!own and (assets.mobile or v.pos.distance(g.player.pos) > others_reach)) continue;
-        if (!v.alive() or !v.grounded or @abs(v.speed) < from_speed or shared.longtravel.is(v.kind)) continue;
+        if (!v.alive() or !v.grounded or @abs(v.speed) < from_speed) continue;
 
         if (v.marine.contact != 0 or v.marine.support > 0) continue;
         throwUp(v.*, i, own, dt);

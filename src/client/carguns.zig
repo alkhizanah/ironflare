@@ -62,12 +62,6 @@ const mounts = [vehicle.count]Mount{
     .{ .y = 1.355, .z = -0.28 },
     .{ .y = 1.02, .z = 0.1 },
     .{ .y = 1.13, .z = -0.25 },
-    .{ .y = 1.615, .z = -0.2 },
-    .{ .y = 2.05, .z = -0.26, .x = -0.24 },
-    .{ .y = 1.665, .z = -0.2 },
-    .{ .y = 1.15, .z = -0.08 },
-    .{ .y = 1.202, .z = -0.08 },
-    .{ .y = 0.89, .z = -1.145 },
 };
 
 // Rear axle hardpoints, sampled on the body meshes at x = +/-0.711.
@@ -75,12 +69,8 @@ const mounts = [vehicle.count]Mount{
 const deck_height = [vehicle.count]f32{
     0.895, 0.95, 0.933, 0.935, 0.856, 0.872, 0.904, 1.045, 0.91, 0.975, 0.93,
     0,     0,    0,     0,     0,     0,     0,     0,     0,    0,     1.12,
-    0.82,  0.92, 1.676, 2.27,  1.71,  0.938, 0.964, 0.98,
+    0.82,  0.92,
 };
-
-fn cage(kind: usize) bool {
-    return kind >= 24 and kind <= 26;
-}
 
 const seat_lift: f32 = 0.055;
 const head_at = vec(0, 0.215, 0);
@@ -97,7 +87,7 @@ const look_gap: f32 = 0.1;
 const ray_gap: f32 = 0.05;
 const amber = ui.rgba(255, 196, 90, 255);
 
-const Part = enum { seat, yoke, head, arm, single, pair, round, foot, tube, loaded_left, loaded_right, bracket_left, bracket_right, far_left, far_right, rail_round, rail_pair, rail_roll };
+const Part = enum { seat, head, arm, single, pair, round, foot, tube, loaded_left, loaded_right, bracket_left, bracket_right, far_left, far_right, rail_round, rail_pair, rail_roll };
 const Pose = struct { base: Vec3, body: Basis, deck: Vec3, post: f32, root: Vec3, head: Basis };
 
 pub const Cue = struct { missile: bool = false, own: bool = false, at: Vec3 = .{} };
@@ -538,7 +528,7 @@ fn poseOf(raw: vehicle.Vehicle, i: usize, alpha: f32) Pose {
     const head = arms.tipped(ring, if (bike) r.lift else @min(r.lift, rails.max_elevation));
     const root = if (bike) base else arms.placed(base, ring, head_at);
 
-    const deck = arms.placed(shell.pos, shell.basis, vec(0, deck_height[raw.kind], if (cage(raw.kind)) -0.255 else -1.341));
+    const deck = arms.placed(shell.pos, shell.basis, vec(0, deck_height[raw.kind], -1.341));
     const post = rails.postHeight(m.y - deck_height[raw.kind]);
     return .{ .base = base, .body = shell.basis, .deck = deck, .post = post, .root = root.sub(head.z.scale(0.07 * r.punch * r.punch)), .head = head };
 }
@@ -771,7 +761,6 @@ pub fn draw(r: *gfx.Renderer, raw: vehicle.Vehicle, i: usize, alpha: f32, dist: 
         return;
     }
 
-    if (cage(raw.kind)) show(r, .yoke, p.deck, p.body);
     if (!far) show(r, .seat, p.deck, p.body);
     for (wings[i], 0..) |wing, side| {
         const right = side != 0;

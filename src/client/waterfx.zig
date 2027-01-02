@@ -10,6 +10,7 @@ const Vec3 = shared.math.Vec3;
 const terrain = shared.terrain;
 const clamp01 = shared.math.clamp01;
 const air = @import("air.zig");
+const samtruck = @import("samtruck.zig");
 const driving = @import("driving.zig");
 const sound = @import("audio.zig");
 const vehicleart = @import("vehicleart.zig");
@@ -274,11 +275,13 @@ pub fn update(g: *const Game, dt: f32) void {
         carwake.advance(dt);
         if (driving.seat) |i| {
             const car = &g.vehicles[i];
-            if (!car.twoWheeled()) carwake.drive(i, car, eye, alpha, dt);
+            carwake.drive(i, car, eye, alpha, dt);
         }
+
+        for (&samtruck.trucks, 0..) |*t, n| carwake.haul(n, t, eye, alpha, dt);
     }
     for (&g.vehicles, &state.wheels, 0..) |*car, *delay, i| {
-        if (amphibious and !car.twoWheeled()) {
+        if (amphibious) {
             if (driving.seat != i) carwake.drive(i, car, eye, alpha, dt);
         } else if (nearby(eye, car.pos)) drive(delay, car, sea.level, dt);
     }

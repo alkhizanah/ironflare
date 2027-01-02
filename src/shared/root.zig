@@ -47,7 +47,6 @@ pub const brawlclips = @import("brawlclips.zig");
 pub const maps = @import("maps/registry.zig");
 pub const net = @import("net.zig");
 pub const grid = @import("grid.zig");
-pub const longtravel = @import("longtravel.zig");
 pub const nav = @import("nav.zig");
 pub const routes = @import("routes.zig");
 pub const botmind = @import("botmind.zig");

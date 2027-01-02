@@ -22,7 +22,7 @@ fn selected(g: *const game.Game) ?Mount {
     if (truck.seat) |i| {
         const t = truck.trucks[i];
         if (!t.active or t.hp <= 0) return null;
-        return .{ .kind = if (t.kind == .battle_tank) .cannon else .launcher, .seat = i };
+        return .{ .kind = if (t.kind.cannon()) .cannon else .launcher, .seat = i };
     }
     return .{ .kind = .car, .seat = @import("carguns.zig").armed(g) orelse return null };
 }

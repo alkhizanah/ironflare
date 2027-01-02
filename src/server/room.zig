@@ -1057,7 +1057,7 @@ pub const Room = struct {
             net.RideKind.ground => if (d.index >= shared.vehicle.count) return false,
             net.RideKind.fighter => if (d.index >= map.jets.len and d.index != map.jets.len + slot) return false,
             net.RideKind.ship => if (d.index >= map.ships.len) return false,
-            net.RideKind.truck => if (d.index >= map.trucks.len) return false,
+            net.RideKind.truck => if (d.index >= map.trucks.len or !shared.samtruck.fielded(d.index)) return false,
             else => return false,
         }
         for (&r.ents, 0..) |*other, i| {

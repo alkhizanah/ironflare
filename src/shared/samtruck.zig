@@ -28,10 +28,59 @@ pub const damage: f32 = 1100;
 pub const Kind = enum(u8) {
     battle_tank,
     strela,
+    t12,
+    abrams,
+    predator,
+    rover,
+
+    pub fn cannon(kind: Kind) bool {
+        return kind != .strela and kind != .rover;
+    }
+
+    pub fn wheeled(kind: Kind) bool {
+        return switch (kind) {
+            .strela, .predator, .rover => true,
+            else => false,
+        };
+    }
+
+    pub fn top(kind: Kind) f32 {
+        return switch (kind) {
+            .predator => 26,
+            .rover => 21,
+            else => 16,
+        };
+    }
+
+    pub fn reach(kind: Kind) f32 {
+        return if (kind == .rover) 0.45 else lift_high;
+    }
+
+    pub fn sink(kind: Kind) f32 {
+        return if (kind == .predator) 0.94 else draft;
+    }
+
+    pub fn radii(kind: Kind) [2]f32 {
+        return switch (kind) {
+            .predator => .{ 0.441, 0.53 },
+            .rover => .{ 0.589, 0.589 },
+            else => .{ wheel_radius, wheel_radius },
+        };
+    }
+
+    pub fn keel(kind: Kind) [3]f32 {
+        const end = @min(2.75, kind.dimensions().z / 2 - 0.45);
+
+        return .{ end, 0, -end };
+    }
 
     pub fn name(kind: Kind) [:0]const u8 {
         return switch (kind) {
             .battle_tank => "Battle Tank",
+            .t12 => "T-12 Twin Cannon",
+            .abrams => "M1 Abrams",
+            .predator => "Predator LTA",
+            .rover => "Predator Rover",
             .strela => "9K31 Strela-1",
         };
     }
@@ -39,16 +88,32 @@ pub const Kind = enum(u8) {
     pub fn dimensions(kind: Kind) Vec3 {
         return switch (kind) {
             .battle_tank => vec(3.84, 3.05, 7.5),
+            .t12 => vec(3.78, 2.4, 6.24),
+            .abrams => vec(3.5, 2.55, 7.55),
+            .predator => vec(2.85, 2.18, 5.8),
+            .rover => vec(3.7, 3.54, 4.8),
             .strela => vec(2.67, 3.5, 6.4),
         };
     }
 
     pub fn wheelSide(kind: Kind) f32 {
-        return if (kind == .strela) 1.14 else 1.42;
+        return switch (kind) {
+            .strela => 1.14,
+            .predator => 1.126,
+            .rover => 1.373,
+            else => 1.42,
+        };
     }
 
     pub fn contacts(kind: Kind) [2]f32 {
-        return if (kind == .strela) .{ 1.61, -1.882 } else .{ 2.72, -2.24 };
+        return switch (kind) {
+            .battle_tank => .{ 2.72, -2.24 },
+            .strela => .{ 1.61, -1.882 },
+            .t12 => .{ 2.28, -2.39 },
+            .abrams => .{ 2.35, -2.15 },
+            .predator => .{ 2.016, -2.014 },
+            .rover => .{ 1.81, -1.811 },
+        };
     }
 };
 
@@ -57,11 +122,23 @@ pub const tank_salvos: u8 = 2;
 pub const cannon_gap = carguns.shell_gap;
 pub const tank_rearm: f32 = 1.4;
 
+pub const roster = [_]Kind{ .battle_tank, .t12, .abrams, .predator, .rover, .strela };
+
 pub fn kindOf(slot: usize) Kind {
-    return if (slot % 2 == 0) .strela else .battle_tank;
+    return switch (slot % 8) {
+        1, 7 => .battle_tank,
+        2 => .abrams,
+        3 => .t12,
+        4 => .predator,
+        5 => .rover,
+        else => .strela,
+    };
 }
 
-const top: f32 = 16;
+pub fn fielded(slot: usize) bool {
+    return std.mem.indexOfScalar(Kind, &roster, kindOf(slot)) != null;
+}
+
 const reverse: f32 = 5;
 const push: f32 = 4.2;
 const brake: f32 = 11;
@@ -73,10 +150,9 @@ const steer_rate: f32 = 1.1;
 const gravity: f32 = 22;
 const climb: f32 = 0.75;
 const steepest: f32 = 0.62;
-const wade: f32 = 1;
+pub const draft: f32 = 1.22;
 const probe_r: f32 = 0.25;
 const keel_r: f32 = 1.45;
-const keel = [_]f32{ 2.75, 0, -2.75 };
 const stride: f32 = 0.35;
 const still: f32 = 0.6;
 const settle_time: f32 = 0.5;
@@ -131,7 +207,7 @@ pub const Truck = struct {
     lock: guided.Lock = .{},
 
     pub fn missileWait(t: Truck) f32 {
-        const refill = if (t.kind == .battle_tank) tank_rearm else reload_time;
+        const refill = if (t.kind.cannon()) tank_rearm else reload_time;
         return @max(t.gap, t.guided_wait, if (t.rounds == 0) refill - t.reload else 0);
     }
 
@@ -164,7 +240,7 @@ pub fn spawnKind(kind: Kind, pos: Vec3, yaw: f32) Truck {
         .prev = pos,
         .yaw = yaw,
         .prev_yaw = yaw,
-        .rounds = if (kind == .battle_tank) tank_salvos else max_rounds,
+        .rounds = if (kind.cannon()) tank_salvos else max_rounds,
     };
 }
 
@@ -172,7 +248,7 @@ pub fn wrap(a: f32) f32 {
     return std.math.atan2(@sin(a), @cos(a));
 }
 
-fn ground(pieces: []const map.Piece, x: f32, z: f32, y: f32) f32 {
+fn ground(pieces: []const map.Piece, x: f32, z: f32, y: f32, sink: f32) f32 {
     var best = terrain.height(x, z);
     const box: geom.Rect = .{ .min_x = x - probe_r, .max_x = x + probe_r, .min_z = z - probe_r, .max_z = z + probe_r };
     var near = grid.rect(pieces, box);
@@ -184,6 +260,8 @@ fn ground(pieces: []const map.Piece, x: f32, z: f32, y: f32) f32 {
     }
 
     if (floor.height(x, z, y + climb)) |t| best = @max(best, t);
+
+    if (terrain.waterSurface(x, z)) |level| best = @max(best, level - sink);
 
     return best;
 }
@@ -204,12 +282,6 @@ fn walled(pieces: []const map.Piece, p: Vec3) bool {
 fn closed(pieces: []const map.Piece, p: Vec3, from_y: f32) bool {
     if (@max(@abs(p.x), @abs(p.z)) > terrain.play - keel_r) return true;
 
-    const soil = terrain.height(p.x, p.z);
-
-    if (terrain.waterSurface(p.x, p.z)) |level| {
-        if (level - soil > wade and ground(pieces, p.x, p.z, from_y) < level - wade) return true;
-    }
-
     return walled(pieces, vec(p.x, from_y, p.z));
 }
 
@@ -217,7 +289,7 @@ fn fits(t: Truck, pieces: []const map.Piece, pos: Vec3, yaw: f32) bool {
     const f = math.flatDir(yaw);
     const rise = @tan(t.pitch);
 
-    for (keel) |k| {
+    for (t.kind.keel()) |k| {
         if (closed(pieces, pos.add(f.scale(k)), pos.y + rise * k)) return false;
     }
 
@@ -238,7 +310,7 @@ fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
     for ([_]f32{ -1, 1 }) |s| {
         for (axles, 0..) |z, i| {
             const p = t.pos.add(f.scale(z)).add(side.scale(s * wheel_side));
-            const y = ground(pieces, p.x, p.z, t.pos.y + @tan(t.pitch) * z);
+            const y = ground(pieces, p.x, p.z, t.pos.y + @tan(t.pitch) * z, t.kind.sink());
 
             if (i == 0) front += y * 0.5 else back += y * 0.5;
             if (s > 0) left += y * 0.5 else right += y * 0.5;
@@ -256,7 +328,7 @@ fn rest(t: *Truck, pieces: []const map.Piece, dt: f32, snap: bool) void {
 
     const support = battle_ground.support(t.pos, t.yaw, t.pitch + (if (snap) 0 else t.nod), t.roll, .{
         vec(wheel_side, 0, axles[0]), vec(wheel_side, 0, axles[1]),
-    }, t.kind == .battle_tank);
+    }, !t.kind.wheeled());
     const y = @max(mean, support);
 
     if (snap) {
@@ -310,10 +382,18 @@ pub fn settle(t: *Truck, pieces: []const map.Piece) void {
     t.prev_yaw = t.yaw;
 }
 
+pub fn wetness(pos: Vec3) f32 {
+    const level = terrain.waterSurface(pos.x, pos.z) orelse return 0;
+
+    return math.clamp01((level - @max(terrain.height(pos.x, pos.z), pos.y - 0.4)) / draft);
+}
+
 pub fn free(pieces: []const map.Piece, pos: Vec3, yaw: f32) bool {
     var t = spawn(pos, yaw);
 
     settle(&t, pieces);
+
+    if (wetness(t.pos) > 0) return false;
 
     return fits(t, pieces, t.pos, yaw) and @abs(t.pitch) < 0.2 and @abs(t.roll) < 0.2;
 }
@@ -325,7 +405,7 @@ pub fn drive(t: *Truck, input: Input, pieces: []const map.Piece, dt: f32) void {
     const planted = t.fall == 0;
     const before = t.speed;
     const paved = terrain.roadDistance(t.pos.x, t.pos.z) < terrain.road_half + 1;
-    const limit = if (paved) top else top * rough;
+    const limit = t.kind.top() * (if (paved) @as(f32, 1) else rough);
     const gas = std.math.clamp(input.throttle, -1, 1);
 
     if (planted) {
@@ -457,7 +537,7 @@ fn depth(t: Truck, pieces: []const map.Piece, pos: Vec3) usize {
     const f = math.flatDir(t.yaw);
     var n: usize = 0;
 
-    for (keel) |k| n += @intFromBool(closed(pieces, pos.add(f.scale(k)), pos.y + @tan(t.pitch) * k));
+    for (t.kind.keel()) |k| n += @intFromBool(closed(pieces, pos.add(f.scale(k)), pos.y + @tan(t.pitch) * k));
 
     return n;
 }
@@ -502,10 +582,10 @@ fn slewTo(t: *Truck, heading: f32, elevation: f32, dt: f32) void {
 }
 
 pub fn aim(t: *Truck, yaw: f32, pitch: f32, dt: f32) void {
-    if (t.kind == .battle_tank) {
+    if (t.kind.cannon()) {
         _ = trackCannon(t, yaw, pitch, dt);
     } else {
-        slewTo(t, yaw - t.yaw, std.math.clamp(pitch, lift_low, lift_high), dt);
+        slewTo(t, yaw - t.yaw, std.math.clamp(pitch, lift_low, t.kind.reach()), dt);
     }
 }
 
@@ -514,11 +594,11 @@ pub fn idle(t: *Truck, dt: f32) void {
 }
 
 pub fn clock(t: *Truck, dt: f32) void {
-    t.gap = if (t.kind == .battle_tank) carguns.shellDelay(t.gap, dt) else @max(0, t.gap - dt);
+    t.gap = if (t.kind.cannon()) carguns.shellDelay(t.gap, dt) else @max(0, t.gap - dt);
     t.guided_wait = @max(0, t.guided_wait - dt);
     t.recoil = @max(0, t.recoil - dt * 3.2);
 
-    const cannon = t.kind == .battle_tank;
+    const cannon = t.kind.cannon();
     const capacity = if (cannon) tank_salvos else max_rounds;
 
     if (t.rounds >= capacity) {
@@ -550,7 +630,7 @@ pub fn sees(from: Vec3, look: Vec3, at: Vec3) ?f32 {
 pub const Trouble = enum { none, moving, empty, locking, waiting };
 
 pub fn trouble(t: Truck, gunner: bool) Trouble {
-    if (t.kind == .battle_tank) return if (t.gap > 0) .waiting else .none;
+    if (t.kind.cannon()) return if (t.gap > 0) .waiting else .none;
 
     if (t.rounds == 0) return .empty;
 
@@ -562,7 +642,7 @@ pub fn trouble(t: Truck, gunner: bool) Trouble {
 }
 
 pub fn fireCannon(t: *Truck) bool {
-    if (t.kind != .battle_tank or !t.alive() or trouble(t.*, false) != .none) return false;
+    if (!t.kind.cannon() or !t.alive() or trouble(t.*, false) != .none) return false;
 
     t.gap = cannon_gap;
     t.recoil = 1;
@@ -578,7 +658,7 @@ pub fn fireTankVolley(t: *Truck) bool {
 }
 
 pub fn fire(t: *Truck, muzzle: Vec3, dir: Vec3, owner: u8, gunner: bool) ?guided.Missile {
-    if (t.kind != .strela or trouble(t.*, gunner) != .none) return null;
+    if (t.kind.cannon() or trouble(t.*, gunner) != .none) return null;
 
     t.rounds -= 1;
     t.gap = carguns.gap;
@@ -705,7 +785,7 @@ test "a wall stops the truck at any speed" {
         for ([_]f32{ 1.0 / 60.0, 1.0 / 20.0 }) |step| {
             const t = hitWall(speed, 0, step);
 
-            try std.testing.expect(t.pos.z < 20 - keel[0]);
+            try std.testing.expect(t.pos.z < 20 - t.kind.keel()[0]);
             try std.testing.expect(t.pos.z > 8);
         }
     }
@@ -715,7 +795,7 @@ test "turning into a wall never puts a corner through it" {
     for ([_]f32{ -1, -0.4, 0.4, 1 }) |steer| {
         const t = hitWall(16, steer, tick);
 
-        for (keel) |k| try std.testing.expect(t.pos.add(t.forward().scale(k)).z < 20);
+        for (t.kind.keel()) |k| try std.testing.expect(t.pos.add(t.forward().scale(k)).z < 20);
     }
 }
 

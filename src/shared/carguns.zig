@@ -442,14 +442,13 @@ test "a car missile reaches a driving car, a ship and a passing jet" {
     }
 }
 
-test "a car salvo downs a bike, two down a sports car and three down the heavy buggies" {
+test "a car salvo downs a bike, two down a car" {
     const truck = @import("samtruck.zig");
 
     try std.testing.expect(damage * 2 < truck.damage and reach < truck.lock_far);
 
     for (vehicle.specs) |s| {
-        const heavy = std.mem.eql(u8, s.name, "Ridgeback") or std.mem.eql(u8, s.name, "Sandviper");
-        const shots: f32 = if (s.class == .bike) 1 else if (heavy) 3 else 2;
+        const shots: f32 = if (s.class == .bike) 1 else 2;
         try std.testing.expect(s.hp > damage * (shots - 1) and s.hp <= damage * shots);
     }
 }

@@ -170,9 +170,6 @@ const bike_pipes = [_]struct { dir: []const u8, at: Vec3 }{
 };
 
 const outlets = [_]Outlet{
-    .{ .dir = "dune", .x = 0.21, .y = 1.13, .z = -1.83, .rise = 0.5, .lamp = .{ 0.24, 0.965 } },
-    .{ .dir = "ridgeback", .x = 0.34, .y = 0.9, .z = -1.62, .lamp = .{ 0.36, 0.935 } },
-    .{ .dir = "sandviper", .x = 0.445, .y = 0.8, .z = -1.97, .rise = 0.1, .lamp = .{ 0.3, 0.955 } },
     .{ .dir = "trevita", .x = 0, .y = 0.22, .lamp = .{ 0.7, 0.73 }, .wing = 0.84 },
     .{ .dir = "vesper", .x = 0.11, .y = 0.51, .lamp = .{ 0.6, 0.66 } },
     .{ .dir = "strada", .x = 0.61, .y = 0.33, .z = -2.14, .lamp = .{ 0.72, 0.94 } },
@@ -181,9 +178,6 @@ const outlets = [_]Outlet{
     .{ .dir = "zerouno", .x = 0.25, .y = 0.35, .lamp = .{ 0.8, 0.76 } },
     .{ .dir = "veneno", .x = 0, .y = 0.25, .lamp = .{ 0.75, 0.72 } },
     .{ .dir = "cinnabar", .x = 0.11, .y = 0.41, .lamp = .{ 0.80, 0.66 } },
-    .{ .dir = "veloce", .x = 0.106, .y = 0.557, .z = -2.266, .lamp = .{ 0.68, 0.712 } },
-    .{ .dir = "longtail", .x = 0.092, .y = 0.573, .z = -2.392, .lamp = .{ 0.602, 0.611 } },
-    .{ .dir = "biomanta", .x = 0.397, .y = 0.426, .z = -2.279, .lamp = .{ 0.775, 0.651 } },
     .{ .dir = "zonda", .x = 0.045, .y = 0.47, .lamp = .{ 0.72, 0.62 } },
     .{ .dir = "p918", .x = 0.32, .y = 0.97, .z = -1.06, .rise = -0.1, .splay = 0.12, .lamp = .{ 0.7, 0.72 } },
     .{ .dir = "chiron", .x = 0.1, .y = 0.27, .lamp = .{ 0.72, 0.66 } },
@@ -1035,13 +1029,7 @@ pub fn battleSocket(kind: usize, i: usize, pos: Vec3, basis: Basis) ?Socket {
     }
     const side: f32 = if (i % 2 == 0) -1 else 1;
     const outlet = outletFor(kind);
-    const four = std.mem.eql(u8, h.dir, "veloce");
-    const p = if (four) blk: {
-        if (i >= 4) return null;
-        // Centers of the two mirrored pairs in tools/cars/veloce.py.
-        const x: f32 = if (i < 2) 0.06 else 0.152;
-        break :blk Vec3{ .x = x, .y = 0.562, .z = -2.296 + 0.021 * x };
-    } else blk: {
+    const p = blk: {
         const spot = pipes[kind] orelse if (outlet) |o|
             Vec3{ .x = o.x, .y = o.y, .z = o.z orelse -vehicle.specs[kind].length * 0.48 }
         else
@@ -2502,9 +2490,8 @@ pub fn battleFlames(fx: fxlib.Fx, v: fxlib.View, g: *const Game) void {
         const f = Frame{ .pos = shell.pos, .basis = shell.basis };
         const first = battleSocket(car.kind, 0, f.pos, f.basis) orelse continue;
         const pipe = @abs(first.tip.sub(f.pos).dot(f.basis.x));
-        const four = std.mem.eql(u8, vehicleart.heroes[car.kind].dir, "veloce");
         // Keep tightly grouped outlets distinct without moving their roots.
-        const width: f32 = if (four) 0.27 else if (bike) 0.66 * 0.78 else if (pipe > 0.001 and pipe < 0.25) 0.5 else 0.78;
+        const width: f32 = if (bike) 0.66 * 0.78 else if (pipe > 0.001 and pipe < 0.25) 0.5 else 0.78;
         const push = if (car.boost_start > 0) kick(0.35 - car.boost_start) else 0;
         const jet = Flame{ .burn = burn, .level = level, .push = push, .reach = flameReach(car, burn, push), .width = width, .time = g.time, .slot = slot };
 

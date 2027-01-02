@@ -29,7 +29,7 @@ fn rack(d: net.Ride) ?Rack {
             const k = guns.kindOf(d.index);
             return .{ .count = k.tubes, .gap = guns.gap, .reload = k.reload, .damage = guns.damage };
         },
-        Ride.truck => return if (sam.kindOf(d.index) == .strela)
+        Ride.truck => return if (!sam.kindOf(d.index).cannon())
             .{ .count = sam.max_rounds, .gap = guns.gap, .reload = sam.reload_time, .damage = sam.damage }
         else
             .{ .count = sam.tank_salvos, .gap = guns.gap, .reload = sam.tank_rearm, .damage = guns.shell_jet },
@@ -287,7 +287,7 @@ fn accept(r: *Room, i: usize, ev: net.Event) bool {
         if (d.kind == Ride.ground or d.kind == Ride.truck) {
             if (ev.what != @backingInt(guided.Kind.air)) return false;
             if (d.kind == Ride.ground and ev.id == net.none and ev.vel.length() >= guns.shell_speed - 1 and ev.vel.sub(velocity(d)).length() >= 75) return true;
-            if (d.kind == Ride.truck and sam.kindOf(d.index) != .strela) return false;
+            if (d.kind == Ride.truck and sam.kindOf(d.index).cannon()) return false;
             const twin = d.kind == Ride.ground;
             const second = twin and pair != null and pair.?.matches(r.tick, d.index, ev);
             if (!second) {
@@ -333,7 +333,7 @@ fn accept(r: *Room, i: usize, ev: net.Event) bool {
     if (n == 0) {
         const dwell: f32 = if (fighter) 0.7 else guns.air_lock;
         if (!guided.same(c.lock.target, wanted) or c.lock_token != target.token or c.lock.held + 2 * dt < dwell) return false;
-        if (d.kind == Ride.truck and sam.kindOf(d.index) == .strela and c.parked +| 2 < ticks(0.5)) return false;
+        if (d.kind == Ride.truck and !sam.kindOf(d.index).cannon() and c.parked +| 2 < ticks(0.5)) return false;
         if (!clear(ev.pos, at) or !ammo.spend(r.tick, k)) return false;
         if (burst) {
             c.burst = .{};
@@ -488,7 +488,7 @@ test "Battle volley respects each launcher magazine and accepts a direct bazooka
     const kinds = [_]net.Ride{
         .{ .kind = Ride.ground, .index = 0 },
         .{ .kind = Ride.ground, .index = @intCast(bike) },
-        .{ .kind = Ride.truck, .index = 1 },
+        .{ .kind = Ride.truck, .index = 0 },
         .{ .kind = Ride.ship },
         .{ .kind = Ride.fighter },
     };
@@ -678,9 +678,9 @@ test "ground missile reload rejects rapid ordinary and mixed launches across dri
     try std.testing.expect(!e.control.impact(e.ride, r.tick, guns.damage / 2));
 }
 
-test "ground missile reload gates the next tank and Strela volley but not the two follow-ups" {
-    for (0..2) |index| {
-        var f = try Fixture.init(.{ .kind = Ride.truck, .index = @intCast(index) });
+test "ground missile reload gates the next truck volley but not the two follow-ups" {
+    for ([_]u8{ 0, 2 }) |index| {
+        var f = try Fixture.init(.{ .kind = Ride.truck, .index = index });
         const r = f.room;
         defer std.testing.allocator.destroy(r);
         f.advance(40);

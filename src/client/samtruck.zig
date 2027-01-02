@@ -14,6 +14,7 @@ const arms = @import("arms.zig");
 const blasts = @import("boom.zig");
 const wreckparts = @import("wreckparts.zig");
 const aimcam = @import("aimcam.zig");
+const balloon = @import("balloon.zig");
 const crews = @import("crews.zig");
 const missilecam = @import("missilecam.zig");
 const haptics = @import("haptics.zig");
@@ -35,17 +36,23 @@ const View = game_mod.View;
 
 pub const count = shared.maps.battle.most_berths;
 
-const Part = enum { hull, turret, weapon, wheel };
+const Part = enum { hull, turret, weapon, wheel, rear };
 const part_count = std.enums.values(Part).len;
 
 const Look = struct { lods: [3]?rl.Model = .{ null, null, null } };
 
 const Mount = struct { turret: Vec3, weapon: Vec3 };
-const mounts = [2]Mount{
+const mounts = [_]Mount{
     .{ .turret = vec(0, 1.637, -0.263), .weapon = vec(0, 0.538, 1.595) },
     .{ .turret = vec(-0.013, 2.222, 0.008), .weapon = vec(-0.220, 1.041, -0.913) },
+    .{ .turret = vec(0, 1.192, 0.46), .weapon = vec(-0.046, 0.166, 1.297) },
+    .{ .turret = vec(0, 1.567, 0.329), .weapon = vec(0.009, 0.234, 1.124) },
+    .{ .turret = vec(0, 1.812, -0.809), .weapon = vec(0, 0.119, 0.217) },
+    .{ .turret = vec(0, 2.412, 0.36), .weapon = vec(0, 0.223, 0) },
 };
 const tubes = [_]f32{ 1.12, -0.66, 0.75, -0.29 };
+const barrel: f32 = 0.437;
+const pods = [_]f32{ 0.58, -0.58, 0.46, -0.46 };
 
 const lod_reach: [2]f32 = if (assets.mobile) .{ 9, 60 } else .{ 42, 130 };
 const draw_reach: f32 = 700;
@@ -58,10 +65,32 @@ const look_gap: f32 = 0.1;
 
 pub var trucks: [count]rules.Truck = @splat(.{});
 pub var seat: ?usize = null;
+
+const Floats = struct { swell: f32 = 0, was: f32 = 0, pace: f32 = 0 };
+
+var floats: [count]Floats = @splat(.{});
+var balloons: ?balloon.Rig = null;
+
+fn inflate(dt: f32) void {
+    for (&trucks, &floats) |t, *f| {
+        if (!t.active) {
+            f.* = .{};
+
+            continue;
+        }
+
+        const soon = t.pos.add(t.forward().scale(t.speed * 0.18));
+        const level = terrain.waterSurface(soon.x, soon.z);
+        const depth = if (level) |y| (if (t.pos.y < y + 3) y - terrain.height(soon.x, soon.z) else 0) else 0;
+
+        f.was = f.swell;
+        shared.vehicle.amphibious.spring(&f.swell, &f.pace, shared.vehicle.amphibious.swellFor(depth), 11, dt);
+    }
+}
 pub var place: u8 = 0;
 
 var homes: [count]struct { pos: Vec3, yaw: f32 } = @splat(.{ .pos = .{}, .yaw = 0 });
-var looks: [2][part_count]Look = @splat(@splat(.{}));
+var looks: [folders.len][part_count]Look = @splat(@splat(.{}));
 var rock: [count][2]f32 = @splat(@splat(0));
 var rock_rate: [count][2]f32 = @splat(@splat(0));
 var loaded = false;
@@ -75,7 +104,7 @@ var seen: ?guided.Target = null;
 var nope: rules.Trouble = .none;
 var nope_left: f32 = 0;
 
-const folders = [_][]const u8{ "battle_tank", "strela" };
+const folders = [_][]const u8{ "battle_tank", "strela", "t12", "abrams", "predator", "rover" };
 const model_maps = [_]usize{
     rl.MATERIAL_MAP_ALBEDO,    rl.MATERIAL_MAP_NORMAL,    rl.MATERIAL_MAP_METALNESS,
     rl.MATERIAL_MAP_ROUGHNESS, rl.MATERIAL_MAP_OCCLUSION, rl.MATERIAL_MAP_EMISSION,
@@ -94,7 +123,7 @@ fn loadPart(kind: rules.Kind, part: Part, suffix: []const u8) ?rl.Model {
     etc.apply(m, path);
 
     if (ownsTextures(kind, part) and suffix.len == 0) {
-        if (kind == .battle_tank) {
+        if (kind != .strela) {
             for (m.materials[1..@intCast(m.materialCount)]) |material| tankFinish(material);
         } else {
             const maps = m.materials[@intCast(m.meshMaterial[0])].maps;
@@ -137,13 +166,15 @@ fn tankFinish(material: rl.Material) void {
 }
 
 fn ownsTextures(kind: rules.Kind, part: Part) bool {
-    return part == .hull or (kind == .battle_tank and part == .turret);
+    return part == .hull or (part == .turret and (kind == .battle_tank or kind == .t12));
 }
 
 fn wear(m: rl.Model, from: rl.Model) void {
-    const skin = from.materials[@intCast(from.meshMaterial[0])];
+    const paired = m.materialCount == from.materialCount;
 
     for (1..@intCast(m.materialCount)) |i| {
+        const skin = from.materials[if (paired) i else @intCast(from.meshMaterial[0])];
+
         for (model_maps) |slot| m.materials[i].maps[slot] = skin.maps[slot];
     }
 }
@@ -158,7 +189,7 @@ pub fn load() void {
             const base = loadPart(kind, part, "") orelse continue;
             const source = if (ownsTextures(kind, part))
                 base
-            else if (kind == .battle_tank)
+            else if (ownsTextures(kind, .turret))
                 parts[@backingInt(Part.turret)].lods[1] orelse base
             else
                 parts[@backingInt(Part.hull)].lods[1] orelse base;
@@ -180,7 +211,10 @@ pub fn load() void {
 }
 
 pub fn unload() void {
-    var freed: [32]c_uint = undefined;
+    if (balloons) |rig| rig.unload();
+
+    balloons = null;
+    var freed: [64]c_uint = undefined;
     var n: usize = 0;
 
     for (std.enums.values(rules.Kind), &looks) |kind, *parts| {
@@ -228,6 +262,7 @@ pub fn put(index: usize, pos: Vec3, yaw: f32) void {
 const Toss = struct { on: bool = false, pos: Vec3 = .{}, prev: Vec3 = .{}, vel: Vec3 = .{}, basis: Basis = undefined, axis: Vec3 = .{ .x = 1 }, spin: f32 = 0, rest: f32 = 0 };
 
 var tosses: [count]Toss = @splat(.{});
+var next_barrel: [count]u1 = @splat(0);
 
 fn pop(g: *Game, i: usize) void {
     const t = trucks[i];
@@ -310,7 +345,7 @@ pub fn park(g: *Game) void {
 }
 
 pub fn cannonSelected() bool {
-    return if (seat) |i| trucks[i].kind == .battle_tank else false;
+    return if (seat) |i| trucks[i].kind.cannon() else false;
 }
 
 pub fn engine() f32 {
@@ -399,6 +434,8 @@ pub fn exit(g: *Game) void {
 pub fn tick(g: *Game, c: Controls) void {
     const dt = movement.dt;
 
+    defer inflate(dt);
+
     for (&trucks, 0..) |*t, i| {
         if (!t.alive() or @import("battleonline.zig").pilotOf(arms.truckTarget(i)) != null) continue;
 
@@ -425,7 +462,7 @@ pub fn tick(g: *Game, c: Controls) void {
             }
         }
 
-        if (mine and t.kind == .battle_tank) {
+        if (mine and t.kind.cannon()) {
             const target = rules.trackCannon(t, g.yaw, g.pitch, dt);
             if (@import("battlescope.zig").active()) g.pitch = target.pitch;
         } else if (mine) {
@@ -460,7 +497,14 @@ fn muzzleOf(t: rules.Truck, tube: usize, rear: bool) struct { at: Vec3, dir: Vec
     const weapon = arms.tipped(ring, t.lift);
     const mount = mounts[@backingInt(t.kind)];
     const base = arms.placed(arms.placed(t.pos, chassis, mount.turret), ring, mount.weapon);
-    const nozzle = if (t.kind == .battle_tank) vec(0, 0, 4.19) else vec(tubes[tube], -0.075, if (rear) -1.02 else 1.12);
+    const nozzle = switch (t.kind) {
+        .abrams => vec(-0.02, 0, 4.15),
+        .predator => vec(if (tube == 0) 0.17 else -0.17, 0, 2.07),
+        .rover => vec(pods[tube], 0.24, if (rear) -0.8 else 1.5),
+        .battle_tank => vec(0, 0, 4.19),
+        .strela => vec(tubes[tube], -0.075, if (rear) -1.02 else 1.12),
+        .t12 => vec(if (tube == 0) barrel else -barrel, -0.023, 3.63),
+    };
 
     return .{ .at = arms.placed(base, weapon, nozzle), .dir = weapon.z };
 }
@@ -468,12 +512,12 @@ fn muzzleOf(t: rules.Truck, tube: usize, rear: bool) struct { at: Vec3, dir: Vec
 pub fn volleyOrigin(i: usize) Vec3 {
     const t = trucks[i];
     const muzzle = muzzleOf(t, 0, false);
-    const center = if (t.kind == .battle_tank) muzzle.at else muzzle.at.add(muzzleOf(t, 1, false).at).scale(0.5);
+    const center = muzzle.at.add(muzzleOf(t, 1, false).at).scale(0.5);
     return center.add(muzzle.dir.scale(0.6));
 }
 
 pub fn releaseSalvo(i: usize, k: usize, n: usize) void {
-    if (i >= trucks.len or !trucks[i].alive() or trucks[i].kind != .strela) return;
+    if (i >= trucks.len or !trucks[i].alive() or trucks[i].kind.cannon()) return;
     // Match the inner pair, then the outer pair, to the four tubes.
     const tube = ([_]usize{ 3, 2, 1, 0 })[n];
     const front = muzzleOf(trucks[i], tube, false);
@@ -506,7 +550,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
             const gap = t.gap;
             rules.clock(t, dt);
 
-            if (seat == i and t.kind == .battle_tank) {
+            if (seat == i and t.kind.cannon()) {
                 const audio = @import("audio.zig");
                 const open = rules.cannon_gap * 0.5;
 
@@ -544,7 +588,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         place = if (want < 2) want else 1 - place;
     }
 
-    if (t.kind == .strela and @import("battle.zig").active()) {
+    if (!t.kind.cannon() and @import("battle.zig").active()) {
         t.lock = .{};
         if (c.fire_pressed and !@import("battleaa.zig").tracking()) {
             nope = .locking;
@@ -553,12 +597,12 @@ pub fn update(g: *Game, dt: f32, c: Controls) bool {
         return used;
     }
 
-    if (t.kind == .strela) {
+    if (!t.kind.cannon()) {
         sight(g, t, dt);
         guided.lockStep(&t.lock, seen, rules.lock_need, dt);
     }
 
-    if (t.kind == .battle_tank) {
+    if (t.kind.cannon()) {
         if ((c.fire_down or c.fire_pressed) and !@import("battle.zig").holding()) shoot(g, i, game_mod.you);
     } else if (c.fire_pressed) {
         const why = rules.trouble(t.*, place == 1);
@@ -612,11 +656,13 @@ pub fn launchFor(g: *Game, i: usize, owner: u8) void {
 fn shoot(g: *Game, i: usize, owner: u8) void {
     const t = &trucks[i];
 
-    if (t.kind == .battle_tank) {
+    if (t.kind.cannon()) {
         if (!rules.fireCannon(t)) return;
 
-        const muzzle = muzzleOf(t.*, 0, false);
+        const muzzle = muzzleOf(t.*, next_barrel[i], false);
         const by = arms.by;
+
+        next_barrel[i] ^= 1;
         arms.by = owner;
         defer arms.by = by;
         @import("jetarms.zig").roundPowered(g, muzzle.at, muzzle.dir, 680, null, 5);
@@ -884,7 +930,11 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
         const weapon = arms.tipped(ring, t.lift);
         const mount = mounts[@backingInt(t.kind)];
         const turret = if (loose) toss.prev.lerp(toss.pos, alpha) else arms.placed(pos, b, mount.turret);
-        const kick = weapon.z.scale(t.recoil * t.recoil * (if (t.kind == .battle_tank) @as(f32, 0.44) else 0.1));
+        const kick = weapon.z.scale(t.recoil * t.recoil * @as(f32, switch (t.kind) {
+            .predator => 0.16,
+            .strela, .rover => 0.1,
+            else => 0.44,
+        }));
         const parts = &looks[@backingInt(t.kind)];
         const authored = r.phase == .main and !burnt and lod < 2;
         const enable_maps = authored and !r.gun_mr;
@@ -895,17 +945,40 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
         drawPart(r, parts, .turret, lod, turret, ring, burnt, authored);
         drawPart(r, parts, .weapon, lod, arms.placed(turret, ring, mount.weapon).sub(kick), weapon, burnt, authored);
 
-        if (t.kind != .strela or (shadow and d > 24)) continue;
+        if (!t.kind.wheeled() or (shadow and d > 24)) continue;
 
-        for (t.kind.contacts(), 0..) |z, a| {
+        const swell = std.math.lerp(floats[which].was, floats[which].swell, alpha);
+        var fat: [4]rl.Matrix = undefined;
+        var n_fat: usize = 0;
+
+        defer if (n_fat > 0) {
+            if (balloons == null) balloons = balloon.Rig.init();
+
+            balloons.?.draw(r, fat[0..n_fat], !shadow and d < 38);
+        };
+
+        for (t.kind.contacts(), t.kind.radii(), 0..) |z, radius, a| {
+            const wheel: Part = if (a == 1 and parts[@backingInt(Part.rear)].lods[1] != null) .rear else .wheel;
+            const rolled = t.rolled * rules.wheel_radius / radius;
             const steer = if (a == 0) -t.steer else 0;
 
             for ([_]f32{ 1, -1 }) |side| {
                 const facing = arms.turned(b, steer + (if (side < 0) @as(f32, std.math.pi) else 0));
-                const at = arms.placed(pos, b, vec(side * t.kind.wheelSide(), rules.wheel_radius, z));
+                var at = arms.placed(pos, b, vec(side * t.kind.wheelSide(), radius, z));
+
+                if (swell > 0) {
+                    const low = balloon.droop((radius * (2 + shared.vehicle.amphibious.growth) - t.kind.sink() + 0.06) * swell, radius, at, b.y.y);
+
+                    at = at.sub(b.y.scale(low));
+                    fat[n_fat] = balloon.pose(.{ .centre = at, .basis = arms.tipped(facing, -rolled * side), .radius = radius, .half = if (t.kind == .rover) 0.4 else 0.19, .swell = swell, .droop = low, .outward = 1 });
+                    n_fat += 1;
+
+                    if (swell > balloon.covered) continue;
+                }
+
                 const hidden = eye.sub(at).dot(b.x) * side < 0;
 
-                drawPart(r, parts, .wheel, if (hidden) @min(lod + 1, 2) else lod, at, arms.tipped(facing, -t.rolled * side), burnt, authored and (!hidden or lod == 0));
+                drawPart(r, parts, wheel, if (hidden) @min(lod + 1, 2) else lod, at, arms.tipped(facing, -rolled * side), burnt, authored and (!hidden or lod == 0));
             }
         }
     }
@@ -946,9 +1019,9 @@ pub fn hud(g: *const Game, font: rl.Font, cam: rl.Camera3D) void {
     ui.text(font, t.kind.name(), x + 84 * u, base - 38 * u, 18 * u, ui.fade(ui.white, 0.85));
     ui.bar(x + 84 * u, base - 12 * u, 200 * u, 7 * u, math.clamp01(t.hp / rules.max_hp), if (t.hp < rules.max_hp * 0.3) ui.red else amber);
 
-    const mid = aimcam.place(cam, g.yaw, std.math.clamp(g.pitch, if (t.kind == .battle_tank) @as(f32, -1.25) else -0.55, 1.25));
+    const mid = aimcam.place(cam, g.yaw, std.math.clamp(g.pitch, if (t.kind.cannon()) @as(f32, -1.25) else -0.55, 1.25));
 
-    if (t.kind == .battle_tank) {
+    if (t.kind.cannon()) {
         const muzzle = muzzleOf(t, 0, false);
         const point = muzzle.at.add(muzzle.dir.scale(300));
         const at = rl.GetWorldToScreen(.{ .x = point.x, .y = point.y, .z = point.z }, cam);

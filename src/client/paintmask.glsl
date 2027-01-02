@@ -29,19 +29,6 @@ float paintMask(float mode, vec3 base, vec3 mk, vec4 tint, vec2 uv, vec3 p) {
         float tank = smoothstep(0.48, 0.56, p.y) * (1.0 - smoothstep(0.30, 0.37, abs(p.z - 0.10)));
         return tank * (1.0 - smoothstep(0.38, 0.58, hi));
     }
-    if (mode < 6.5) {
-        // Ivory composite panels, excluding the rough, dusty underside.
-        return smoothstep(0.54, 0.75, lo) * (1.0 - smoothstep(0.58, 0.74, mk.r));
-    }
-    if (mode < 7.5) {
-        // Red-orange cladding on the Ridgeback.
-        return smoothstep(0.16, 0.32, base.r - base.g) * (1.0 - smoothstep(0.47, 0.72, mk.r));
-    }
-    if (mode < 8.5) {
-        // Sandviper's warm sand shell is rougher than the road car finishes.
-        return smoothstep(0.36, 0.56, base.r) * smoothstep(0.035, 0.10, base.r - base.b)
-            * (1.0 - smoothstep(0.74, 0.84, mk.r));
-    }
     // Silver paint with black trim and coloured reflectors on the same slot.
     return smoothstep(0.25, 0.47, lo) * (1.0 - smoothstep(0.13, 0.25, hi - lo));
 }

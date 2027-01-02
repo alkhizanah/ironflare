@@ -2,6 +2,7 @@
 // batch. Each stamp records the stern's world-space position and orientation.
 // Once deposited, a wave spreads on its own even after the driver turns.
 const std = @import("std");
+const samtruck = @import("samtruck.zig");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const foam = @import("shipfoam.zig");
@@ -98,7 +99,7 @@ const Drop = struct {
     cell: fx.Cell,
 };
 
-var trails: [shared.vehicle.count]Trail = @splat(.{});
+var trails: [shared.vehicle.count + samtruck.trucks.len]Trail = @splat(.{});
 var drops: [if (mobile) 88 else 224]Drop = undefined;
 var count: usize = 0;
 var clock: f32 = 0;
@@ -168,7 +169,7 @@ fn toss(at: Vec3, vel: Vec3, force: f32, cell: fx.Cell) void {
 }
 
 fn entry(v: *const Vehicle, wheel: usize, level: f32, force: f32, velocity: Vec3, share: f32) void {
-    var at = v.wheelAt(wheel);
+    var at = v.wheelAt(if (v.twoWheeled()) wheel / 2 else wheel);
     at.y = level + 0.04;
     const away = v.right().scale(hands[wheel % 2]);
     const ahead = v.forward().scale(if (wheel < 2) 1 else -1);
@@ -216,7 +217,27 @@ fn touched(mask: u4, wheel: usize) bool {
     return mask & (@as(u4, 1) << @intCast(wheel)) != 0;
 }
 
+pub fn haul(n: usize, t: *const shared.samtruck.Truck, eye: Vec3, alpha: f32, dt: f32) void {
+    const wet = if (t.active and t.alive()) shared.samtruck.wetness(t.pos) else 0;
+    const size = t.kind.dimensions();
+    const stand = Vehicle{
+        .kind = 0,
+        .pos = t.pos,
+        .prev = t.prev,
+        .yaw = t.yaw,
+        .speed = t.speed,
+        .remote = true,
+        .marine = .{ .contact = if (wet > 0) 15 else 0, .support = wet, .progress = wet, .level = shared.terrain.waterSurface(t.pos.x, t.pos.z) orelse 0 },
+    };
+
+    trace(shared.vehicle.count + n, &stand, .{ size.z, size.x }, eye, alpha, dt);
+}
+
 pub fn drive(i: usize, raw: *const Vehicle, eye: Vec3, alpha: f32, dt: f32) void {
+    trace(i, raw, .{ raw.spec().length, raw.spec().width }, eye, alpha, dt);
+}
+
+fn trace(i: usize, raw: *const Vehicle, size: [2]f32, eye: Vec3, alpha: f32, dt: f32) void {
     const w = &trails[i];
     const m = raw.marine;
     if (m.contact == 0 and m.support == 0 and w.wet == 0 and w.len == 0 and w.bow == null and clock - w.last_wet >= 0.38) return;
@@ -237,7 +258,7 @@ pub fn drive(i: usize, raw: *const Vehicle, eye: Vec3, alpha: f32, dt: f32) void
         w.head = null;
         // Water briefly runs off the tires on takeoff or while climbing out.
         if (near and clock - w.last_wet < 0.38 and random() < dt * 17) {
-            const at = raw.wheelAt(@intFromFloat(random() * 4));
+            const at = raw.wheelAt(@intFromFloat(random() * @as(f32, if (raw.twoWheeled()) 2 else 4)));
             toss(at.add(.{ .y = -0.16 }), raw.forward().scale(raw.speed * 0.78).add(.{ .y = raw.vy * 0.8 - 0.6 }), 0.56, .streak);
         }
         return;
@@ -245,7 +266,6 @@ pub fn drive(i: usize, raw: *const Vehicle, eye: Vec3, alpha: f32, dt: f32) void
 
     w.last_wet = clock;
     const v = raw.eased(alpha);
-    const sp = v.spec();
     const reverse = v.speed < -0.1;
     const dir: f32 = if (reverse) -1 else 1;
     const right = v.right();
@@ -273,11 +293,11 @@ pub fn drive(i: usize, raw: *const Vehicle, eye: Vec3, alpha: f32, dt: f32) void
         .at = at,
         .forward = forward,
         .right = right,
-        .length = sp.length,
-        .width = sp.width,
+        .length = size[0],
+        .width = size[1],
         .power = power,
         .turn = turn,
-        .keel = v.marine.hull * v.marine.support,
+        .keel = v.marine.progress * v.marine.support,
         .wetted = undefined,
     };
     for (&bow.wetted, 0..) |*row, axle| {
@@ -297,11 +317,11 @@ pub fn drive(i: usize, raw: *const Vehicle, eye: Vec3, alpha: f32, dt: f32) void
     }
     const space = (0.36 + speed * (if (mobile) @as(f32, 0.094) else 0.061)) * (if (near) @as(f32, 1) else 1.65);
     w.deposit(.{
-        .at = at.sub(forward.scale(sp.length * 0.39)),
+        .at = at.sub(forward.scale(size[0] * 0.39)),
         .right = right.scale(dir),
         .born = clock,
         .along = w.run,
-        .beam = sp.width,
+        .beam = size[1],
         .strength = stern * power,
         .turn = turn * dir,
         .boost = v.exhaust_heat,
@@ -331,7 +351,7 @@ fn ribbon(w: *const Trail, eye: Vec3, view: pvs.View) void {
         // Taper the ends of every separate run. The first wet rear axle
         // and the last stamp before a jump otherwise leave a square edge.
         const end = if (i + 1 < w.len) !w.points[(w.first + i + 1) % capacity].joined else w.head == null;
-        const k: f32 = if (!s.joined or end) 0 else s.strength * (1 - smooth(0.56 * reach, reach, d)) * (1 - t);
+        const k: f32 = if (!s.joined or end) 0 else s.strength * smooth(0, 1.8, w.run - s.along) * (1 - smooth(0.56 * reach, reach, d)) * (1 - t);
         const at = s.at.add(.{ .y = 0.024 + d * 0.00075 });
         const along = s.along / (s.beam * 2.1);
         var rows: [3]foam.Side = undefined;

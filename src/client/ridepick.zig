@@ -19,7 +19,7 @@ const Class = sortie.Class;
 
 const names = [_][:0]const u8{ "CARS", "BIKES", "JETS", "SHIPS", "ARMOR" };
 const across = 4;
-const extra = [_][]const u8{ "skimmer", "grimtide", "battle_tank", "strela" };
+const extra = [_][]const u8{ "skimmer", "grimtide", "battle_tank", "t12", "abrams", "predator", "rover", "strela" };
 
 var sel: [names.len]usize = @splat(0);
 var tab: usize = 0;
@@ -69,7 +69,7 @@ fn count(class: Class) usize {
         },
         .jet => shared.jetfight.fleet.len,
         .ship => shared.ship.specs.len,
-        .truck => std.enums.values(shared.samtruck.Kind).len,
+        .truck => shared.samtruck.roster.len,
     };
 }
 
@@ -88,6 +88,7 @@ fn kindOf(class: Class, index: usize) u8 {
             return 0;
         },
         .jet => return shared.jetfight.fleet[index],
+        .truck => return @backingInt(shared.samtruck.roster[index]),
         else => return @intCast(index),
     }
 }
@@ -106,7 +107,7 @@ fn picture(class: Class, kind: u8, r: rl.Rectangle, a: f32) void {
         .car, .bike => return garage.picture(kind, r, a),
         .jet => return jetpics.draw(kind, r, a),
         .ship => kind,
-        .truck => shared.ship.specs.len + @as(usize, kind),
+        .truck => shared.ship.specs.len + (std.mem.indexOfScalar(shared.samtruck.Kind, &shared.samtruck.roster, @fromBackingInt(kind)) orelse return),
     };
     const tex = pictures[i] orelse return;
     const crop = crops[i];
@@ -128,7 +129,7 @@ fn facts(class: Class, kind: u8) Facts {
         .truck => .{
             .speed = 16,
             .hp = shared.samtruck.max_hp,
-            .arms = if (kind == @backingInt(shared.samtruck.Kind.battle_tank))
+            .arms = if (@as(shared.samtruck.Kind, @fromBackingInt(kind)).cannon())
                 .{ "Turret cannon", "Ground combat" }
             else
                 .{ "4 guided missiles", "Air defense" },

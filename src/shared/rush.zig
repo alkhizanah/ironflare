@@ -1,6 +1,5 @@
 const std = @import("std");
 const math = @import("math.zig");
-const longtravel = @import("longtravel.zig");
 const terrain = @import("terrain.zig");
 const vehicle = @import("vehicle.zig");
 const ramps = @import("ramps.zig");
@@ -700,19 +699,12 @@ pub fn springs(v: *Vehicle, dt: f32) void {
     s.landed = @max(0, s.landed - dt);
 
     if (!v.twoWheeled()) {
-        const long = longtravel.of(v.kind);
-        const rest: f32 = if (v.grounded or s.hopping) 0 else if (long) |l| l.hang else hang;
+        const rest: f32 = if (v.grounded or s.hopping) 0 else hang;
 
         s.squash_prev = s.squash;
 
-        if (long) |l| {
-            longtravel.rough(v, l, dt);
-            flex(&s.front, &s.front_v, &s.struck[0], rest, l, dt);
-            flex(&s.rear, &s.rear_v, &s.struck[1], rest, l, dt);
-        } else {
-            sway(&s.front, &s.front_v, &s.struck[0], rest, land_rate, dt);
-            sway(&s.rear, &s.rear_v, &s.struck[1], rest, land_rate, dt);
-        }
+        sway(&s.front, &s.front_v, &s.struck[0], rest, land_rate, dt);
+        sway(&s.rear, &s.rear_v, &s.struck[1], rest, land_rate, dt);
 
         if (v.droop > 0) extend(v) else if (v.grounded and s.landed <= 0) {
             const push = (1 - v.load) * load_push * dt;
@@ -745,24 +737,6 @@ pub fn extend(v: *Vehicle) void {
     s.rear_v = pace;
 }
 
-fn flex(x: *f32, speed: *f32, struck: *bool, rest: f32, long: *const longtravel.Long, dt: f32) void {
-    if (struck.* and x.* > 0) {
-        x.* += @min(speed.*, -x.* * land_fall) * dt;
-
-        return;
-    }
-
-    struck.* = false;
-
-    const off = x.* - rest;
-    const rate = if (off < 0 and rest <= 0) long.stiff else long.settle;
-    const share: f32 = if (rest > 0) 1 else if (off > 0 and speed.* < 0) 0.72 else long.damp;
-
-    speed.* -= (rate * off + 2 * share * speed.*) * rate * dt;
-    x.* += speed.* * dt;
-    longtravel.stop(long, x, speed);
-}
-
 pub fn sway(x: *f32, speed: *f32, struck: *bool, rest: f32, lift: f32, dt: f32) void {
     if (struck.* and x.* > 0) {
         x.* += @min(speed.*, -x.* * land_fall) * dt;
@@ -787,8 +761,7 @@ fn compress(v: *Vehicle, axle: u8, load: f32) void {
 
         break :blk @min((if (axle == 0) ride.front else ride.rear) * bike_travel, bike_deep);
     } else vehicle.arches[v.kind][axle];
-    const stiff = if (longtravel.of(v.kind)) |long| long.stiff * 1.25 else land_stiff;
-    const push = -depth * stiff * land_push * (land_least + (1 - land_least) * load);
+    const push = -depth * land_stiff * land_push * (land_least + (1 - land_least) * load);
 
     if (axle == 0) s.front_v = push else s.rear_v = push;
 
@@ -803,7 +776,7 @@ pub fn touch(v: *Vehicle, sink: f32, pitch: f32, roll: f32) void {
     const side = std.math.clamp(if (two) 0 else flip + v.roll - v.ground_roll - roll, -0.4, 0.4);
     const load = math.clamp01(sink / hop_full);
 
-    s.hop = if (s.hopping or longtravel.is(v.kind)) 0 else hop_rise * math.clamp01((sink - hop_from) / (hop_full - hop_from));
+    s.hop = if (s.hopping) 0 else hop_rise * math.clamp01((sink - hop_from) / (hop_full - hop_from));
     s.hopping = false;
     s.weight = air_gravity;
 

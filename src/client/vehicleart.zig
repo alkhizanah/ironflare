@@ -8,8 +8,7 @@ const rlgl = @import("rlgl");
 const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const gfx = @import("gfx.zig");
-const buggy = @import("buggy.zig");
-const keel = @import("keel.zig");
+const balloon = @import("balloon.zig");
 const carwindows = @import("carwindows.zig");
 const wreckparts = @import("wreckparts.zig");
 pub const Opening = carwindows.Opening;
@@ -38,7 +37,7 @@ const desktop_bike_triangles = 30_000;
 const tyre_segments = if (assets.mobile) 16 else 48;
 const tyre_triangles = tyre_segments * 7 * 2;
 const WheelDetail = enum { full, far, tyre };
-const Lod = struct { body: u8, wheels: WheelDetail, compact_front: bool = false, slim: bool = false };
+const Lod = struct { body: u8, wheels: WheelDetail };
 const WheelCut = struct { hero: Hero, removed: *usize };
 
 const HeroArt = struct {
@@ -65,12 +64,10 @@ const HeroArt = struct {
     mid_lamp: ?rl.Model = null,
     far_lamp: ?rl.Model = null,
     mobile_lods: [3]?Lod = @splat(null),
-    marine_lods: [3]?Lod = @splat(null),
     half_tread: [2]f32 = .{ 0.15, 0.15 },
     mobile_distant: bool = false,
     desktop_bike_mid: ?Lod = null,
     lamps: [2]?Lamp = @splat(null),
-    rig: ?buggy.Art = null,
 
     fn bodyAt(a: *const HeroArt, level: u8) ?rl.Model {
         return switch (level) {
@@ -106,7 +103,6 @@ const HeroArt = struct {
     fn setMobileLods(a: *HeroArt, h: Hero, removed: [3]usize) void {
         const bike = vehicle.specs[h.kind].class == .bike;
         const glass = if (bike) 0 else triangles(a.glass);
-        const suspension = if (a.rig) |*rig| rig.triangles(h.kind) else 0;
 
         a.mobile_distant = a.distant != null and triangles(a.distant) + glass <= mobile_triangles;
 
@@ -120,7 +116,7 @@ const HeroArt = struct {
                 for (first..3) |i| {
                     const level: u8 = @intCast(i);
                     const body = a.bodyAt(level) orelse continue;
-                    const extras = if (bike and level == 0) triangles(a.fork) else if (level < 2) suspension else 0;
+                    const extras = if (bike and level == 0) triangles(a.fork) else 0;
                     const body_tris = triangles(body) + removed[level] + glass + extras;
 
                     for (wheel_order) |wheels| {
@@ -138,43 +134,6 @@ const HeroArt = struct {
             }
 
             if (lod_choice.* == null and wanted == 1) lod_choice.* = a.mobile_lods[0];
-        }
-    }
-
-    // Keep the same shell and use the car's own wheel LODs to make room
-    // for the mechanism only on models already against the triangle cap.
-    fn setMarineLods(a: *HeroArt, h: Hero, rig: *const keel.Rig) void {
-        const limit = if (assets.mobile) mobile_triangles else 30_000;
-        const glass = triangles(a.glass);
-        const suspension = if (a.rig) |*s| s.triangles(h.kind) else 0;
-        for (&a.marine_lods, 0..) |*slot, wanted| {
-            const road = a.lodAt(@intCast(wanted)) orelse continue;
-            search: for (road.body..3) |i| {
-                const level: u8 = @intCast(i);
-                const body = a.bodyAt(level) orelse continue;
-                const has_axles = a.rig != null and level < 2;
-                const shell = triangles(body) + glass + if (has_axles) suspension else 0;
-                for ([_]Lod{
-                    .{ .body = level, .wheels = road.wheels },
-                    .{ .body = level, .wheels = .full, .compact_front = true },
-                    .{ .body = level, .wheels = .far },
-                    .{ .body = level, .wheels = .far, .slim = true },
-                }) |candidate| {
-                    if (candidate.slim and !assets.mobile) continue;
-                    if (candidate.compact_front and road.wheels != .full) continue;
-                    if ((candidate.compact_front or candidate.wheels == .far) and a.wheel_far == null) continue;
-                    const wheels = if (candidate.compact_front)
-                        2 * (triangles(a.wheel_far) + triangles(a.rear orelse a.wheel))
-                    else
-                        a.wheelTriangles(candidate.wheels, false);
-                    const saved = if (candidate.slim and has_axles) a.rig.?.sleeveSavings(h.kind) else 0;
-                    const total = shell + wheels + rig.triangles(has_axles, candidate.slim) - saved;
-                    if (total > limit) continue;
-                    slot.* = candidate;
-                    if (wanted == 0) rl.TraceLog(rl.LOG_INFO, "Amphibious car %s: %d triangles", h.dir.ptr, @as(c_int, @intCast(total)));
-                    break :search;
-                }
-            }
         }
     }
 
@@ -226,13 +185,13 @@ fn treadHalf(model: rl.Model) f32 {
 }
 
 pub const Art = struct {
-    marine: ?keel.Rig = null,
+    marine: ?balloon.Rig = null,
     models: [vehicle.count]?HeroArt = @splat(null),
 
     pub fn build(cars_dir: []const u8, want: *const [vehicle.count]bool) Art {
         var a: Art = .{};
 
-        if (shared.maps.battle.current() != null or std.c.getenv("DF_LABREQ") != null) a.marine = keel.Rig.init();
+        if (shared.maps.battle.current() != null or std.c.getenv("DF_LABREQ") != null) a.marine = balloon.Rig.init();
         warm_pending = true;
 
         for (heroes) |h| {
@@ -335,8 +294,6 @@ pub const Art = struct {
             art.rear = load(cars_dir, h.dir, "wheelR");
         }
 
-        if (buggy.is(kind)) art.rig = buggy.Art.load(cars_dir, h.dir, kind, body, assets.mobile, &bare);
-
         if (std.c.getenv("DF_NOSHINE") != null) shine_on = false;
 
         if (!h.own_art) {
@@ -351,19 +308,15 @@ pub const Art = struct {
             if (car and art.rear != null and !art.multi) art.rear_shine = gfx.CarMaps.load(cars_dir, h.dir, "wheelR");
         }
 
-        if (a.marine != null and !preview and vehicle.specs[kind].class != .bike) {
+        if (a.marine != null and !preview) {
             if (art.wheel) |w| art.half_tread = .{ treadHalf(w), treadHalf(art.rear orelse w) };
         }
         if (keep_cpu) mergeParts(&art, cars_dir, h);
         if (!preview) {
             if (assets.mobile) {
                 art.setMobileLods(h, removed);
-                if (art.rig) |*rig| rig.each(&mesh.dropCpu);
             } else if (vehicle.specs[kind].class == .bike) {
                 art.setDesktopBikeMid(removed);
-            }
-            if (a.marine) |*rig| {
-                if (vehicle.specs[kind].class != .bike) art.setMarineLods(h, rig);
             }
         }
 
@@ -400,7 +353,6 @@ pub const Art = struct {
 
     fn release(art: HeroArt, kind: usize) void {
         zonda_wrap.release(kind);
-        if (art.rig) |*rig| rig.each(&shed);
 
         // Lamp VAOs reference the original mid/far vertex buffers.
         for ([_]?rl.Model{ art.mid_lamp, art.far_lamp, art.mid_solid, art.far_solid, art.shade }) |l| {
@@ -1698,11 +1650,9 @@ const sway_roll: f32 = 0.04;
 pub fn bodyBasis(v: vehicle.Vehicle) Basis {
     if (!v.twoWheeled() and !v.remote) {
         var shell = earthBasis(v);
-        const most: [2]f32 = if (shared.longtravel.of(v.kind)) |long| long.limit else .{ sway_pitch, sway_roll };
+        shell = rotateBasis(shell, shell.x, -std.math.clamp(v.pitch - v.ground_pitch, -sway_pitch, sway_pitch));
 
-        shell = rotateBasis(shell, shell.x, -std.math.clamp(v.pitch - v.ground_pitch, -most[0], most[0]));
-
-        return rotateBasis(shell, shell.z, std.math.clamp(v.bank() - v.ground_roll, -most[1], most[1]));
+        return rotateBasis(shell, shell.z, std.math.clamp(v.bank() - v.ground_roll, -sway_roll, sway_roll));
     }
 
     var b = Basis.yawed(v.yaw);
@@ -1953,7 +1903,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
         return;
     }
 
-    if (v.twoWheeled()) return drawBike(r, ha, h, v, alpha);
+    if (v.twoWheeled()) return drawBike(r, art, ha, h, v, alpha);
 
     const body_at = v.prev.lerp(v.pos, alpha);
     const road_lift = roadLift(v, body_at);
@@ -1969,8 +1919,8 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     const full_px = if (small_rival) car_full_px * 1.35 else if (chased) @max(car_full_px, rival_full_px) else car_full_px;
     const mid_px = if (small_rival) car_mid_px * 1.35 else if (chased and strain.modest) car_mid_px * 1.8 else car_mid_px;
     const wanted: u8 = if (shadow) (if (!assets.mobile and far2 < shadow_mid * shadow_mid) 1 else 2) else if (forcedLod()) |f| @min(f, 2) else if (@import("killcam.zig").starring(v.pos)) 0 else capped(sizeLevel(&car_level[draw_slot % car_level.len], px, full_px, mid_px));
-    const deployed = art.marine != null and @max(v.marine.hull, v.marine.front, v.marine.rear) > 0;
-    const choice = (if (deployed) ha.marine_lods[wanted] else null) orelse ha.lodAt(wanted) orelse return;
+    const deployed = art.marine != null and @max(v.marine.front, v.marine.rear) > 0;
+    const choice = ha.lodAt(wanted) orelse return;
     const level = choice.body;
     const lean = chased and strain.modest and !shadow;
     const tiny = (shadow and level == 2) or (if (forcedLod()) |f| f == 3 else px < if (lean) 14 else car_far_px);
@@ -1983,7 +1933,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
     const body = if (assets.mobile and !shadow and small_rival and ha.mobile_distant and level < 2 and px < wholePx()) ha.distant orelse leveled else leveled;
     const whole = ha.distant != null and body.meshes == ha.distant.?.meshes;
 
-    if (!shadow and !deployed and far2 < soft_reach * soft_reach) contactShadow(pos.add(basis.y.scale(h.ground)), nitro.spun(v, alpha), h);
+    if (!shadow and far2 < soft_reach * soft_reach) contactShadow(pos.add(basis.y.scale(h.ground)), nitro.spun(v, alpha), h);
 
     var axle_pos = pos;
     var axle_basis = if (v.remote) basis else earthBasis(v);
@@ -2029,36 +1979,23 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
 
     if (whole or body_only) return r.setSurface(.{ .roughness = 0.5 });
 
-    var mechanism: keel.Mechanism = .{ .slim = choice.slim };
+    var tyres: [4]rl.Matrix = undefined;
+    var n_tyres: usize = 0;
     const close = !shadow and far2 < (if (assets.mobile) 22 * 22 else 38 * 38);
     if (ha.wheel) |w| {
         const follow_ground = v.grounded and far2 < soft_reach * soft_reach;
         var front: [2]rl.Matrix = undefined;
-        var rear: [4]rl.Matrix = undefined;
+        var rear: [2]rl.Matrix = undefined;
+        var n_front: usize = 0;
         var n_rear: usize = 0;
-        var stance: ?buggy.Stance = null;
 
-        if (ha.rig != null and !shadow and level < 2) {
-            var ground: [4]Vec3 = undefined;
-
-            for (&ground, 0..) |*g, n| {
-                const base = if (n < 2) h.front else h.rear;
-                const axle_at = at(axle_pos, axle_basis, vec(if (n % 2 == 0) base.x else -base.x, base.y, base.z));
-
-                g.* = if (follow_ground) onTerrain(v, axle_at, axle_basis.x.y, base.y, road_lift) else axle_at;
-            }
-
-            stance = buggy.stand(draw_slot, v, shell, tilt, axle_basis, ground, r.phase == .main);
-            stance.?.sleeve_only = choice.slim;
-        }
-
-        const steering = (pose_steer orelse v.steer) * (1 - shared.terrain.smooth(0, 0.12, v.marine.front));
+        const steering = (pose_steer orelse v.steer);
         for ([_]Vec3{ h.front, h.rear }, 0..) |base, axle| {
             const fold = if (axle == 0) v.marine.front else v.marine.rear;
             const radius = if (wheels == .tyre) base.y else @max(base.y, h.tread[axle]);
 
-            for ([_]f32{ 1, -1 }, 0..) |side, k| {
-                const upright = if (stance) |s| s.frame[axle * 2 + k] else axle_basis;
+            for ([_]f32{ 1, -1 }) |side| {
+                const upright = axle_basis;
                 var fixed = upright;
 
                 if (side < 0) fixed = rotateBasis(fixed, upright.y, std.math.pi);
@@ -2066,13 +2003,15 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
                 if (axle == 0) fixed = rotateBasis(fixed, upright.y, -steering);
 
                 const axle_at = at(axle_pos, axle_basis, vec(base.x * side, base.y, base.z));
-                var spot = if (stance) |s| s.centre[axle * 2 + k] else if (follow_ground) aboveTerrain(axle_at, fixed.x.y, radius, road_lift) else axle_at;
+                var spot = if (follow_ground) aboveTerrain(axle_at, fixed.x.y, radius, road_lift) else axle_at;
                 if (deployed and fold > 0) {
-                    const half = ha.half_tread[axle];
-                    const folded = keel.fold(shell, tilt, .{ .centre = spot, .basis = fixed }, base, side, half, fold);
-                    spot = folded.centre;
-                    fixed = folded.basis;
-                    if (close) mechanism.hub(shell, tilt, spot, base, side, half, fold, if (stance) |s| s.centre[axle * 2 + k] else null);
+                    const low = balloon.droop(vehicle.amphibious.droopOf(v.kind, radius) * fold, radius, spot, axle_basis.y.y);
+
+                    spot = spot.sub(axle_basis.y.scale(low));
+                    tyres[n_tyres] = balloon.pose(.{ .centre = spot, .basis = rotateBasis(fixed, fixed.x, ((if (axle == 1) v.spin * h.rear_spin else v.spin) + spinTest()) * side), .radius = radius, .half = ha.half_tread[axle], .swell = fold, .droop = low, .outward = std.math.sign(base.x) });
+                    n_tyres += 1;
+
+                    if (fold > balloon.covered) continue;
                 }
 
                 if (wheels == .tyre) {
@@ -2083,14 +2022,11 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
                 const spin = (if (axle == 1) v.spin * h.rear_spin else v.spin) + spinTest();
                 const flat = softness(v, axle * 2 + @as(usize, if (side < 0) 0 else 1)) * (1 - fold);
                 const sunk = spot.sub(axle_basis.y.scale(radius));
-                var m = squashed(mesh.transform(spot, rotateBasis(fixed, fixed.x, spin * side), h.scale), axle_basis, sunk, flat, v);
-
-                if (stance) |s| {
-                    if (s.load[axle * 2 + k] > 0) m = pressed(m, axle_basis, sunk, s.load[axle * 2 + k] * (1 - fold));
-                }
+                const m = squashed(mesh.transform(spot, rotateBasis(fixed, fixed.x, spin * side), h.scale), axle_basis, sunk, flat, v);
 
                 if (axle == 0) {
-                    front[k] = m;
+                    front[n_front] = m;
+                    n_front += 1;
                 } else {
                     rear[n_rear] = m;
                     n_rear += 1;
@@ -2099,7 +2035,7 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
         }
 
         if (wheels != .tyre) {
-            const fw = if (wheels == .full and !choice.compact_front) w else ha.wheel_far.?;
+            const fw = if (wheels == .full) w else ha.wheel_far.?;
             const back = if (wheels == .full) ha.rear orelse w else ha.rear_far orelse fw;
             const rear_maps = if (ha.multi) &ha.shine else if (ha.rear == null) &ha.wheel_shine else &ha.rear_shine;
             const front_maps = if (ha.multi) &ha.shine else &ha.wheel_shine;
@@ -2108,26 +2044,20 @@ pub fn drawBody(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: 
             defer gfx.car_wheel = false;
 
             if (shine(front_maps)) |maps| {
-                r.drawCarCopies(fw, &front, maps);
+                if (n_front > 0) r.drawCarCopies(fw, front[0..n_front], maps);
             } else {
-                for (front) |m| drawFast(r, fw, m);
+                for (front[0..n_front]) |m| drawFast(r, fw, m);
             }
 
             if (shine(rear_maps)) |maps| {
-                r.drawCarCopies(back, rear[0..n_rear], maps);
+                if (n_rear > 0) r.drawCarCopies(back, rear[0..n_rear], maps);
             } else {
                 for (rear[0..n_rear]) |m| drawFast(r, back, m);
             }
         }
-
-        if (stance) |s| {
-            var pen: Pen = .{ .r = r, .ha = ha };
-
-            buggy.draw(&ha.rig.?, v.kind, draw_slot, shell, tilt, s, steering, buggy.turnOf(v), level == 0 and !assets.mobile and !deployed, &pen, &Pen.draw);
-        }
     }
 
-    if (deployed and far2 < 65 * 65) mechanism.draw(r, &art.marine.?, shell, tilt, h, v.marine.hull, close);
+    if (deployed) art.marine.?.draw(r, tyres[0..n_tyres], close);
     r.setSurface(.{ .roughness = 0.5 });
 }
 
@@ -2325,30 +2255,9 @@ fn sagged(v: vehicle.Vehicle, pos: *Vec3, basis: *Basis) void {
     basis.* = rotateBasis(basis.*, basis.z, -roll);
 }
 
-const Pen = struct {
-    r: *gfx.Renderer,
-    ha: *const HeroArt,
-
-    fn draw(context: *anyopaque, model: rl.Model, copies: []const rl.Matrix) void {
-        const p: *Pen = @ptrCast(@alignCast(context));
-
-        if (shine(&p.ha.shine)) |maps| return p.r.drawCarCopies(model, copies, maps);
-
-        for (copies) |m| drawFast(p.r, model, m);
-    }
-};
-
 fn shed(model: rl.Model) void {
     unshare(model);
     rl.UnloadModel(model);
-}
-
-fn onTerrain(v: vehicle.Vehicle, spot: Vec3, axle_y: f32, radius: f32, lift: f32) Vec3 {
-    const reach = radius * (@sqrt(@max(0, 1 - axle_y * axle_y)) + @abs(axle_y) * 0.25);
-    const gap = terrain.height(spot.x, spot.z) + lift + reach - spot.y;
-    const low: f32 = if (@abs(v.pos.y - terrain.height(v.pos.x, v.pos.z)) < 0.3) -0.2 else 0;
-
-    return .{ .x = spot.x, .y = spot.y + std.math.clamp(gap, low, 0.26), .z = spot.z };
 }
 
 fn squashed(m: rl.Matrix, basis: Basis, contact: Vec3, k: f32, v: vehicle.Vehicle) rl.Matrix {
@@ -2450,7 +2359,7 @@ pub fn shellPose(raw: vehicle.Vehicle, alpha: f32) Shell {
     return .{ .pos = pos, .basis = basis };
 }
 
-fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f32) void {
+fn drawBike(r: *gfx.Renderer, art: *const Art, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f32) void {
     var basis = if (v.smash.on()) tumbling(v, alpha) else bodyBasis(v);
     const base = v.prev.lerp(v.pos, alpha);
     const road_lift = roadLift(v, base);
@@ -2499,12 +2408,31 @@ fn drawBike(r: *gfx.Renderer, ha: *const HeroArt, h: Hero, v: vehicle.Vehicle, a
     const rear = at(pos, basis, h.rear.sub(.{ .y = shock }));
     const front_radius = if (choice.wheels == .tyre) h.front.y else @max(h.front.y, h.tread[0]);
     const rear_radius = if (choice.wheels == .tyre) h.rear.y else @max(h.rear.y, h.tread[1]);
-    const front_spot = if (follow_ground) aboveTerrain(front, turned.x.y, front_radius, road_lift) else front;
-    const rear_spot = if (follow_ground) aboveTerrain(rear, basis.x.y, rear_radius, road_lift) else rear;
+    var front_spot = if (follow_ground) aboveTerrain(front, turned.x.y, front_radius, road_lift) else front;
+    var rear_spot = if (follow_ground) aboveTerrain(rear, basis.x.y, rear_radius, road_lift) else rear;
 
     if (level == 0) {
         if (ha.fork) |f| drawPart(r, f, mesh.transform(at(shell, tilt, head), rotateBasis(tilt, steerAxis(tilt, h), -steer), h.scale), &ha.shine);
     }
+
+    var tyres: [2]rl.Matrix = undefined;
+    var n_tyres: usize = 0;
+
+    if (art.marine) |*rig| {
+        for ([_]*Vec3{ &front_spot, &rear_spot }, [_]Basis{ turned, basis }, [_]f32{ front_radius, rear_radius }, [_]f32{ v.marine.front, v.marine.rear }, [_]f32{ v.spin, v.spin * h.rear_spin }, 0..) |spot, frame, radius, swell, spin, k| {
+            if (swell <= 0) continue;
+
+            const low = balloon.droop(vehicle.amphibious.droopOf(v.kind, radius) * swell, radius, spot.*, basis.y.y);
+
+            spot.* = spot.sub((if (k == 0) steerAxis(basis, h) else basis.y).scale(low));
+            tyres[n_tyres] = balloon.pose(.{ .centre = spot.*, .basis = rotateBasis(frame, frame.x, spin + spinTest()), .radius = radius, .half = ha.half_tread[k], .swell = swell, .droop = low, .outward = 0 });
+            n_tyres += 1;
+        }
+
+        rig.draw(r, tyres[0..n_tyres], !shadow and far2 < (if (assets.mobile) 22 * 22 else 38 * 38));
+    }
+
+    if (@min(v.marine.front, v.marine.rear) > balloon.covered) return r.setSurface(.{ .roughness = 0.5 });
 
     if (choice.wheels == .tyre) {
         tyreAt(r, front_spot, turned, h.front.y);
@@ -2557,14 +2485,8 @@ const flakes = blk: {
         .{ "w1", 0.25 },
         .{ "venomf5", 0.25 },
         .{ "cinnabar", 0.35 },
-        .{ "veloce", 0.32 },
-        .{ "longtail", 0.47 },
-        .{ "biomanta", 0.36 },
         .{ "zonda", 0.25 },
         .{ "chiron", 0.25 },
-        .{ "dune", 0 },
-        .{ "ridgeback", 0 },
-        .{ "sandviper", 0 },
     });
     for (heroes, 0..) |hero, i| table[i] = by_name.get(hero.dir) orelse if (vehicle.specs[hero.kind].class == .bike) 0.5 else 1;
     break :blk table;

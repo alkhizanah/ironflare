@@ -131,7 +131,7 @@ fn take(m: Mount) bool {
         .car => unreachable,
         .truck => {
             const t = &trucks.trucks[m.i];
-            if (t.kind == .battle_tank) return shared.samtruck.fireTankVolley(t);
+            if (t.kind.cannon()) return shared.samtruck.fireTankVolley(t);
             const gunner = !battle.online() and trucks.place == 1;
             if (!gunner and !t.steady()) row.say("Stop to shoot", .{});
             const prev = t.lock;
@@ -246,7 +246,7 @@ pub fn route(g: *game.Game, dt: f32, c: *game.Controls) void {
         const at = arms.targetPos(g, sight.target) orelse return;
         const from = trucks.volleyOrigin(m.i);
         if (!take(m)) return;
-        const damage = if (trucks.trucks[m.i].kind == .battle_tank) rules.shell_jet else shared.samtruck.damage;
+        const damage = if (trucks.trucks[m.i].kind.cannon()) rules.shell_jet else shared.samtruck.damage;
         launchGround(g, m.source(), game.you, sight.target, from, at.sub(from).normalize(), damage);
         return;
     }

@@ -102,7 +102,7 @@ def model(rel, why):
         errors.append(f"no meshes in {rel} ({why})")
 
     # samtruck.tankFinish reuses the RGB occlusion image as packed ORM.
-    if rel in ("cars/battle_tank/hull.glb", "cars/battle_tank/turret.glb"):
+    if rel in ("cars/battle_tank/hull.glb", "cars/battle_tank/turret.glb", "cars/t12/hull.glb", "cars/t12/turret.glb", "cars/abrams/hull.glb", "cars/predator/hull.glb", "cars/rover/hull.glb"):
         for material in doc.get("materials") or [{}]:
             ao = material.get("occlusionTexture", {})
             mr = material.get("pbrMetallicRoughness", {}).get("metallicRoughnessTexture", {})
@@ -245,8 +245,12 @@ for folder, height in (("launcher", 256), ("strela", 512)):
             if header[16:26] != struct.pack(">IIBB", 512, height, 8, 2):
                 errors.append(f"{rel}: expected a 512x{height} RGB8 material sheet")
 
-for part in ("hull", "turret"):
-    model(f"cars/battle_tank/{part}.glb", "Battle tank")
+for part in ("abrams/hull", "predator/hull", "rover/hull"):
+    model(f"cars/{part}.glb", "Tank")
+
+for tank in ("battle_tank", "t12"):
+    for part in ("hull", "turret"):
+        model(f"cars/{tank}/{part}.glb", "Tank")
 
 fleet = source("fleet.zig")
 heroes = re.findall(r'\.dir = "(\w+)".*?\.split = (true|false)', fleet)

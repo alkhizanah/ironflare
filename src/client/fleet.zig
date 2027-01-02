@@ -55,10 +55,4 @@ pub const heroes = [_]Hero{
     .{ .kind = 21, .dir = "strada", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[21][0], .rear = shared.vehicle.axles[21][1], .rear_spin = 1.0, .strip_lod_wheels = false },
     .{ .kind = 22, .dir = "vesper", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[22][0], .rear = shared.vehicle.axles[22][1], .rear_spin = 0.986, .strip_lod_wheels = false },
     .{ .kind = 23, .dir = "cinnabar", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[23][0], .rear = shared.vehicle.axles[23][1], .rear_spin = 0.946, .strip_lod_wheels = false },
-    .{ .kind = 24, .dir = "dune", .scale = 1, .ground = 0, .split = true, .flip = false, .front = vec(0.9, 0.355, 1.33), .rear = vec(0.87, 0.47, -1.13), .rear_spin = 0.755, .two_sided = true, .strip_lod_wheels = false },
-    .{ .kind = 25, .dir = "ridgeback", .scale = 1, .ground = 0, .split = true, .flip = false, .front = vec(0.86, 0.565, 1.24), .rear = vec(0.86, 0.565, -1.24), .two_sided = true, .strip_lod_wheels = false },
-    .{ .kind = 26, .dir = "sandviper", .scale = 1, .ground = 0, .split = true, .flip = false, .front = vec(0.9, 0.46, 1.38), .rear = vec(0.9, 0.46, -1.36), .two_sided = true, .strip_lod_wheels = false },
-    .{ .kind = 27, .dir = "veloce", .scale = 1, .ground = 0, .split = true, .flip = false, .front = shared.vehicle.axles[27][0], .rear = shared.vehicle.axles[27][1], .strip_lod_wheels = false },
-    .{ .kind = 28, .dir = "longtail", .scale = 1, .ground = 0, .split = true, .flip = false, .front = shared.vehicle.axles[28][0], .rear = shared.vehicle.axles[28][1], .strip_lod_wheels = false },
-    .{ .kind = 29, .dir = "biomanta", .open_roof = true, .scale = 1, .ground = 0, .split = true, .flip = false, .front = shared.vehicle.axles[29][0], .rear = shared.vehicle.axles[29][1], .strip_lod_wheels = false },
 };

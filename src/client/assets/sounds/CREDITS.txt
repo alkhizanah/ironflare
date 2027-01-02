@@ -474,15 +474,6 @@ Sword mode, all recorded and released CC0 1.0 on freesound.org. Cut, some slowed
   shield_break: "Shield / sword hits" by PixelsphereStudios, "wood breaking" by SoundCollectah,
     https://freesound.org/s/109359/, "Smash" by egomassive, https://freesound.org/s/536777/
 
-Buggy engines, real engines held at steady revs, from freesound.org. Cut, filtered, evened out and
-crossfaded into loops:
-  engine_24: "S07-14 VW dune buggy starts & drives around" by craigsmith, CC0 1.0
-    https://freesound.org/s/675200/
-  engine_25: "080316 Dodge truck revving in driveway" by BoilingSand, CC BY 3.0
-    https://freesound.org/s/49988/ , https://creativecommons.org/licenses/by/3.0/
-  engine_26: "Jeep-CJ5-1965-final" by deleted_user_1995570, CC0 1.0
-    https://freesound.org/s/234902/
-
 Cinnabar engine, a real engine held at steady revs, from Wikimedia Commons. Cut, evened out and
 crossfaded into a loop:
   engine_23: "Ferrari 458 Italia with Fi Exhaust - engine and exhaust sound" by FiExhaust, CC BY 3.0

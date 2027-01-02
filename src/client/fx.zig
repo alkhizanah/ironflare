@@ -193,7 +193,6 @@ pub const Fx = struct {
         staining = false;
 
         if (g.racing and !@import("assets.zig").mobile) breeze(fx, v, g.time);
-        @import("roost.zig").draw(fx, v, g);
 
         if (g.racing) launchSmoke(fx, v) else @import("wheelfx.zig").draw(fx, v, g);
 
@@ -233,7 +232,7 @@ pub const Fx = struct {
             @import("nitrofx.zig").battleFlames(fx, v, g);
         } else if (!g.racing) {
             for (g.vehicles) |car| {
-                if (!car.alive() or (!car.boosting and car.boost_start <= 0) or shared.longtravel.is(car.kind)) continue;
+                if (!car.alive() or (!car.boosting and car.boost_start <= 0)) continue;
                 if (car.twoWheeled()) exhaust(fx, v, g, car) else nitro(fx, v, g, car);
             }
         }

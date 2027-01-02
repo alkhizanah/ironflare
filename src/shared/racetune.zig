@@ -71,10 +71,4 @@ pub const roster = [_]Setup{
     .{ .name = "Strada", .style = "Fast exits", .top = 65.9, .drive = 6.22, .launch = 9.1, .grip = 2.35, .brake = 35.2, .response = 9.4, .angle = 0.4, .nitro = 1.04, .mass = 1.05, .loose = 0.6 },
     .{ .name = "Vesper", .style = "Strong nitro", .top = 65.2, .drive = 5.78, .launch = 8.3, .grip = 2.38, .brake = 40.9, .response = 9.3, .angle = 0.45, .nitro = 1.16, .mass = 1.07, .loose = 0.60 },
     .{ .name = "Cinnabar", .style = "High speed corners", .top = 65.4, .drive = 6.02, .launch = 8.8, .grip = 2.47, .brake = 38.6, .response = 9.3, .angle = 0.35, .nitro = 1.01, .mass = 1.03, .loose = 0.57 },
-    .{ .name = "Dunestorm", .style = "Flies over dunes", .top = 59.4, .drive = 6.30, .launch = 14.6, .grip = 2.20, .brake = 34.5, .response = 10.6, .angle = 0.52, .nitro = 1.06, .mass = 0.8, .loose = 0.90 },
-    .{ .name = "Ridgeback", .style = "Climbs anything", .top = 56.2, .drive = 6.50, .launch = 13.8, .grip = 2.24, .brake = 35, .response = 9, .angle = 0.42, .nitro = 1.08, .mass = 1.32, .loose = 0.92 },
-    .{ .name = "Sandviper", .style = "Tough all-rounder", .top = 58.2, .drive = 6.40, .launch = 13.9, .grip = 2.27, .brake = 36, .response = 9.8, .angle = 0.46, .nitro = 1.06, .mass = 1.18, .loose = 0.89 },
-    .{ .name = "Elysium Veloce", .style = "Chicane specialist", .top = 65.6, .drive = 6.12, .launch = 9.2, .grip = 2.41, .brake = 37.9, .response = 13.1, .angle = 0.38, .nitro = 0.93, .mass = 0.92, .loose = 0.55 },
-    .{ .name = "Midnight Longtail", .style = "High-speed stability", .top = 68.2, .drive = 5.78, .launch = 8.85, .grip = 2.29, .brake = 37.6, .response = 12.2, .angle = 0.36, .nitro = 0.98, .mass = 1.04, .loose = 0.59 },
-    .{ .name = "Bio-Manta", .style = "Quick off the line", .top = 63.8, .drive = 6.25, .launch = 9.55, .grip = 2.44, .brake = 38.4, .response = 13.4, .angle = 0.39, .nitro = 0.92, .mass = 0.89, .loose = 0.57 },
 };

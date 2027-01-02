@@ -1727,9 +1727,8 @@ test "only cars of the room's class are accepted in the lobby" {
     const now: f64 = 1;
     const a = r.join(peer(1), net.nameOf("alpha"), 1, 11, now).?;
     const bike = race.kindOf(.bike, 0);
-    const car = race.kindOf(.car, 14);
-    try std.testing.expectEqual(@as(u8, 27), car);
-    try std.testing.expectEqualStrings("Elysium Veloce", vehicle.specs[car].name);
+    const car = race.kindOf(.car, 10);
+    try std.testing.expect(vehicle.specs[car].class == .car);
 
     r.onInput(a, peer(1), .{ .time = 5, .kind = bike }, now);
     try std.testing.expect(r.rules.fits(r.seats[a].kind));

@@ -36,7 +36,6 @@ const groundbake = @import("groundbake.zig");
 
 var fx_state: ?fx_mod.Fx = null;
 const vehicleart = @import("vehicleart.zig");
-const buggy = @import("buggy.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const battle = @import("battle.zig");
@@ -2383,7 +2382,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
     for (g.vehicles[0..shared.race.racer_count], 0..) |raw, i| {
         const car = raw.eased(alpha);
         const two = car.twoWheeled();
-        const airy = two or buggy.is(car.kind);
+        const airy = two;
         const exposed = airy or vehicleart.heroes[car.kind].open_roof;
 
         if (two and brawl.tumbles[i].active) {
@@ -2825,7 +2824,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         var body = basis;
         var brace: f32 = 0;
 
-        const leaning = driving.lean > 0.01 and !car.twoWheeled() and !buggy.is(car.kind);
+        const leaning = driving.lean > 0.01 and !car.twoWheeled();
 
         if (g.racing and leaning) {
             const pose = leanOut(cars, car, basis, seat_at, driving.place, driving.lean, rider_aim);

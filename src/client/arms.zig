@@ -201,7 +201,7 @@ pub fn park(g: *Game) void {
 
     for (m.trucks, 0..) |b, i| {
         if (i >= samtruck.count) break;
-        if (!samtruck.ready(shared.samtruck.kindOf(i))) continue;
+        if (!shared.samtruck.fielded(i) or !samtruck.ready(shared.samtruck.kindOf(i))) continue;
 
         samtruck.put(i, .{ .x = b.x, .y = shared.terrain.height(b.x, b.z), .z = b.z }, b.yaw);
     }

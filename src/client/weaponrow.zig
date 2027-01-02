@@ -114,7 +114,7 @@ fn loadOf(g: *const Game, k: usize) Load {
     if (samtruck.seat) |i| {
         const t = samtruck.trucks[i];
 
-        return if (t.kind == .battle_tank)
+        return if (t.kind.cannon())
             .{ .fill = shared.math.clamp01(1 - t.gap / shared.samtruck.cannon_gap) }
         else
             missiles(t.rounds, shared.samtruck.max_rounds, t.missileWait(), shared.samtruck.reload_time);

@@ -5,7 +5,6 @@ const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const icons = @import("icons.zig");
 const vehicleart = @import("vehicleart.zig");
-const buggy = @import("buggy.zig");
 const assets = @import("assets.zig");
 const theme = @import("theme.zig");
 const mips = @import("mips.zig");
@@ -432,12 +431,6 @@ fn scene(kind: usize, to: rl.RenderTexture2D, shot: Shot, floor: bool) void {
         }
     }
 
-    if (ha.rig) |*rig| {
-        var pen: Pen = .{ .maps = ha.shine };
-
-        buggy.draw(rig, kind, 0, .{}, mesh.Basis.world, buggy.parked(kind), 0, 0, !assets.mobile, &pen, &Pen.draw);
-    }
-
     if (ha.glass) |g| {
         rlgl.rlDisableDepthMask();
         overlay(g, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), false);
@@ -470,16 +463,6 @@ fn overlay(model: rl.Model, transform: rl.Matrix, lit: bool) void {
         rl.DrawMesh(model.meshes[i], material, transform);
     }
 }
-
-const Pen = struct {
-    maps: ?gfx.CarMaps,
-
-    fn draw(context: *anyopaque, model: rl.Model, copies: []const rl.Matrix) void {
-        const p: *Pen = @ptrCast(@alignCast(context));
-
-        for (copies) |m| part(model, m, p.maps);
-    }
-};
 
 fn part(model: rl.Model, transform: rl.Matrix, maps: ?gfx.CarMaps) void {
     for (0..@intCast(model.meshCount)) |k| {

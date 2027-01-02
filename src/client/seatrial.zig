@@ -36,7 +36,7 @@ pub fn run(g: *game.Game, c: *game.Controls) bool {
         started = g.time;
         if (std.c.getenv("DF_SEAVIEW")) |view| camera = values(4, std.mem.span(view));
         if (std.c.getenv("DF_SEAPACK") != null) {
-            for ([_]usize{ 26, 28, 29 }, 0..) |j, n| {
+            for ([_]usize{ 21, 22, 23 }, 0..) |j, n| {
                 if (j == i) continue;
                 if (@import("crews.zig").evict(g, .car, j)) |bot| battle.recall(bot);
                 var spot = at.add(v.forward().scale(if (n == 0) @as(f32, 14) else 9)).add(v.right().scale(switch (n) {
@@ -72,7 +72,7 @@ pub fn run(g: *game.Game, c: *game.Controls) bool {
     if (t >= next) {
         next += 0.05;
         const m = v.marine;
-        std.debug.print("SEA {d:.3} {d:.3} {d:.2} {d:.3} {d:.2} {d:.3} {d:.2} {d:.2} {d:.3} {d:.3} {d:.3} {d:.3} {d} {d} {d} {d:.2} {s}\n", .{ g.time, t, v.pos.x, v.pos.y, v.pos.z, v.yaw, v.speed, v.vy, m.front, m.rear, m.hull, m.support, m.contact, wake.particleCount(), wake.trailCount(), v.nitro, @tagName(m.phase) });
+        std.debug.print("SEA {d:.3} {d:.3} {d:.2} {d:.3} {d:.2} {d:.3} {d:.2} {d:.2} {d:.3} {d:.3} {d:.3} {d} {d} {d} {d:.2} {s}\n", .{ g.time, t, v.pos.x, v.pos.y, v.pos.z, v.yaw, v.speed, v.vy, m.front, m.rear, m.support, m.contact, wake.particleCount(), wake.trailCount(), v.nitro, @tagName(m.phase) });
     }
     return true;
 }

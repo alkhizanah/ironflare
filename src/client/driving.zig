@@ -6,7 +6,6 @@ const game_mod = @import("game.zig");
 const landfx = @import("landfx.zig");
 const carwindows = @import("carwindows.zig");
 const vehicleart = @import("vehicleart.zig");
-const buggy = @import("buggy.zig");
 const render = @import("render.zig");
 const ride = @import("ride.zig");
 const brawl = @import("brawl.zig");
@@ -115,8 +114,6 @@ pub fn seats(v: vehicle.Vehicle) u8 {
 fn seatLocal(v: vehicle.Vehicle, slot: u8) Vec3 {
     if (v.twoWheeled()) return bikeSeat(v, slot);
 
-    if (buggy.is(v.kind)) return buggy.seat(v.kind, slot);
-
     const s = v.spec();
     const x: f32 = if (slot % 2 == 0) s.seat_x else -s.seat_x;
     const back: f32 = if (slot >= 2) 0.95 else 0;
@@ -131,13 +128,12 @@ fn bikeSeat(v: vehicle.Vehicle, slot: u8) Vec3 {
 }
 
 pub fn riderDrop(v: vehicle.Vehicle) f32 {
-    return if (v.twoWheeled() or buggy.is(v.kind)) 0 else 0.82;
+    return if (v.twoWheeled()) 0 else 0.82;
 }
 
 pub fn riderPoint(v: vehicle.Vehicle, alpha: f32, slot: u8, basis: Basis) Vec3 {
     const pos = v.prev.lerp(v.pos, alpha);
     if (v.twoWheeled()) return pos.add(vehicleart.bikeLift(v, pos));
-    if (buggy.is(v.kind)) return vehicleart.shellBase(v, pos, basis);
 
     var local = seatLocal(v, slot);
     if (v.racing) {
@@ -153,7 +149,6 @@ pub fn riderPoint(v: vehicle.Vehicle, alpha: f32, slot: u8, basis: Basis) Vec3 {
 pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
     const v = g.vehicles[i];
 
-    if (buggy.is(v.kind)) return buggy.rider(v, slot);
     if (!v.twoWheeled()) return null;
 
     const hero = vehicleart.heroes[v.kind];
@@ -372,7 +367,6 @@ pub fn tick(g: *Game, c: Controls) void {
 
     landfx.tick(g, dt);
     @import("wheelfx.zig").tick(g, dt);
-    @import("roost.zig").tick(g, dt);
     collide(g);
     runOver(g);
     ejectFallen(g);
@@ -1160,9 +1154,8 @@ pub fn view(g: *const Game) ?View {
         chaseDistance(s, rest_fov + settle * speedfx.fov_speed) * (if (v.twoWheeled()) 1 - 0.08 * settle else 1);
     const surge: f32 = if (chase and !g.racing) speedfeel.pullback() + (if (high) aimcam.back(aim) else 0) else 0;
     const air: f32 = if (g.racing) nitro.airborne() else 0;
-    const room: f32 = if (!shared.longtravel.is(v.kind)) 1 else if (g.racing) 1.06 else 1.16;
     const keel_room: f32 = if (chase) 0.30 * v.marine.progress else 0;
-    const full_dist = (follow * room + surge + keel_room) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
+    const full_dist = (follow + surge + keel_room) * (1 + speedfx.air_back * air * (1 - above)) * (1 - out) + 3.3 * out;
     const tilt_down: f32 = if (driver_view) 0.08 - 0.015 * settle - 0.090 * flow else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), if (g.racing and chase) std.math.lerp(@min(pitch - tilt_down, race_low_orbit + 0.043 * flow), pitch - tilt_down, out) else pitch - tilt_down);
     const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;

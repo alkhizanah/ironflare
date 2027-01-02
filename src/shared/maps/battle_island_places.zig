@@ -43,6 +43,10 @@ pub const trucks = [_]Berth{
     .{ .x = -700, .z = -620, .yaw = -1.6 },
     .{ .x = -630, .z = -690, .yaw = 3.14 },
     .{ .x = 660, .z = 112, .yaw = half_pi },
+    .{ .x = -350, .z = 452, .yaw = 0 },
+    .{ .x = -262, .z = 34, .yaw = 0 },
+    .{ .x = -625, .z = 140, .yaw = half_pi },
+    .{ .x = 232, .z = 430, .yaw = 0 },
 };
 
 pub const final_zones = [_][2]f32{

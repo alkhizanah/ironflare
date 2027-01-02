@@ -896,7 +896,7 @@ test "race state snapshot round trips within quantisation" {
     var s: State = .{ .time = 77, .echo = 5, .held = 12, .phase = .running, .heat = 3, .timer_ds = 31, .clock_ms = 61234, .you = 2, .count = 2 };
 
     s.cars[0] = .{ .slot = 2, .flags = CarFlag.boosting | CarFlag.grounded, .kind = 1, .lap = 1, .gate = 4, .place = 0, .age_ms = 48, .progress = 812.5, .motion = .{ .pos = .{ .x = 412.3, .y = 7.25, .z = -311.8 }, .yaw = 2.1, .pitch = -0.2, .roll = 0.4, .speed = 48.7, .side = -3.5, .vy = 2, .steer = -0.6, .tier = 3, .air = 1, .trick = 1, .spin = 4, .nitro = 0.75 } };
-    s.cars[1] = .{ .slot = 7, .flags = CarFlag.bot, .kind = 27, .place = 1 };
+    s.cars[1] = .{ .slot = 7, .flags = CarFlag.bot, .kind = 22, .place = 1 };
 
     var w: Writer = .{};
 
@@ -970,7 +970,7 @@ test "a full race snapshot fits one packet and stays phone sized" {
     var ro: Roster = .{ .count = slots };
 
     for (&ro.entries, 0..) |*e, i| e.* = .{ .slot = @intCast(i), .name = net.nameOf("Racer") };
-    ro.entries[0].kind = 28;
+    ro.entries[0].kind = 23;
 
     var rw: Writer = .{};
 
@@ -1050,7 +1050,7 @@ test "a rider's punches survive the trip and wait for the next tick" {
 }
 
 test "input round trips its car" {
-    const in: Input = .{ .time = 999, .ping = 63, .flags = InFlag.ready | InFlag.boosting, .kind = 29, .motion = .{ .pos = .{ .x = -301.5, .y = 3, .z = 44.25 }, .yaw = 5.9, .speed = -4, .steer = 1 } };
+    const in: Input = .{ .time = 999, .ping = 63, .flags = InFlag.ready | InFlag.boosting, .kind = 21, .motion = .{ .pos = .{ .x = -301.5, .y = 3, .z = 44.25 }, .yaw = 5.9, .speed = -4, .steer = 1 } };
     var w: Writer = .{};
 
     w.start(.{ .kind = .race_input, .code = 3, .token = 4 });

@@ -257,7 +257,7 @@ pub fn play(g: *Game, c: *game_mod.Controls, dt: f32) void {
         c.fire_down = off < 0.08;
         c.aim = pulse and (ships.ships[i].lock.full or battleaa.locked());
     } else if (samtruck.seat) |i| {
-        const cannon = samtruck.trucks[i].kind == .battle_tank;
+        const cannon = samtruck.trucks[i].kind.cannon();
         const from = eyeOf(g, samtruck.trucks[i].pos.add(.{ .y = 3 }));
 
         const off = track(g, from, pick(g, from, if (cannon) 650 else 1500, !cannon, cannon, dt) orelse return, dt);

@@ -149,6 +149,22 @@ This work is based on "Patrol Boat PBR MK2" (https://sketchfab.com/3d-models/pat
 Source: https://sketchfab.com/3d-models/battle-tank-5fcc302b89414348811eaa1ad4dc435f
 Rescaled and simplified the original geometry, repivoted the turret and barrel, resized textures, and added game animation.
 
+"M1 Abrams" (abrams) uses "M1 Abrams" by Artem Goyko (https://sketchfab.com/Artem.Goyko), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://sketchfab.com/3d-models/m1-abrams-2577a4eccbc74b2da6dba5bfd09b7511
+Rescaled, split into hull, turret and gun, simplified, and textures resized.
+
+"Predator LTA" (predator) uses "Predator LTA Military Vehicle" by Vijaysarathi (https://sketchfab.com/vjprojects2020), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://sketchfab.com/3d-models/predator-lta-military-vehicle-93e430f5279e4139ab82e6aa791f2157
+Split into body, gun and wheels, roof closed under the gun, two markings and a logo removed, simplified.
+
+"Predator Rover" (rover) uses "PredatorBotRover" by Vijaysarathi (https://sketchfab.com/vjprojects2020), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://sketchfab.com/3d-models/predatorbotrover-ccb899b24f4045bf9a6a19ee5d5d76da
+Split into body, launcher and wheels, simplified.
+
+"T-12 Twin Cannon" (t12) uses "Lowply future tank" by Mark Bai (https://sketchfab.com/bcfbox), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Source: https://sketchfab.com/3d-models/lowply-future-tank-8bb68f28c2244f00b249820c18661dc7
+Rescaled, split into hull, turret and guns, lighter distance versions added and textures resized.
+
 "9K31 Strela-1 SAM" (strela) uses the Sketchfab model of the same name uploaded by 42manako (https://sketchfab.com/42manako), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 Source: https://sketchfab.com/3d-models/9k31-strela-1-sam-bf3bf22d2a684d0d883e03d533a52a36
 The uploader does not identify the original modeler. Rescaled and simplified the original geometry, repivoted its launcher and wheels, resized textures, and added game animation.

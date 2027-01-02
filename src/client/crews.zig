@@ -554,7 +554,7 @@ fn gunner(g: *Game, i: usize, dt: f32) void {
     const j = &trucks[i];
     const t = &samtruck.trucks[i];
     const slot = j.bot.?;
-    const cannon = t.kind == .battle_tank;
+    const cannon = t.kind.cannon();
 
     if (!t.alive()) return;
 
@@ -889,7 +889,7 @@ fn drive(g: *Game, j: *Job, pos: Vec3, yaw: f32, speed: f32, dt: f32, most: f32,
         j.road_blocked = true;
         const far = 8 + @abs(speed) * 0.65;
         for ([_]f32{ 0, 0.32, -0.32, 0.7, -0.7, 1.15, -1.15 }) |turn| {
-            const floating = me == .vehicle and me.vehicle < g.vehicles.len and !g.vehicles[me.vehicle].twoWheeled();
+            const floating = me == .vehicle and me.vehicle < g.vehicles.len;
             if (pathBlocked(pos, want + turn * j.hand, far, half_width, floating)) continue;
             j.road_turn = turn * j.hand;
             j.road_blocked = false;
@@ -958,9 +958,6 @@ fn chauffeur(g: *Game, i: usize, dt: f32) void {
 
     if (!v.alive()) return;
 
-    const wet = terrain.waterSurface(v.pos.x, v.pos.z) != null and terrain.height(v.pos.x, v.pos.z) < v.pos.y - 1;
-
-    if (wet and v.twoWheeled()) return driving.harm(g, i, 1e6, v.pos, shared.battle.nobody);
     if (j.stuck > 3) return recallFar(g, .car, i);
 
     const hands = drive(g, j, v.pos, v.yaw, v.speed, dt, if (v.twoWheeled()) 22 else 26, .{ .vehicle = @intCast(i) });

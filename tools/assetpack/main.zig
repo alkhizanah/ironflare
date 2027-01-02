@@ -577,12 +577,6 @@ fn process(ctx: *Ctx, source: []const u8) !void {
         if (std.mem.startsWith(u8, rel, prefix)) return;
     }
     if (ctx.platform == .android and std.mem.eql(u8, rel, "cars/studio.mip.png")) return;
-    for ([_][]const u8{ "cars/dune/", "cars/ridgeback/", "cars/sandviper/" }) |prefix| {
-        if (!std.mem.startsWith(u8, rel, prefix) or !std.mem.endsWith(u8, rel, ".glb")) continue;
-        const name = rel[prefix.len..];
-        if (std.mem.startsWith(u8, name, "part_")) return;
-        if (ctx.platform == .android and std.mem.startsWith(u8, name, "rig_") and !std.mem.endsWith(u8, name, ".far.glb")) return;
-    }
     if (std.mem.startsWith(u8, rel, "cars/samtruck/") or std.mem.startsWith(u8, rel, "air/duskwing/")) return;
     if (ctx.platform == .android and (std.mem.eql(u8, rel, "textures/terrain/forest_race_wall_a.jpg") or
         std.mem.eql(u8, rel, "textures/terrain/forest_race_wall_n.jpg"))) return;

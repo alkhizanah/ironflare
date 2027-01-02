@@ -1401,7 +1401,7 @@ fn applyRide(g: *Game, d: net.Ride, first: ?net.Ride, last: ?net.Ride, k: f32, d
                 const from = if (start.kind == end.kind and start.index == end.index and start.pos.distance(end.pos) <= 40) start.folds() else end.folds();
                 const to = end.folds();
                 shared.vehicle.mimicMarine(v, std.math.lerp(from[0], to[0], k), std.math.lerp(from[1], to[1], k), dt);
-            }
+            } else if (battle.online()) shared.vehicle.amphibious.follow(v, dt);
             const road_spin = d.speed * dt / @max(v.spec().wheel, 0.1);
             v.spin += shared.vehicle.amphibious.spinStep(v, road_spin, dt);
             shared.vehicle.mimic(v, fell, dt);
@@ -1475,7 +1475,7 @@ fn applyParked(g: *Game) void {
                 if (battle.online() and !v.twoWheeled()) {
                     const axles = d.folds();
                     shared.vehicle.mimicMarine(v, axles[0], axles[1], shared.movement.dt);
-                }
+                } else if (battle.online()) shared.vehicle.amphibious.follow(v, shared.movement.dt);
                 v.speed = 0;
                 v.side = 0;
                 v.vy = 0;

@@ -7,7 +7,6 @@ pub const amphibious = @import("amphibious.zig");
 pub var marine_time: f32 = 0;
 
 const battle_ground = @import("maps/battle_ground.zig");
-const longtravel = @import("longtravel.zig");
 const rush = @import("rush.zig");
 const ramps = @import("ramps.zig");
 const floor = @import("floor.zig");
@@ -114,8 +113,6 @@ pub const stick = struct {
     }
 
     fn travel(v: Vehicle) f32 {
-        if (longtravel.of(v.kind)) |long| return long.hang;
-
         return if (v.twoWheeled()) std.math.clamp(rideOf(v.kind).rear * 0.6, droop_least, droop) else droop;
     }
 
@@ -234,12 +231,6 @@ pub const specs = [_]Spec{
     .{ .name = "Strada", .length = 4.73, .width = 2.06, .height = 1.34, .seat = 0.44, .wheel = 0.378, .top_speed = 47.2, .accel = 15.8, .steer = 0.5, .grip = 10.4, .hp = 660 },
     .{ .name = "Vesper", .length = 4.89, .width = 2.26, .height = 1.01, .seat = 0.28, .wheel = 0.340, .top_speed = 47.5, .accel = 15.4, .steer = 0.5, .grip = 10.4, .hp = 690 },
     .{ .name = "Cinnabar", .length = 4.75, .width = 2.06, .height = 1.15, .seat = 0.32, .wheel = 0.3505, .top_speed = 47.0, .accel = 14.6, .steer = 0.50, .grip = 10.8, .hp = 640 },
-    .{ .name = "Dunestorm", .open = false, .length = 3.62, .width = 2.14, .height = 1.60, .seat = 0.44, .wheel = 0.355, .top_speed = 42.0, .accel = 16.4, .steer = 0.52, .grip = 9.6, .hp = 640, .cab = -0.12 },
-    .{ .name = "Ridgeback", .open = false, .length = 3.70, .width = 2.14, .height = 2.10, .seat = 0.92, .wheel = 0.565, .top_speed = 39.5, .accel = 15.8, .steer = 0.52, .grip = 9.8, .hp = 820, .cab = -0.16 },
-    .{ .name = "Sandviper", .open = false, .length = 3.98, .width = 2.12, .height = 1.66, .seat = 0.50, .wheel = 0.46, .top_speed = 41.0, .accel = 16.0, .steer = 0.51, .grip = 9.8, .hp = 880, .cab = -0.05 },
-    .{ .name = "Elysium Veloce", .length = 4.70, .width = 2.03, .height = 1.18, .seat = 0.33, .wheel = 0.370, .top_speed = 47.8, .accel = 15.6, .steer = 0.50, .grip = 10.7, .hp = 620 },
-    .{ .name = "Midnight Longtail", .length = 4.90, .width = 2.02, .height = 1.22, .seat = 0.335, .wheel = 0.360, .top_speed = 49.0, .accel = 14.9, .steer = 0.48, .grip = 10.2, .hp = 635 },
-    .{ .name = "Bio-Manta", .length = 4.76, .width = 2.08, .height = 1.16, .seat = 0.305, .cab = -0.105, .seat_x = 0.29, .wheel = 0.370, .top_speed = 46.3, .accel = 16.2, .steer = 0.52, .grip = 10.9, .hp = 600 },
 };
 
 pub const Handling = struct {
@@ -302,11 +293,6 @@ const race_handling = blk: {
         h.mass = setup.mass;
         h.offroad_top = setup.loose;
 
-        if (longtravel.of(@intCast(k))) |long| {
-            h.climb = long.climb;
-            h.offroad_drag = 5;
-        }
-
         if (model.class == .bike) {
             h.quicken = 5;
             h.wheelbase = rideOf(@intCast(k)).base;
@@ -357,7 +343,7 @@ fn roaming(s: Spec, kind: u8) Handling {
         .wheelbase = if (open and two) rideOf(kind).base else @max(s.length * 0.6, 0.9),
         .response = if (open) (if (two) @as(f32, 11) else 12) else if (two) 7 else 9,
         .turn_cap = 1.25,
-        .climb = if (longtravel.of(kind)) |long| long.climb else if (two) @max(0.26, s.wheel) else @max(0.32, s.wheel * 1.15),
+        .climb = if (two) @max(0.26, s.wheel) else @max(0.32, s.wheel * 1.15),
         .mass = if (two) 0.45 else 1.5,
         .offroad_top = null,
         .offroad_drag = 0,
@@ -403,12 +389,6 @@ pub const arches: [count][2]f32 = [_][2]f32{
     .{ 0.04, 0.04 },
     .{ 0.022, 0.025 },
     .{ 0.022, 0.028 },
-    .{ 0.185, 0.185 },
-    .{ 0.19, 0.19 },
-    .{ 0.165, 0.165 },
-    .{ 0.030, 0.035 },
-    .{ 0.032, 0.033 },
-    .{ 0.030, 0.034 },
 };
 
 pub const axles = [count][2]Vec3{
@@ -436,12 +416,6 @@ pub const axles = [count][2]Vec3{
     .{ .{ .x = -0.833, .y = 0.379, .z = 1.435 }, .{ .x = -0.841, .y = 0.378, .z = -1.506 } },
     .{ .{ .x = -0.88, .y = 0.34, .z = 1.585 }, .{ .x = -0.93, .y = 0.345, .z = -1.555 } },
     .{ .{ .x = -0.8632, .y = 0.352, .z = 1.375 }, .{ .x = -0.8331, .y = 0.372, .z = -1.375 } },
-    .{ .{ .x = -0.9, .y = 0.355, .z = 1.33 }, .{ .x = -0.87, .y = 0.47, .z = -1.13 } },
-    .{ .{ .x = -0.86, .y = 0.565, .z = 1.24 }, .{ .x = -0.86, .y = 0.565, .z = -1.24 } },
-    .{ .{ .x = -0.9, .y = 0.46, .z = 1.38 }, .{ .x = -0.9, .y = 0.46, .z = -1.36 } },
-    .{ .{ .x = -0.866, .y = 0.370, .z = 1.36 }, .{ .x = -0.866, .y = 0.370, .z = -1.55 } },
-    .{ .{ .x = -0.862, .y = 0.360, .z = 1.39 }, .{ .x = -0.862, .y = 0.360, .z = -1.35 } },
-    .{ .{ .x = -0.873, .y = 0.370, .z = 1.375 }, .{ .x = -0.881, .y = 0.370, .z = -1.585 } },
 };
 
 pub const flat_time: f32 = 3;
@@ -2266,7 +2240,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     const bed = footing(v.*, touch, under);
     const ride = amphibious.update(v, bed, dt);
-    const stand = @max(bed, ride.clearance);
+    const stand = bed;
     const flew = !v.grounded;
 
     if (v.grounded) stick.hug(v, stand, touch.pitch, dt);
@@ -2316,7 +2290,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     if (v.racing and pushOut(v)) return;
 
     if (ride.afloat) {
-        const damp = 1 - @exp(-dt * 8);
+        const damp = 1 - @exp(-dt * amphibious.tilt_rate);
         v.ground_pitch += (ride.pitch - v.ground_pitch) * damp;
         v.ground_roll += (ride.roll - v.ground_roll) * damp;
         v.rush.pitch_v = 0;
@@ -2359,13 +2333,11 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     }
 
     const soft_body: f32 = if (v.racing) 0.012 * setup.mass else 0.012;
-    const long = longtravel.of(v.kind);
-    const lean: [2]f32 = if (long) |l| l.lean else .{ 1, 1 };
     const squat = 1 - math.clamp01(v.rush.landed / rush.land_time);
-    const pitch_target = if (v.grounded and !two) std.math.clamp(long_accel * soft_body * lean[0], -0.09 * lean[0], 0.07 * lean[0]) * squat else 0;
-    const roll_target = if (v.grounded and !two) std.math.clamp(lat_accel * soft_body * 0.55 * lean[1], -0.08 * lean[1], 0.08 * lean[1]) else 0;
-    const k: f32 = if (long) |l| l.body[0] else 90;
-    const c: f32 = if (long) |l| l.body[1] else if (v.rush.settle > 0 or v.rush.landed > 0) racephys.rock_damp else 13;
+    const pitch_target = if (v.grounded and !two) std.math.clamp(long_accel * soft_body, -0.09, 0.07) * squat else 0;
+    const roll_target = if (v.grounded and !two) std.math.clamp(lat_accel * soft_body * 0.55, -0.08, 0.08) else 0;
+    const k: f32 = 90;
+    const c: f32 = if (v.rush.settle > 0 or v.rush.landed > 0) racephys.rock_damp else 13;
 
     if (two) bikeSprings(v, long_accel, dt) else {
         v.body_pitch_v += ((pitch_target - v.body_pitch) * k - v.body_pitch_v * c) * dt;
@@ -2374,7 +2346,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
     v.body_roll_v += ((roll_target - v.body_roll) * k - v.body_roll_v * c) * dt;
     v.body_roll += v.body_roll_v * dt;
-    const most: [2]f32 = if (long) |l| l.limit else .{ 0.15, 0.12 };
+    const most: [2]f32 = .{ 0.15, 0.12 };
 
     v.body_pitch = std.math.clamp(v.body_pitch, -most[0], most[0]);
     v.body_roll = std.math.clamp(v.body_roll, -most[1], most[1]);
@@ -2765,7 +2737,7 @@ fn rightingStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
     if (touch.lane) |i| v.lane = i;
 
     const surface = if (amphibious.enabled(v)) amphibious.levelAt(v.pos.x, v.pos.z) else null;
-    const level = if (surface) |y| @max(touch.y, y + amphibious.idle_height) else touch.y;
+    const level = if (surface) |y| @max(touch.y, y - amphibious.draftOf(v.kind)) else touch.y;
     v.pos.y += (level + 0.6 * (v.righting / 0.6) - v.pos.y) * k;
 
     if (v.righting <= 0) {
