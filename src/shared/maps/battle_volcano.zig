@@ -404,6 +404,20 @@ fn warmAsh(rgb: Rgb) Rgb {
 }
 
 pub fn ground(x: f32, z: f32) Rgb {
+    const c = painted(x, z);
+    const r: f32 = @floatFromInt(c[0]);
+    const g: f32 = @floatFromInt(c[1]);
+    const b: f32 = @floatFromInt(c[2]);
+
+    if (g < r * 1.04 or b > g * 0.84) return c;
+
+    const leafy = smooth(1.04, 1.16, g / @max(r, 1));
+    const cool = [3]f32{ @min(r, 0.84 * g) * 0.86, g * 0.86, b * 0.98 };
+
+    return api.shade(mix3(.{ r, g, b }, cool, leafy), 1);
+}
+
+fn painted(x: f32, z: f32) Rgb {
     const h = land.height(x, z);
     const e: f32 = 3;
     const dx = land.height(x + e, z) - land.height(x - e, z);
