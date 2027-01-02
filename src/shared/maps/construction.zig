@@ -656,7 +656,7 @@ fn hills(x: f32, z: f32) api.Rgb {
 
     const clump = t.smooth(0.5, 0.64, t.fbm(x * 0.085 + 31, z * 0.085 + 12) + (t.fbm(x * 0.5, z * 0.5) - 0.5) * 0.16);
     const bare = t.smooth(0.56, 0.7, t.fbm(x * 0.06 - 44, z * 0.06 + 27));
-    var c = mixc(mixc(.{ 147, 132, 87 }, .{ 122, 128, 78 }, turf), .{ 88, 99, 55 }, clump * 0.7);
+    var c = mixc(mixc(.{ 104, 104, 82 }, .{ 78, 96, 72 }, turf), .{ 56, 76, 52 }, clump * 0.7);
 
     c = mixc(c, .{ 137, 112, 82 }, bare * 0.5);
 
@@ -668,7 +668,7 @@ fn hills(x: f32, z: f32) api.Rgb {
         const verge = 1 - t.smooth(5, 24, out + (t.fbm(x * 0.09 + 3, z * 0.09 - 6) - 0.5) * 22);
         const tuft = t.smooth(0.44, 0.6, t.fbm(x * 0.55 - 7, z * 0.55 + 15));
 
-        c = mixc(mixc(.{ 138, 128, 70 }, .{ 112, 121, 56 }, turf), .{ 84, 100, 42 }, sward * 0.9);
+        c = mixc(mixc(.{ 92, 96, 70 }, .{ 68, 90, 61 }, turf), .{ 50, 73, 47 }, sward * 0.9);
         c = mixc(c, .{ 138, 110, 74 }, @max(scrape * 0.5, verge * 0.8) * (1 - tuft * 0.55));
     }
 

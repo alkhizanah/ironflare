@@ -78,10 +78,10 @@ pub const battle: maps.Map = .{
         .night = .{ .sun = 0.95, .sky = 3.2, .ground = 1.8 },
         .depth = .{ 0.44, 90, 0.07 },
         .turf = .{
-            .straw = .{ .low = .{ 124, 134, 106 }, .high = .{ 206, 216, 182 } },
-            .blade = .{ .low = .{ 126, 136, 108 }, .high = .{ 210, 213, 182 } },
+            .straw = .{ .low = .{ 104, 116, 96 }, .high = .{ 164, 178, 156 } },
+            .blade = .{ .low = .{ 104, 116, 96 }, .high = .{ 164, 176, 156 } },
             .flowers = 0.15,
-            .herb = .{ .low = .{ 104, 116, 96 }, .high = .{ 196, 200, 172 } },
+            .herb = .{ .low = .{ 90, 104, 88 }, .high = .{ 158, 168, 150 } },
             .daisies = true,
             .fern = .{ .low = .{ 66, 90, 54 }, .high = .{ 134, 156, 104 } },
             .dry_below = 1.1,
@@ -378,8 +378,8 @@ pub fn ground(x: f32, z: f32) Rgb {
     if (h < sea_level + 1.6 or g < r * 1.13 or b >= g * 0.78) return base;
     const sun = tr.smooth(-0.24, 0.32, dz * 0.15 - dx * 0.09 + broad + fine * 0.35);
     const drying = sun * tr.smooth(-0.16, 0.09, patch - clump * 0.74);
-    const pasture = [3]f32{ @min(0.89 * g, r + drying * g * 0.07), g, b * (1 - 0.06 * drying) };
-    const tint = api.shade(pasture, 0.95 + 0.08 * drying + 0.05 * sun);
+    const pasture = [3]f32{ @min(0.84 * g, r + drying * g * 0.03) * 0.86, g * 0.86, b * 0.98 };
+    const tint = api.shade(pasture, 0.95 + 0.05 * drying + 0.04 * sun);
     return if (@as(f32, @floatFromInt(tint[1])) > @as(f32, @floatFromInt(tint[0])) * 1.1) tint else base;
 }
 
