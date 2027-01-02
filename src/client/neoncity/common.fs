@@ -127,6 +127,8 @@ vec3 trace(highp vec3 p, vec3 m, float spread) {
         hit += k * solid * t;
         gone += k * solid;
         t += go;
+
+        if (gone > 1.0 - 0.02 * SPARE) break;
     }
 
     sum = vivid(sum * gain.y * 0.36 * lift);

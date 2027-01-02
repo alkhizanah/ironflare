@@ -103,7 +103,7 @@ const fragment =
     \\        if (dot(spread[i], spread[i]) > dot(axis, axis)) axis = spread[i];
     \\    }
     \\    axis = dot(axis, axis) > 1e-6 ? normalize(axis) : vec4(0.5);
-    \\    for (int i = 0; i < 8; i++) {
+    \\    for (int i = 0; i < 4; i++) {
     \\        vec4 next = spread * axis;
     \\        axis = dot(next, next) > 1e-6 ? normalize(next) : axis;
     \\    }
@@ -119,7 +119,7 @@ const fragment =
     \\    uvec4 best0 = uvec4(0u), best1 = uvec4(0u);
     \\    uint odd0 = 0u, odd1 = 0u;
     \\    float best = 1e20;
-    \\    for (int round = 0; round < 4; round++) {
+    \\    for (int round = 0; round < 2; round++) {
     \\        uvec4 q0, q1;
     \\        uint p0, p1;
     \\        int found[16];

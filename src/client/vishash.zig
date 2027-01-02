@@ -138,6 +138,7 @@ const checked = [_]Checked{
     .{ .map = .neon, .bin = @embedFile("assets/pvs/neon.bin") },
     .{ .map = .forest_race, .bin = @embedFile("assets/pvs/forest_race.bin") },
     .{ .map = .desert_race, .bin = @embedFile("assets/pvs/desert_race.bin") },
+    .{ .map = .neon_race, .bin = @embedFile("assets/pvs/neon_race.bin") },
 };
 
 test "visibility files match the maps" {

@@ -1943,12 +1943,22 @@ const lit_fs_head =
     \\#endif
     \\uniform vec3 irrSH[9];
     \\uniform vec3 irrDown;
+    \\#if defined(SPARE) && defined(MAP_CONST) && defined(MAP_GRAIN)
+    \\const float roughEnv = MAP_ROUGH;
+    \\const float envDesat = MAP_DESAT;
+    \\const vec3 wallGrain = MAP_GRAIN;
+    \\#else
     \\uniform float roughEnv;
     \\uniform float envDesat;
-    \\uniform vec4 mapGrade;
     \\uniform vec3 wallGrain;
+    \\#endif
+    \\uniform vec4 mapGrade;
     \\#ifndef GL_ES
+    \\#ifdef SPARE
+    \\const float fullGrain = 0.0;
+    \\#else
     \\uniform float fullGrain;
+    \\#endif
     \\#endif
     \\uniform float roadGloss;
     \\uniform vec4 skyResponse;
@@ -2986,6 +2996,24 @@ const lit_fs_relief =
     \\#if !defined(MICRO_FN) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\#define MICRO_FN
     \\uniform sampler2DArray noiseLib;
+    \\#if defined(THRIFT) && defined(GROUND_CACHED) && !defined(TREELINE)
+    \\uniform sampler2D swellMips;
+    \\vec3 swellAt(highp vec2 p, float wide) {
+    \\    vec3 s = textureLod(swellMips, p * (1.0 / 64.0) + 0.5 / 512.0, max(log2(wide) + 2.0, 0.0)).rgb;
+    \\    return vec3(s.x, (s.yz - 0.50196) * 3.75);
+    \\}
+    \\vec3 swell(highp vec2 p) {
+    \\    vec3 s = textureLod(swellMips, p * (1.0 / 64.0) + 0.5 / 512.0, 0.0).rgb;
+    \\    return vec3(s.x, (s.yz - 0.50196) * 3.75);
+    \\}
+    \\#elif defined(SPARE)
+    \\#define swellAt(p, wide) swell(p)
+    \\uniform sampler2D swellLib;
+    \\vec3 swell(highp vec2 p) {
+    \\    vec3 s = textureLod(swellLib, p * 0.001953125 + 0.000244140625, 0.0).rgb;
+    \\    return vec3(s.x, s.yz * 4.0 - 2.0);
+    \\}
+    \\#else
     \\vec3 swell(highp vec2 p) {
     \\    highp vec2 c = floor(p);
     \\    vec2 f = p - c;
@@ -2995,6 +3023,8 @@ const lit_fs_relief =
     \\    float e = h.x - h.y - h.z + h.w;
     \\    return vec3(h.x + (h.y - h.x) * u.x + (h.z - h.x) * u.y + e * u.x * u.y, du * vec2(h.y - h.x + e * u.y, h.z - h.x + e * u.x));
     \\}
+    \\#define swellAt(p, wide) swell(p)
+    \\#endif
     \\vec3 micro(highp vec2 p, float px, vec3 freq, vec3 amp) {
     \\    vec3 total = vec3(0.0);
     \\#ifdef GROUND_RECEIVER
@@ -3002,22 +3032,22 @@ const lit_fs_relief =
     \\    // This avoids dynamic vector indexing in the inner loop on the 610M.
     \\    vec3 weights = 1.0 - smoothstep(vec3(0.22), vec3(0.62), freq * px);
     \\    if (weights.x > 0.0) {
-    \\        vec3 w = swell(p * freq.x);
+    \\        vec3 w = swellAt(p * freq.x, freq.x * px);
     \\        total += vec3((w.x - 0.5) * 2.0, w.yz) * amp.x * weights.x;
     \\    }
     \\    if (weights.y > 0.0) {
-    \\        vec3 w = swell(p * freq.y + 17.3);
+    \\        vec3 w = swellAt(p * freq.y + 17.3, freq.y * px);
     \\        total += vec3((w.x - 0.5) * 2.0, w.yz) * amp.y * weights.y;
     \\    }
     \\    if (weights.z > 0.0) {
-    \\        vec3 w = swell(p * freq.z + 34.6);
+    \\        vec3 w = swellAt(p * freq.z + 34.6, freq.z * px);
     \\        total += vec3((w.x - 0.5) * 2.0, w.yz) * amp.z * weights.z;
     \\    }
     \\#else
     \\    for (int i = 0; i < 3; i++) {
     \\        float seen = 1.0 - smoothstep(0.22, 0.62, freq[i] * px);
     \\        if (seen > 0.0) {
-    \\            vec3 w = swell(p * freq[i] + float(i) * 17.3);
+    \\            vec3 w = swellAt(p * freq[i] + float(i) * 17.3, freq[i] * px);
     \\            total += vec3((w.x - 0.5) * 2.0, w.yz) * amp[i] * seen;
     \\        }
     \\    }
@@ -3025,20 +3055,20 @@ const lit_fs_relief =
     \\    return total;
     \\}
     \\vec3 fibres(highp vec2 p, float px, vec2 squash) {
-    \\    vec3 growth = swell(p * squash + 4.7);
-    \\    vec2 dir = squash / 22.0;
     \\    float width = px * 22.0;
+    \\    vec3 growth = swellAt(p * squash + 4.7, width);
+    \\    vec2 dir = squash / 22.0;
     \\    float seen = 1.0 - smoothstep(0.22, 0.62, width);
     \\    vec3 grain = vec3((growth.x - 0.5) * 0.24, growth.yz * dir * 0.085) * seen;
     \\    float cut = 1.0 - smoothstep(0.22, 0.62, width * 3.1);
     \\    if (cut > 0.0) {
     \\        highp vec2 q = p * squash * 3.1 + dir * ((growth.x - 0.5) * 0.93);
-    \\        vec3 ridge = swell(q);
+    \\        vec3 ridge = swellAt(q, width * 3.1);
     \\        float split = (1.0 - smoothstep(0.04, 0.23, ridge.x)) * smoothstep(0.35, 0.78, growth.x);
     \\        grain += vec3((ridge.x - 0.5) * 0.32 - split * 0.14, ridge.yz * dir * 0.165) * cut;
     \\        float fine = 1.0 - smoothstep(0.22, 0.62, width * 8.6);
     \\        if (fine > 0.0) {
-    \\            vec3 pore = swell(q * 2.77 + 11.4);
+    \\            vec3 pore = swellAt(q * 2.77 + 11.4, width * 8.6);
     \\            grain += vec3((pore.x - 0.5) * 0.24, pore.yz * dir * 0.13) * fine;
     \\        }
     \\    }
@@ -3636,7 +3666,11 @@ const lit_fs_grain =
     \\    if (dressed) grainDist = 1e4;
     \\    else
     \\#endif
+    \\#ifdef SPARE
+    \\    if (abs(diffuseTag * 255.0 - 248.0) < 0.5) {
+    \\#else
     \\    if (diffuseTag > 247.5 / 255.0 && diffuseTag < 254.5 / 255.0) {
+    \\#endif
     \\        highp vec3 dX = dFdx(worldPos), dY = dFdy(worldPos);
     \\        highp vec3 sight = (viewPos - worldPos) / max(dist, 0.001);
     \\        float span = sqrt(abs(dot(cross(dX, dY), sight)));
@@ -3774,9 +3808,18 @@ const lit_fs_grain =
     \\        base *= 1.0 + seen * (chips.x - 0.49 * openCut + 0.17 * rim);
     \\    }
     \\    if (abs(diffuseTag * 255.0 - 251.0) < 0.5 && dist < 120.0) {
+    \\#ifdef SPARE
+    \\        float lit = max(texel.r, max(texel.g, texel.b));
+    \\        float glazed = (1.0 - smoothstep(0.36, 0.48, lit)) * smoothstep(0.03, 0.07, lit) * (1.0 - smoothstep(0.0, 0.035, texel.r - texel.b)) * (1.0 - smoothstep(0.012, 0.04, texel.g - max(texel.r, texel.b))) * step(abs(n.y), 0.3);
+    \\        if (glazed > 0.0) {
+    \\            vec3 far = textureLod(texture0, uv, 3.0).rgb;
+    \\            glazed *= (1.0 - smoothstep(0.34, 0.44, max(far.r, max(far.g, far.b)))) * (1.0 - smoothstep(0.0, 0.035, far.r - far.b));
+    \\        }
+    \\#else
     \\        vec3 far = textureLod(texture0, uv, 3.0).rgb;
     \\        vec2 dim = vec2(max(texel.r, max(texel.g, texel.b)), max(far.r, max(far.g, far.b)));
     \\        float glazed = (1.0 - smoothstep(0.36, 0.48, dim.x)) * (1.0 - smoothstep(0.34, 0.44, dim.y)) * smoothstep(0.03, 0.07, dim.x) * (1.0 - smoothstep(0.0, 0.035, texel.r - texel.b)) * (1.0 - smoothstep(0.0, 0.035, far.r - far.b)) * (1.0 - smoothstep(0.012, 0.04, texel.g - max(texel.r, texel.b))) * step(abs(n.y), 0.3);
+    \\#endif
     \\        if (glazed > 0.0) {
     \\            vec3 eye = (viewPos - worldPos) / max(dist, 0.001);
     \\            vec3 plane = normalize(normalize(worldNormal) + vec3(0.012 * sin(worldPos.y * 5.0 + worldPos.x * 3.0), 0.02 * sin(worldPos.x * 4.0 + worldPos.z * 3.0), 0.012 * sin(worldPos.y * 4.0)));
@@ -3785,8 +3828,13 @@ const lit_fs_grain =
     \\            paneSky = seen * glazed * mix(0.10, 0.43, edge * edge * edge) * (1.0 - smoothstep(60.0, 120.0, dist));
     \\            base *= 1.0 - 0.35 * glazed * (1.0 - smoothstep(60.0, 120.0, dist));
     \\        }
-    \\        float foot = (1.0 - smoothstep(0.05, 1.25, worldPos.y + (swell(vec2(worldPos.x + worldPos.z, worldPos.y * 0.7) * 1.3).x - 0.5) * 0.8)) * (1.0 - smoothstep(0.3, 0.6, abs(n.y))) * (1.0 - glazed);
-    \\        base = mix(base, vec3(0.62, 0.505, 0.42) * (0.72 + 0.6 * dot(base, vec3(0.3333))), foot * 0.42);
+    \\#ifdef SPARE
+    \\        if (worldPos.y < 1.65 && abs(n.y) < 0.6)
+    \\#endif
+    \\        {
+    \\            float foot = (1.0 - smoothstep(0.05, 1.25, worldPos.y + (swell(vec2(worldPos.x + worldPos.z, worldPos.y * 0.7) * 1.3).x - 0.5) * 0.8)) * (1.0 - smoothstep(0.3, 0.6, abs(n.y))) * (1.0 - glazed);
+    \\            base = mix(base, vec3(0.62, 0.505, 0.42) * (0.72 + 0.6 * dot(base, vec3(0.3333))), foot * 0.42);
+    \\        }
     \\    }
     \\    if (abs(diffuseTag * 255.0 - 250.0) < 0.5) {
     \\        // A normal map can flip the dominant axis every pixel on a diagonal face.
@@ -4347,7 +4395,7 @@ const lit_fs_deco =
     \\            bool logEnd = lay == 24.0 && uv.x < -1.0;
     \\#endif
     \\            bool sawn = lay > 21.5 && lay < 22.5;
-    \\            vec4 gd = logEnd ? vec4(texture(matLib, vec3(uv + vec2(2.0, 0.0), 12.0)).r) : sawn ? vec4(texture(matLib, vec3(uv.y < -1.0 ? uv : wuv * 0.83, 11.0)).r) : texture(groundDetail, wuv * 0.42);
+    \\            vec4 gd = logEnd ? vec4(texture(matLib, vec3(uv + vec2(2.0, 0.0), 12.0)).r) : sawn ? vec4(texture(matLib, vec3(uv.y < -1.0 ? uv : wuv * 0.83, 11.0)).r) : lay > 23.5 && lay < 24.5 ? texture(groundDetail, wuv * 0.42) : vec4(0.5);
     \\            float dt = texture(matLib, vec3(wuv * 0.11, 0.0)).r * 2.0;
     \\#if defined(INDOOR_FLAG) && !defined(GL_ES) && !defined(WEAK_CARD)
     \\            if (lay > 0.5) {
@@ -5268,7 +5316,11 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\#else
     \\    float ess = ab.x + ab.y;
     \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
+    \\#ifdef SPARE
+    \\    vec3 fms = fss * favg;
+    \\#else
     \\    vec3 fms = fss * favg / (1.0 - (1.0 - ess) * favg);
+    \\#endif
     \\    vec3 diffuse = amb * (fms * (1.0 - ess) + fillFloor + kd * (1.0 - fss)) + kd * min(sunL * key, vec3(8.0));
     \\#endif
     \\    // Rough surfaces use broad sky irradiance instead of a probe.
@@ -5969,9 +6021,20 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\#define UNTILED
     \\vec4 untile(highp vec2 uv, float slice, float pick, highp vec2 dx, highp vec2 dy) {
     \\    float low = floor(pick);
+    \\#ifdef SPARE
+    \\    float turn = pick - low;
+    \\    vec4 a = turn < 0.9 ? textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * low), slice), dx, dy) : vec4(0.0);
+    \\    vec4 b = turn > 0.1 ? textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * (low + 1.0)), slice), dx, dy) : vec4(0.0);
+    \\
+    \\    if (turn <= 0.1) return a;
+    \\    if (turn >= 0.9) return b;
+    \\
+    \\    return mix(a, b, smoothstep(0.2, 0.8, turn - 0.1 * clamp(dot(a.rgb - b.rgb, vec3(1.0)), -1.0, 1.0)));
+    \\#else
     \\    vec4 a = textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * low), slice), dx, dy);
     \\    vec4 b = textureGrad(terrainLib, vec3(uv + sin(vec2(3.0, 7.0) * (low + 1.0)), slice), dx, dy);
     \\    return mix(a, b, smoothstep(0.2, 0.8, pick - low - 0.1 * dot(a.rgb - b.rgb, vec3(1.0))));
+    \\#endif
     \\}
     \\#endif
     \\vec3 gravelOn(vec3 under, vec3 other, highp vec2 at, float scale, float amount, float blur) {
@@ -7026,6 +7089,14 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        codes[k] = dot(here.ra, codePick.xw) * 255.0;
     \\#endif
     \\        kinds[k] = floor(codes[k] * 0.0625 + 0.02);
+    \\#ifdef SPARE
+    \\    }
+    \\
+    \\    bool mixed = any(notEqual(kinds, kinds.xxxx));
+    \\
+    \\    for (int k = 0; k < (mixed ? 4 : 1); k++) {
+    \\        vec2 at = mixed ? clamp(corner + vec2(k & 1, k >> 1), vec2(0.0), room - 1.0) : corner + part;
+    \\#endif
     \\#ifdef RAIN_FILM
     \\        tints[k] = textureLod(groundLit, (vec2(at) + 0.5) / room, 0.0).rgb;
     \\#else
@@ -7067,7 +7138,11 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    }
     \\    mine /= max(dot(mine, vec4(1.0)), 0.0001);
     \\    float picked = dot(mine, codes);
+    \\#ifdef SPARE
+    \\    vec4 lit = vec4(mixed ? tints[0] * mine.x + tints[1] * mine.y + tints[2] * mine.z + tints[3] * mine.w : tints[0], picked / 255.0);
+    \\#else
     \\    vec4 lit = vec4(tints[0] * mine.x + tints[1] * mine.y + tints[2] * mine.z + tints[3] * mine.w, picked / 255.0);
+    \\#endif
     \\    float hem = 1.0;
     \\    if (next > -8.0) {
     \\        theirs /= max(dot(theirs, vec4(1.0)), 0.0001);
@@ -7482,6 +7557,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        bool loose = l > 0.5 && side < 0.5;
     \\#ifdef SWEPT
     \\        loose = loose && rush < 1.0;
+    \\#if defined(SPARE) && !defined(ISLE_TERRAIN)
+    \\        loose = loose && felt;
+    \\#endif
     \\#endif
     \\        float shuffle = loose ? crumbs(puv * 0.23) * 6.0 : 0.0;
     \\#ifdef SWEPT
@@ -7868,7 +7946,17 @@ const swept_albedo =
     \\        // the swept or de-tiled pair can replace the regular sample entirely.
     \\        highp vec2 dxGround = dFdx(tuv);
     \\        highp vec2 dyGround = dFdy(tuv);
+    \\#if defined(SPARE) && !defined(ISLE_TERRAIN)
+    \\#ifdef CRAG
+    \\        bool felt = w > 0.0 && n.y > 0.58;
+    \\#else
+    \\        bool felt = w > 0.0;
+    \\#endif
+    \\        if (!felt) rush = 0.0;
+    \\        bool regular = felt && rush < 1.0;
+    \\#else
     \\        bool regular = rush < 1.0;
+    \\#endif
     \\#ifdef UNTILED
     \\        regular = regular && (rush > 0.0 || l <= 0.5 || side >= 0.5);
     \\#endif
@@ -8352,6 +8440,10 @@ const flora_vs_move =
     \\        vec2 b = a + (f.x > f.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     \\        vec2 c = a + 1.0;
     \\        cardMix = f.x > f.y ? vec3(1.0 - f.x, f.x - f.y, f.y) : vec3(1.0 - f.y, f.y - f.x, f.x);
+    \\#ifdef THRIFT
+    \\        cardMix = max(cardMix - 0.22, 0.0);
+    \\        cardMix /= cardMix.x + cardMix.y + cardMix.z;
+    \\#endif
     \\        cardAt = vec4(cardSpot(a, off), cardSpot(b, off));
     \\        cardLast = cardSpot(c, off);
     \\        cardCell = ivec4(a, b);
@@ -8454,6 +8546,12 @@ const flora_blade_vs =
     \\out vec3 hue;
     \\out vec2 across;
     \\out vec4 air;
+    \\#ifdef THRIFT
+    \\uniform sampler2D swellMips;
+    \\float lump(vec2 p) {
+    \\    return textureLod(swellMips, p * (1.0 / 64.0) + 0.5 / 512.0, 0.0).r;
+    \\}
+    \\#else
     \\float lump(vec2 p) {
     \\    vec2 c = floor(p);
     \\    vec2 f = p - c;
@@ -8464,6 +8562,7 @@ const flora_blade_vs =
     \\    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     \\    return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
     \\}
+    \\#endif
     \\float sunAt(vec3 p) {
     \\    float s = 1.0;
     \\    if (staticShadow > 0.5) {
@@ -8662,9 +8761,15 @@ const flora_fs_start =
     \\    vec2 ub = cardUv(cardAt.zw, cardCell.zw);
     \\    vec2 uc = cardUv(cardLast, cardCellLast);
     \\    vec3 part = cardMix * vec3(cardIn(cardAt.xy), cardIn(cardAt.zw), cardIn(cardLast));
+    \\#ifdef THRIFT
+    \\    vec4 ta = cardMix.x > 0.0 ? texture(texture0, ua) : vec4(0.0);
+    \\    vec4 tb = cardMix.y > 0.0 ? texture(texture0, ub) : vec4(0.0);
+    \\    vec4 tc = cardMix.z > 0.0 ? texture(texture0, uc) : vec4(0.0);
+    \\#else
     \\    vec4 ta = texture(texture0, ua);
     \\    vec4 tb = texture(texture0, ub);
     \\    vec4 tc = texture(texture0, uc);
+    \\#endif
     \\    vec3 heft = part * (vec3(ta.a, tb.a, tc.a) + 0.02);
     \\    vec4 texel = vec4((ta.rgb * heft.x + tb.rgb * heft.y + tc.rgb * heft.z) / max(heft.x + heft.y + heft.z, 1e-4), dot(part, vec3(ta.a, tb.a, tc.a)));
     \\#else
@@ -8694,9 +8799,15 @@ const flora_fs_normal =
     \\#ifdef FLORA_BLADE
     \\    bakedOcc = tint.a;
     \\#elif defined(FLORA_CARD)
+    \\#ifdef THRIFT
+    \\    vec4 fa = cardMix.x > 0.0 ? texture(normalMap, ua) : vec4(0.0);
+    \\    vec4 fb = cardMix.y > 0.0 ? texture(normalMap, ub) : vec4(0.0);
+    \\    vec4 fc = cardMix.z > 0.0 ? texture(normalMap, uc) : vec4(0.0);
+    \\#else
     \\    vec4 fa = texture(normalMap, ua);
     \\    vec4 fb = texture(normalMap, ub);
     \\    vec4 fc = texture(normalMap, uc);
+    \\#endif
     \\    vec4 form = (fa * heft.x + fb * heft.y + fc * heft.z) / max(heft.x + heft.y + heft.z, 1e-4);
     \\    vec3 fn = form.xyz * 2.0 - 1.0;
     \\    n = normalize(vec3(cardTurn.x * fn.x + cardTurn.z * fn.z, fn.y, cardTurn.y * fn.x + cardTurn.w * fn.z));
@@ -15487,6 +15598,8 @@ pub const Renderer = struct {
     }
 
     pub fn captureSea(r: *const Renderer) void {
+        if (r.lit_terrain[open_sea].id == r.terrain_generic[open_sea].id) return deepwater.drop();
+
         deepwater.capture(r.terrain_material[open_sea]);
     }
 
@@ -17271,10 +17384,29 @@ fn terrainLean() bool {
     return terrainlib.pave[3] == 0 and terrainlib.even[0] == 0 and terrainlib.even[1] == 0 and terrainlib.normal[2] >= 1 and terrainlib.snow[3] == 0;
 }
 
+fn thrifty(text: [:0]const u8) ?[:0]u8 {
+    if (!std.mem.startsWith(u8, text, "#version")) return null;
+
+    const cut = (std.mem.indexOfScalar(u8, text, '\n') orelse return null) + 1;
+
+    return std.mem.concatWithSentinel(std.heap.c_allocator, u8, &.{ text[0..cut], "#define THRIFT\n", text[cut..] }, 0) catch null;
+}
+
+fn thriftShader(v: [:0]const u8, f: [:0]const u8) rl.Shader {
+    const vertex = thrifty(v) orelse return rl.LoadShaderFromMemory(v, f);
+    defer std.heap.c_allocator.free(vertex);
+
+    const fragment = thrifty(f) orelse return rl.LoadShaderFromMemory(v, f);
+    defer std.heap.c_allocator.free(fragment);
+
+    return rl.LoadShaderFromMemory(vertex, fragment);
+}
+
 fn loadProgram(v: [:0]const u8, f: [:0]const u8) rl.Shader {
     if (assets.mobile and f.len >= 4096) return programcache.load(v, f);
 
-    const sh = rl.LoadShaderFromMemory(v, f);
+    const lean = if (assets.mobile) false else strain.plain or settings.map_detail < settings.max_map_detail;
+    const sh = if (lean) thriftShader(v, f) else rl.LoadShaderFromMemory(v, f);
 
     @import("noiselib.zig").attach(sh);
     @import("leafgaps.zig").attach(sh);
@@ -17291,15 +17423,22 @@ fn surfaceDefines(lit: bool) []const u8 {
 
     const off = surfaceOff();
     const flags = struct {
-        var buf: [256]u8 = undefined;
+        var buf: [512]u8 = undefined;
     };
+    const grain = wallGrain(shared.terrain.current);
 
-    return std.fmt.bufPrint(&flags.buf, "{s}{s}{s}{s}{s}", .{
+    return std.fmt.bufPrint(&flags.buf, "#define MAP_ROUGH float({d})\n#define MAP_DESAT float({d})\n#define MAP_GRAIN vec3({d}, {d}, {d})\n{s}{s}{s}{s}{s}{s}", .{
+        rough_env,
+        env_desat,
+        grain[0],
+        grain[1],
+        grain[2],
         if (off & 128 != 0) "#define NO_DRESS\n" else "",
         if (assets.mobile or off & 2 != 0) "#define NO_SPEC_AA\n" else "",
         if (off & 8 != 0) "#define NO_SPEC_BOUNCE\n" else "",
         if (off & 32 != 0) "#define NO_GLASS_SKY\n" else "",
         if (off & 64 != 0) "#define OLD_WALL\n" else "",
+        if (!assets.mobile and off & 256 == 0 and settings.map_detail < settings.max_map_detail) "#define SPARE\n" else "",
     }) catch "";
 }
 
@@ -17633,6 +17772,18 @@ const composite_fs =
     \\}
     \\
 ++ "\n" ++ contact_source ++ "\n" ++
+    \\#ifdef LEAN
+    \\float contactSpread(float z) {
+    \\    if (z > 70.0) return 1.0;
+    \\    highp vec2 at = uv + 0.5 / vec2(textureSize(depthTex, 0));
+    \\    vec2 one = textureLod(contactTex, at, 0.0).rg;
+    \\    if (abs(one.y - z) < 0.012 * z) return one.x;
+    \\    vec4 gap = abs(textureGather(contactTex, at, 1) - z);
+    \\    vec4 shade = textureGather(contactTex, at, 0);
+    \\    vec4 w = 1.0 / (0.01 * z + gap);
+    \\    return dot(shade, w) / dot(w, vec4(1.0));
+    \\}
+    \\#else
     \\float contactSpread() {
     \\    float z = lin(texture(depthTex, uv).r);
     \\    if (z > 70.0) return 1.0;
@@ -17652,6 +17803,7 @@ const composite_fs =
     \\    w /= 0.01 * z + gap;
     \\    return dot(vec4(a.x, b.x, c.x, d.x), w) / dot(w, vec4(1.0));
     \\}
+    \\#endif
     \\vec3 decoded(vec3 c) {
     \\    return c * c * (0.541598 + c * (1.071995 + c * ((-1.027366) + c * 0.416554)));
     \\}
@@ -17675,10 +17827,70 @@ const composite_fs =
     \\    vec3 c = texture(texture0, uv).rgb;
     \\    if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
     \\    c = clamp(c, vec3(0.0), vec3(24.0));
-    \\#ifndef PLAIN
+    \\#if !defined(PLAIN) && !defined(LEAN)
     \\    if (rawOut > 0.5) { finalColor = vec4(min(c, vec3(1.0)), 1.0); return; }
     \\#endif
     \\    float detailGain = sharpen;
+    \\#ifdef LEAN
+    \\    vec2 px = 1.0 / vec2(textureSize(texture0, 0));
+    \\    float depth = lin(texture(depthTex, uv).r);
+    \\    vec3 n = texture(texture0, uv + vec2(0.0, px.y)).rgb;
+    \\    vec3 so = texture(texture0, uv - vec2(0.0, px.y)).rgb;
+    \\    vec3 e = texture(texture0, uv + vec2(px.x, 0.0)).rgb;
+    \\    vec3 w = texture(texture0, uv - vec2(px.x, 0.0)).rgb;
+    \\    const vec3 grey = vec3(0.299, 0.587, 0.114);
+    \\    float here = min(dot(c, grey), 1.0);
+    \\    vec4 beside = min(vec4(dot(n, grey), dot(so, grey), dot(e, grey), dot(w, grey)), 1.0);
+    \\    float least = min(min(here, beside.x), min(min(beside.y, beside.z), beside.w));
+    \\    float most = max(max(here, beside.x), max(max(beside.y, beside.z), beside.w));
+    \\    if (smoothing > 0.5 && most - least >= max(0.03, most * 0.10)) {
+    \\        c = smoothEdge(px, least, most);
+    \\    } else {
+    \\#ifndef PLAIN
+    \\        float flank = smoothstep(0.184, 0.36, abs(uv.x - 0.5));
+    \\        float span = 0.0;
+    \\        if (flank > 0.0) {
+    \\            vec3 relative = motionAxis;
+    \\            if (depth < 59.0) {
+    \\                vec3 point = vec3((uv * 2.0 - 1.0) * flowProj, 1.0) * depth;
+    \\                for (int i = 0; i < 12; i += 3) {
+    \\                    vec4 centre = carFlow[i];
+    \\                    if (centre.w <= 0.0 || abs(depth - centre.z) > 3.6) continue;
+    \\                    vec3 d = point - centre.xyz;
+    \\                    vec4 axis = carFlow[i + 1];
+    \\                    vec4 velocity = carFlow[i + 2];
+    \\                    if (abs(dot(d, roadUp)) > velocity.w || abs(dot(d, axis.xyz)) > axis.w) continue;
+    \\                    if (abs(dot(d, cross(roadUp, axis.xyz))) > centre.w) continue;
+    \\                    relative -= velocity.xyz;
+    \\                    break;
+    \\                }
+    \\            }
+    \\            vec2 travel = (uv - 0.5) * relative.z - relative.xy;
+    \\            vec2 trail = travel * (0.61 * flank * speedBlur / max(depth, 1.0));
+    \\            float pixels = length(trail / px);
+    \\            span = min(13.0, pixels);
+    \\            if (span > 0.6) {
+    \\                float taps = ceil(span * 0.45);
+    \\                vec2 delta = trail * (span / (pixels * taps));
+    \\                vec3 acc = c;
+    \\                for (float i = 1.0; i <= taps; i += 1.0) acc += texture(texture0, uv - delta * i).rgb;
+    \\                acc /= taps + 1.0;
+    \\                float soft = dot(acc, grey);
+    \\                if (max(most, soft) - min(least, soft) < max(0.03, max(most, soft) * 0.10)) { c = acc; detailGain *= 1.0 - smoothstep(0.6, 2.8, span); }
+    \\            }
+    \\        }
+    \\#endif
+    \\        if (detailGain > 0.0) {
+    \\            vec3 lo = min(min(c, n), min(min(so, e), w));
+    \\            vec3 hi = max(max(c, n), max(max(so, e), w));
+    \\            float top = max(hi.r, max(hi.g, hi.b)), foot = min(lo.r, min(lo.g, lo.b));
+    \\            float wgt = -sqrt(clamp(min(foot, 2.0 - top) / max(top, 1e-4), 0.0, 1.0)) * detailGain;
+    \\            vec3 sh = (c + (n + so + e + w) * wgt) / (1.0 + 4.0 * wgt);
+    \\            vec3 limit = min(0.10 * (hi - lo), vec3(0.018));
+    \\            c = clamp(sh, lo - limit, hi + limit);
+    \\        }
+    \\    }
+    \\#else
     \\#ifndef PLAIN
     \\    if (speedBlur > 0.0) {
     \\        if (dot(motionAxis, motionAxis) > 0.0001) {
@@ -17755,9 +17967,12 @@ const composite_fs =
     \\        vec3 limit = min(0.10 * (hi - lo), vec3(0.018));
     \\        if (detailGain > 0.0 && !any(isnan(sh))) c = clamp(sh, max(lo - limit, vec3(0.0)), hi + limit);
     \\    }
+    \\#endif
     \\    vec3 lin = decoded(clamp(c, 0.0, 1.0));
     \\    if (aoStrength > 0.0) {
-    \\#ifdef PLAIN
+    \\#if defined(LEAN)
+    \\        float a = contactSpread(depth);
+    \\#elif defined(PLAIN)
     \\        float a = contactSpread();
     \\#else
     \\        float a = contactReady > 0.5 ? contactSpread() : contactShade();
@@ -17765,7 +17980,7 @@ const composite_fs =
     \\        float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     \\        lin *= mix(1.0, a, aoStrength * (1.0 - 0.75 * smoothstep(0.12, 0.55, lum)));
     \\    }
-    \\#ifndef PLAIN
+    \\#if !defined(PLAIN) && !defined(LEAN)
     \\    if (roadProj.x > 0.0) {
     \\        float film = texture(texture0, uv).a - 1.0;
     \\        if (film > 0.01) lin += streetReflection(min(film, 1.0));
@@ -17801,6 +18016,12 @@ pub const Finish = struct {
 };
 
 const bloom_levels = 5;
+
+fn leanShader(comptime defines: []const u8) ?rl.Shader {
+    const sh = shader(post_vs, "#version 330\n#extension GL_ARB_texture_gather : require\n#extension GL_ARB_gpu_shader5 : require\n#define LEAN\n" ++ defines ++ composite_fs);
+
+    return if (sh.id == rlgl.rlGetShaderIdDefault()) null else sh;
+}
 
 pub const Post = struct {
     focal_pixels: f32 = 0,
@@ -17838,6 +18059,8 @@ pub const Post = struct {
     comp_sh: rl.Shader = undefined,
     full_sh: rl.Shader = undefined,
     plain_sh: rl.Shader = undefined,
+    lean_sh: ?rl.Shader = null,
+    swift_sh: ?rl.Shader = null,
 
     pub fn ensure(p: *Post, wanted: f32) bool {
         const sw = if (p.size) |s| s[0] else rl.GetRenderWidth();
@@ -17852,6 +18075,12 @@ pub const Post = struct {
             p.full_sh = shader(post_vs, "#version 330\n" ++ composite_fs);
             p.plain_sh = shader(post_vs, "#version 330\n#define PLAIN\n" ++ composite_fs);
             p.comp_sh = p.plain_sh;
+
+            if (!assets.mobile) {
+                p.lean_sh = leanShader("#define PLAIN\n");
+                p.swift_sh = leanShader("");
+            }
+
             p.contact_sh = shader(post_vs, contact_fs);
             p.loaded = true;
         }
@@ -18067,7 +18296,10 @@ pub const Post = struct {
 
         const moving = speed_blur > 0 and (p.destination == 0 or depth_motion);
 
-        p.comp_sh = if (wet_road or moving or gun_albedo >= 2 or (f.ao > 0 and !halved)) p.full_sh else p.plain_sh;
+        const spare = halved and f.fxaa and gun_albedo < 2 and p.packed_hdr and @import("settings.zig").map_detail < @import("settings.zig").max_map_detail;
+        const streaming = @abs(p.motion_axis[2]) > 0.01;
+
+        p.comp_sh = if (spare and !moving and p.lean_sh != null) p.lean_sh.? else if (spare and moving and streaming and p.swift_sh != null) p.swift_sh.? else if (wet_road or moving or gun_albedo >= 2 or (f.ao > 0 and !halved)) p.full_sh else p.plain_sh;
 
         begin(p.comp_sh, .{ .fbo = p.destination, .w = p.sw, .h = p.sh });
         float(p.comp_sh, "smoothing", if (f.fxaa) 1 else 0);

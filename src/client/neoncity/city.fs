@@ -364,11 +364,10 @@ void main() {
         // Project actual lamp extents along the reflected ray, with a
         // tapered lobe across its width and a wet, broken tail at grazing angles.
         float tilt = dot(vec2(v.z, -v.x), wave.xz) * 0.45;
-        vec3 glint = streaks(world, vec3(-m.x, m.y, -m.z), tilt, pool);
-        float peak = max(glint.r, max(glint.g, glint.b));
-
         film *= 0.13 + 0.95 * filmDepth;
         float share = film * (0.065 + 1.55 * graze) * gain.z;
+        vec3 glint = share > 0.006 * thrift ? streaks(world, vec3(-m.x, m.y, -m.z), tilt, pool) : vec3(0.0);
+        float peak = max(glint.r, max(glint.g, glint.b));
 
         seen = share > 0.02 * thrift ? trace(world + flatN * 0.12, m, spread) * mix(0.43, 0.64, pool) : skyLow * 0.1;
         seen += glint * mix(1.18, 0.65, pool) / (1.0 + 0.34 * peak);

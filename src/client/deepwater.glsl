@@ -133,12 +133,32 @@ float slopeAt(highp vec2 at) {
         return textureLod(matLib, vec3(at, WATER_SLOPE), lod).r * 2.0 - 1.0;
     }
 #endif
+#if defined(THRIFT) && WATER_PLACE >= 5
+    vec2 wide = dFdx(at);
+    vec2 tall = dFdy(at);
+    float size = float(textureSize(matLib, 0).x);
+    float lod = 0.5 * log2(max(1.0, max(dot(wide, wide), dot(tall, tall)) * size * size)) - 0.7;
+
+    return textureLod(matLib, vec3(at, WATER_SLOPE), max(lod, 0.0)).r * 2.0 - 1.0;
+#else
     return texture(matLib, vec3(at, WATER_SLOPE)).r * 2.0 - 1.0;
+#endif
 }
 
 float web(highp vec2 p, float size) {
     return slopeAt(p / size) + slopeAt(mat2(-0.5, 0.866, -0.866, -0.5) * p / (size * 1.13) + 0.37) + slopeAt(mat2(-0.5, -0.866, 0.866, -0.5) * p / (size * 0.91) + 0.71);
 }
+
+#if defined(THRIFT) && WATER_PLACE >= 5
+float broadWeb(highp vec2 p, float size, float span) {
+    highp vec2 q = p / size;
+    float lod = max(log2(span / size) - 1.0, 0.0);
+
+    return (textureLod(matLib, vec3(q, WATER_SLOPE), lod).r + textureLod(matLib, vec3(mat2(-0.5, 0.866, -0.866, -0.5) * q / 1.13 + 0.37, WATER_SLOPE), lod).r + textureLod(matLib, vec3(mat2(-0.5, -0.866, 0.866, -0.5) * q / 0.91 + 0.71, WATER_SLOPE), lod).r) * 2.0 - 3.0;
+}
+#else
+#define broadWeb(p, size, span) web(p, size)
+#endif
 
 vec2 train(highp vec2 p, vec2 way, float size, float pace) {
     highp vec2 q = vec2(dot(p, way) - pace * sea.y, dot(p, vec2(-way.y, way.x)) * 0.62) / size;
@@ -164,7 +184,11 @@ vec4 mirrored(vec3 way, float lod) {
 
     // Battle Low keeps the first two samples next to the hull, then
     // widens the search. Hits retain all five depth refinements.
+#if defined(THRIFT) && (WATER_PLACE == 6 || WATER_PLACE == 7)
+    const int stride = 2;
+#else
     int stride = WATER_PLACE <= 2 && seaClip.w > 0.5 ? 2 : 1;
+#endif
     for (int i = 1; i <= 14; i += i == 1 ? 1 : stride) {
         float k = float(i) / 14.0;
         float s = 0.12 + RW_REACH * k * k * k;
@@ -272,8 +296,11 @@ vec4 deepWater(float dist, vec3 lit) {
     float depth = open ? 60.0 : run * v.y;
     float still = min(depth, run * 0.55);
 
-    float gust = clamp(0.5 + 0.30 * web(p - RW_WIND * t * 0.8, 210.0), 0.0, 1.0);
-    float squall = clamp(0.5 + 0.30 * web(p - RW_WIND * t * 1.1 + 50.0, 58.0), 0.0, 1.0);
+#if defined(THRIFT) && WATER_PLACE >= 5
+    highp float span = max(length(dFdx(p)), length(dFdy(p))) * float(textureSize(matLib, 0).x);
+#endif
+    float gust = clamp(0.5 + 0.30 * broadWeb(p - RW_WIND * t * 0.8, 210.0, span), 0.0, 1.0);
+    float squall = clamp(0.5 + 0.30 * broadWeb(p - RW_WIND * t * 1.1 + 50.0, 58.0, span), 0.0, 1.0);
     float breeze = smoothstep(0.22, 0.80, gust * 0.62 + squall * 0.38);
     float strength = RW_WAVE * mix(0.55, 1.28, breeze) * (1.0 + 0.35 * RAIN_AMOUNT) * mix(0.35, 1.0, smoothstep(0.0, 1.1, depth));
 
