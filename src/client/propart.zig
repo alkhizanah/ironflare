@@ -3869,10 +3869,10 @@ fn paintedWash(info: props.Info, leafy: bool) [3]u8 {
     const wild = leafy or info.group == .tree or info.group == .bush;
     const growing = (info.group == .tree or info.group == .bush) and !namedModel(info.file, &.{ "islands/bougain.glb", "islands/cypress.glb" });
 
-    if (shared.terrain.current == .forest and std.mem.startsWith(u8, info.file, "forest/maple")) return .{ 168, 150, 132 };
+    if (shared.terrain.current == .forest and std.mem.startsWith(u8, info.file, "forest/maple")) return .{ 90, 102, 92 };
 
     return switch (shared.terrain.current) {
-        .forest => if (namedModel(info.file, &.{"forest/dead.glb"})) .{ 150, 146, 142 } else if (wild) .{ 106, 118, 90 } else if (std.mem.startsWith(u8, info.file, "forest/walltent")) .{ 150, 156, 164 } else if (namedModel(info.file, &.{ "forest/fallen.glb", "forest/logpile.glb", "forest/roots.glb", "forest/stump.glb", "forest/cordwood.glb", "forest/firewood.glb" })) .{ 190, 186, 176 } else if (info.group == .rock) .{ 138, 146, 156 } else if (namedModel(info.file, &.{ "forest/dock.glb", "forest/bridge.glb" })) .{ 134, 132, 131 } else if (namedModel(info.file, &.{"forest/bench.glb"})) .{ 170, 164, 158 } else .{ 204, 198, 190 },
+        .forest => if (namedModel(info.file, &.{"forest/dead.glb"})) .{ 150, 146, 142 } else if (namedModel(info.file, &.{"forest/oak.glb"})) .{ 68, 84, 82 } else if (wild) .{ 82, 94, 88 } else if (std.mem.startsWith(u8, info.file, "forest/walltent")) .{ 150, 156, 164 } else if (namedModel(info.file, &.{ "forest/fallen.glb", "forest/logpile.glb", "forest/roots.glb", "forest/stump.glb", "forest/cordwood.glb", "forest/firewood.glb" })) .{ 190, 186, 176 } else if (info.group == .rock) .{ 138, 146, 156 } else if (namedModel(info.file, &.{ "forest/dock.glb", "forest/bridge.glb" })) .{ 134, 132, 131 } else if (namedModel(info.file, &.{"forest/bench.glb"})) .{ 170, 164, 158 } else .{ 204, 198, 190 },
         .forest_race => if (info.group == .bush) (if (!assets.mobile and shared.maps.forest_race.noon) .{ 96, 120, 62 } else .{ 88, 104, 78 }) else if (wild) (if (assets.mobile) .{ 108, 120, 96 } else if (shared.maps.forest_race.noon) .{ 96, 116, 62 } else .{ 95, 104, 84 }) else if (!assets.mobile and info.group == .street) .{ 238, 232, 222 } else .{ 196, 192, 186 },
         .desert => if (std.mem.indexOf(u8, info.file, "mesa") != null or std.mem.indexOf(u8, info.file, "house_") != null) .{ 200, 208, 218 } else .{ 206, 206, 208 },
         .desert_race => if (assets.mobile or !leafy) .{ 186, 184, 184 } else if (info.group == .tree) .{ 158, 148, 146 } else if (info.group == .bush) .{ 236, 204, 148 } else .{ 190, 189, 183 },
@@ -3996,8 +3996,9 @@ fn treeColour(model: rl.Model, file: []const u8) void {
     })) return;
 
     const winter = std.mem.startsWith(u8, file, "alpine/");
-    const peak: [3]f32 = if (noon_conifer) .{ 1.08, 1.08, 1.06 } else if (winter) .{ 1.06, 1.05, 1.04 } else .{ 1.18, 1.13, 1.08 };
-    const inner: [3]f32 = if (noon_conifer) .{ 0.84, 0.89, 0.91 } else if (winter) .{ 0.90, 0.93, 0.97 } else .{ 0.78, 0.84, 0.96 };
+    const woods = shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/");
+    const peak: [3]f32 = if (woods) .{ 1.06, 1.06, 0.98 } else if (noon_conifer) .{ 1.08, 1.08, 1.06 } else if (winter) .{ 1.06, 1.05, 1.04 } else .{ 1.18, 1.13, 1.08 };
+    const inner: [3]f32 = if (woods) .{ 0.26, 0.33, 0.34 } else if (noon_conifer) .{ 0.84, 0.89, 0.91 } else if (winter) .{ 0.90, 0.93, 0.97 } else .{ 0.78, 0.84, 0.96 };
     const leaf = &model.materials[2].maps[0].color;
 
     inline for (.{ "r", "g", "b" }, peak) |field, gain| {
@@ -4022,11 +4023,14 @@ fn treeColour(model: rl.Model, file: []const u8) void {
                 const x = (at[0] - box.min.x) * sx - 1;
                 const z = (at[2] - box.min.z) * sz - 1;
                 const h = (at[1] - box.min.y) * sy;
-                const open = @min(1, (x * x + z * z) * 1.14 + h * h * 0.98);
+                const open = if (woods) std.math.clamp((x * x + z * z) * 0.72 + h * h * 0.62 - 0.10, 0, 1) else @min(1, (x * x + z * z) * 1.14 + h * h * 0.98);
 
                 for (part.colors[v * 4 ..][0..3], inner, peak) |*channel, shade, gain| {
                     const k = std.math.lerp(shade / gain, 1, open);
-                    channel.* = @intFromFloat(@as(f32, @floatFromInt(channel.*)) * k + 0.5);
+                    const value = @as(f32, @floatFromInt(channel.*)) / 255;
+                    const deep = if (woods) @min(1, std.math.pow(f32, value, 1.9) * 1.22) else value;
+
+                    channel.* = @intFromFloat(deep * 255 * k + 0.5);
                 }
             }
         } else continue;
@@ -4069,7 +4073,7 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool, painted: bool) void {
 
         const last: usize = @intCast(model.materialCount - 1);
         const barked = info.group == .tree and last > 1 and wash[1] > @as(u16, wash[0]) + 6;
-        const grey: u8 = @intCast(@min(250, (@as(u32, wash[0]) + wash[1] + wash[2]) * @as(u32, if (shared.terrain.current == .forest) 37 else 45) / 100));
+        const grey: u8 = @intCast(@min(250, (@as(u32, wash[0]) + wash[1] + wash[2]) * @as(u32, if (shared.terrain.current == .forest) 44 else 45) / 100));
 
         for (model.materials[1..@intCast(model.materialCount)], 1..) |*material, i| {
             const c: [3]u8 = if (barked and i != last) (if (shared.terrain.current == .forest) .{ grey, grey, grey } else .{ grey, grey - grey / 14, grey - grey / 8 }) else wash;
@@ -4113,9 +4117,9 @@ fn tint(model: rl.Model, info: props.Info, leafy: bool, painted: bool) void {
     if (forest_noon and std.mem.startsWith(u8, file, "forest/dock")) {
         for (model.materials[0..@intCast(model.materialCount)]) |*material| material.maps[0].color = .{ .r = 150, .g = 166, .b = 190, .a = 255 };
     }
-    if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 151, .g = 126, .b = 112, .a = 255 };
+    if (forest_noon and std.mem.startsWith(u8, file, "forest/maple")) model.materials[@intCast(model.materialCount - 1)].maps[0].color = .{ .r = 118, .g = 112, .b = 92, .a = 255 };
     if (leafy and shared.terrain.current == .forest and std.mem.startsWith(u8, file, "forest/") and std.mem.indexOf(u8, file, "maple") == null)
-        model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 116, .g = 152, .b = 84, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 110, .g = 130, .b = 40, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 150, .g = 166, .b = 100, .a = 255 } else .{ .r = 138, .g = 158, .b = 88, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
+        model.materials[@intCast(model.materialCount - 1)].maps[0].color = if (forest_noon and info.group == .bush) .{ .r = 92, .g = 118, .b = 70, .a = 255 } else if (info.group == .bush) .{ .r = 158, .g = 196, .b = 178, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "birch") != null) .{ .r = 88, .g = 106, .b = 42, .a = 255 } else if (forest_noon and std.mem.indexOf(u8, file, "pine") != null) if (std.mem.indexOf(u8, file, "pines") != null) .{ .r = 104, .g = 122, .b = 82, .a = 255 } else .{ .r = 98, .g = 117, .b = 74, .a = 255 } else if (std.mem.indexOf(u8, file, "pine") != null) .{ .r = 158, .g = 190, .b = 196, .a = 255 } else if (shared.maps.forest.hour == .dusk) .{ .r = 206, .g = 206, .b = 152, .a = 255 } else if (forest_noon) .{ .r = 126, .g = 146, .b = 104, .a = 255 } else .{ .r = 178, .g = 210, .b = 180, .a = 255 };
     if (shared.maps.battle.current()) |battle| if (info.group == .tree or info.group == .bush and battle.look.needles != null) dapple(model, file);
     if (shared.terrain.current == .forest_race and (shared.maps.forest_race.noon or !assets.mobile and shared.maps.desert.rain) and info.group == .tree) noonPines(model, file);
     if (shared.terrain.current == .forest_race and shared.maps.forest_race.noon and std.mem.eql(u8, file, "forest_race_road/scrub.glb")) {

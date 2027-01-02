@@ -6217,6 +6217,8 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float bare = dot(turf, vec3(0.3, 0.59, 0.11));
     \\    bare = smoothstep(0.15, 0.27, bare) * (1.0 - smoothstep(0.04, 0.16, (turf.g - turf.r) / max(bare, 0.05)));
     \\    turf = mix(turf, brush, max(moonlit, bare) * bank);
+    \\    float high = smoothstep(4.5, 11.0, worldPos.y);
+    \\    turf = mix(turf, dot(turf, vec3(0.3, 0.59, 0.11)) * vec3(0.66, 0.84, 0.44) * 0.62, high * 0.85);
     \\    if (stone <= 0.0) return turf;
     \\    float level = 0.080 + 0.72 * lum - 0.50 * max(lum - 0.36, 0.0);
     \\    level *= smoothstep(0.0, 0.10, lum + 0.02);
@@ -6246,7 +6248,7 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\    float damp = smoothstep(0.50, 0.70, swell(vec2(split.x * 0.26, split.y * 0.012) + 63.0).x);
     \\    col *= mix(vec3(1.0), vec3(0.40, 0.42, 0.43), damp * 0.8);
     \\    float shelf = smoothstep(0.36 - 0.14 * foot, 0.62 - 0.14 * foot, tip.y * 0.55 + face.y + (patchy - 0.5) * 0.7 + (speck - 0.5) * 0.25);
-    \\    vec3 moss = mix(vec3(0.30, 0.44, 0.17), vec3(0.52, 0.64, 0.25), patchy) * level * (0.40 + 0.40 * dot(grain, vec3(0.333)) + 0.55 * tuft);
+    \\    vec3 moss = mix(vec3(0.21, 0.29, 0.14), vec3(0.34, 0.41, 0.20), patchy) * level * (0.40 + 0.40 * dot(grain, vec3(0.333)) + 0.55 * tuft);
     \\    col = mix(col, moss, shelf * 0.9);
     \\    return mix(turf, col * hour, stone);
     \\}
