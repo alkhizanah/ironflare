@@ -52,6 +52,7 @@ const mounts = [_]Mount{
 };
 const tubes = [_]f32{ 1.12, -0.66, 0.75, -0.29 };
 const barrel: f32 = 0.437;
+const glow: f32 = 6;
 const pods = [_]f32{ 0.58, -0.58, 0.46, -0.46 };
 
 const lod_reach: [2]f32 = if (assets.mobile) .{ 9, 60 } else .{ 42, 130 };
@@ -154,6 +155,7 @@ fn tankFinish(material: rl.Material) void {
     // Scalar fallback for distant, burnt and incomplete models.
     maps[rl.MATERIAL_MAP_ROUGHNESS].value = 0.39;
     maps[rl.MATERIAL_MAP_METALNESS].value = 0.04;
+    maps[rl.MATERIAL_MAP_EMISSION].value = glow;
     if (!mips.pictured(orm.id) or orm.format == rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) return;
     @import("pbrmat.zig").filtered(orm);
     const rough = maps[rl.MATERIAL_MAP_ROUGHNESS].texture;
@@ -940,6 +942,9 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3, alpha: f32) void {
         const enable_maps = authored and !r.gun_mr;
         if (enable_maps) r.gunMaps(true);
         defer if (enable_maps) r.gunMaps(false);
+
+        r.armour = authored;
+        defer r.armour = false;
 
         drawPart(r, parts, .hull, lod, pos, b, burnt, authored);
         drawPart(r, parts, .turret, lod, turret, ring, burnt, authored);

@@ -5152,10 +5152,11 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\    float ao = bakedOcc;
     \\    const float micro = 1.0;
     \\#else
-    \\    float matAo = mix(1.0, 0.2 + 0.8 * orm.r, step(gunMr, 2.0));
+    \\    float armour = step(1.1, gunMr) * step(gunMr, 1.4);
+    \\    float matAo = mix(1.0, mix(0.2, 0.4, armour) + mix(0.8, 0.6, armour) * orm.r, step(gunMr, 2.0));
     \\    float ao = matAo * bakedOcc;
     \\    // 0.9999 rounds to one at mediump. Bound the denominator after subtraction.
-    \\    float micro = clamp(ndl * inversesqrt(max(1.0 - matAo, 0.0001)), 0.0, 1.0);
+    \\    float micro = max(clamp(ndl * inversesqrt(max(1.0 - matAo, 0.0001)), 0.0, 1.0), armour);
     \\#endif
     \\#ifndef LATE_ROADSIDE_SHADOW
     \\    float key = ndl * vis * micro * micro;
@@ -5396,9 +5397,9 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\    sunSpec /= 1.0 + 3.0 * sunSpec.g;
     \\#elif !defined(LIT_LEAF) && !defined(LIT_PROP) && !defined(PROP_SURFACE)
     \\#ifdef HELD_LOOK
-    \\    sunSpec /= 1.0 + mix(3.0, 1.3, held) * step(0.2, gunMr) * sunSpec;
+    \\    sunSpec /= 1.0 + mix(mix(3.0, 1.3, held), 0.35, armour) * step(0.2, gunMr) * sunSpec;
     \\#else
-    \\    sunSpec /= 1.0 + 3.0 * step(0.2, gunMr) * sunSpec;
+    \\    sunSpec /= 1.0 + mix(3.0, 0.35, armour) * step(0.2, gunMr) * sunSpec;
     \\#endif
     \\#endif
     \\    vec2 ab = splitSum(rough, nv);
@@ -5454,7 +5455,7 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\        open *= heldFill;
     \\#endif
     \\#ifndef VIEWMODEL_GUN
-    \\        open *= 1.0 - step(0.5, gunMr) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
+    \\        open *= 1.0 - step(0.5, gunMr) * (1.0 - armour) * (0.2 * nv * nv + 0.3 * clamp(0.375 - 1.25 * r.y, 0.0, 1.0));
     \\#endif
     \\#endif
     \\        vec3 mirror = reflectedSky(normalize(mix(r, n, a)), rough);
@@ -5503,7 +5504,7 @@ const lit_fs_light = lit_fs_leaf_vertex ++ "\n" ++
     \\#ifdef VIEWMODEL_GUN
     \\        envSpec = (envSpec + lamp) * fss * (open * (0.7 + 0.55 * clamp(1.1 * r.y + 0.445, 0.0, 1.0)));
     \\#else
-    \\        envSpec += lamp * fss * open * steel;
+    \\        envSpec += lamp * fss * open * max(steel, 0.9 * armour);
     \\        envSpec *= 1.0 + steel * (0.55 * clamp(1.1 * r.y + 0.445, 0.0, 1.0) - 0.3);
     \\#endif
     \\#endif
@@ -12612,6 +12613,7 @@ pub const Renderer = struct {
     lamps: @import("lamps.zig").Grid = .{},
     scene_light: ?Environment.Light = null,
     mr_ao: bool = true,
+    armour: bool = false,
     sun_dir: Vec3,
     sun_color: [3]f32,
     env_scale: f32,
@@ -17252,7 +17254,7 @@ pub const Renderer = struct {
     }
 
     fn gunMrMode(r: *Renderer, texture: c_uint, ao_in_r: bool) void {
-        const on: f32 = if (texture == 0) 0 else if (gun_albedo >= 1) 2 else if (r.forged_metal) 4 else if (ao_in_r) 1 else 3;
+        const on: f32 = if (texture == 0) 0 else if (gun_albedo >= 1) 2 else if (r.forged_metal) 4 else if (ao_in_r) (if (r.armour) 1.25 else 1) else 3;
         const unit: c_int = part_slot;
 
         if (texture != 0) {
