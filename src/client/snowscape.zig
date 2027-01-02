@@ -107,6 +107,60 @@ fn lean(x: f32, z: f32) f32 {
     return 1 / @sqrt(1 + gx * gx + gz * gz);
 }
 
+fn foot(sort: Sort, x: f32, z: f32, scale: f32) f32 {
+    const reach: f32 = switch (sort) {
+        .spruce, .pine => 0.5,
+        .boulders, .outcrop => 0.6,
+        else => return std.math.floatMax(f32),
+    };
+    const middle = top(x, z);
+    var low = middle;
+
+    for (0..8) |i| {
+        const turn = @as(f32, @floatFromInt(i)) * std.math.tau / 8;
+
+        low = @min(low, top(x + @cos(turn) * reach * scale, z + @sin(turn) * reach * scale));
+    }
+
+    return @max(low, middle - 0.9 * scale);
+}
+
+fn drop(x: f32, z: f32, reach: f32) f32 {
+    var low = top(x, z);
+    const middle = low;
+
+    for (0..8) |i| {
+        const turn = @as(f32, @floatFromInt(i)) * std.math.tau / 8;
+
+        low = @min(low, top(x + @cos(turn) * reach, z + @sin(turn) * reach));
+    }
+
+    return middle - low;
+}
+
+fn ledge(x: f32, z: f32, scale: f32) [2]f32 {
+    const reach = 0.9 * scale;
+    var least = drop(x, z, reach);
+    var at = [2]f32{ x, z };
+
+    if (least < 0.8 * scale) return at;
+
+    for ([_]f32{ 1.5, 3 }) |far| {
+        for (0..8) |i| {
+            const turn = @as(f32, @floatFromInt(i)) * std.math.tau / 8;
+            const to = [2]f32{ x + @cos(turn) * far, z + @sin(turn) * far };
+            const fall = drop(to[0], to[1], reach);
+
+            if (fall >= least) continue;
+
+            least = fall;
+            at = to;
+        }
+    }
+
+    return at;
+}
+
 const Sower = struct {
     kinds: [names.len]?props.Kind,
     dice: u32 = 0x2f6e_2b1,
@@ -133,7 +187,7 @@ const Sower = struct {
 
         list.append(std.heap.page_allocator, .{
             .kind = kind,
-            .pos = .{ .x = x, .y = terrain.height(x, z) + alpine.crag(x, z) - slope * wide * scale - 0.02, .z = z },
+            .pos = .{ .x = x, .y = @min(top(x, z) - slope * wide * scale, foot(sort, x, z, scale)) - 0.02, .z = z },
             .yaw = yaw,
             .scale = scale,
         }) catch return;
@@ -190,7 +244,10 @@ const Sower = struct {
                 const low = 1 - 0.55 * terrain.smooth(92, 108, out);
 
                 if (steep < 0.34 and luck < 0.06 + 0.52 * stand * low) {
-                    if (pick < 0.80) p.put(.spruce, x, z, yaw, 1.1 + 1.1 * size) else p.put(.pine, x, z, yaw, 0.75 + 0.45 * size);
+                    const scale = if (pick < 0.80) 1.1 + 1.1 * size else 0.75 + 0.45 * size;
+                    const at = ledge(x, z, scale);
+
+                    p.put(if (pick < 0.80) .spruce else .pine, at[0], at[1], yaw, scale);
                 } else if (steep < 0.5 and luck > 0.90) {
                     if (pick < 0.6) p.put(.boulders, x, z, yaw, 1.0 + 1.8 * size) else p.put(.outcrop, x, z, yaw, 1.0 + 1.8 * size);
                 } else if (steep < 0.4 and luck > 0.72) p.put(.twigs, x, z, yaw, 0.9 + 0.8 * size);

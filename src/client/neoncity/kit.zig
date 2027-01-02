@@ -126,20 +126,99 @@ fn shape(path: [:0]const u8) ?Shape {
 
     for (index, 0..) |*o, i| o.* = at(u16, bin, idx.off + i * 2);
 
-    var pane: u8 = 0;
+    return .{ .verts = verts, .index = index, .boards = boardsOf(path, verts, index), .panes = panesOf(verts, index) };
+}
+
+const Pane = struct {
+    lo: [3]f32,
+    hi: [3]f32,
+    first: usize,
+
+    fn touches(a: Pane, b: Pane) bool {
+        for (0..3) |k| {
+            if (a.lo[k] > b.hi[k] + pane_gap or b.lo[k] > a.hi[k] + pane_gap) return false;
+        }
+
+        return true;
+    }
+
+    fn before(_: void, a: Pane, b: Pane) bool {
+        for ([_]usize{ 1, 0, 2 }) |k| {
+            const x = @round(a.lo[k] + a.hi[k]);
+            const y = @round(b.lo[k] + b.hi[k]);
+
+            if (x != y) return x < y;
+        }
+
+        return a.first < b.first;
+    }
+};
+
+const pane_gap: f32 = 0.05;
+
+fn panesOf(verts: []Vertex, index: []const u16) u8 {
+    var list: std.ArrayList(Pane) = .empty;
+    defer list.deinit(gpa);
+
     var t: usize = 0;
 
     while (t < index.len) : (t += 3) {
         if (verts[index[t]].layer != 20) continue;
 
-        const known = @max(verts[index[t]].pane, @max(verts[index[t + 1]].pane, verts[index[t + 2]].pane));
+        var one: Pane = .{ .lo = verts[index[t]].p, .hi = verts[index[t]].p, .first = t };
 
-        if (known == 0) pane = if (pane == 255) 1 else pane + 1;
+        for (index[t..][0..3]) |i| {
+            for (0..3) |k| {
+                one.lo[k] = @min(one.lo[k], verts[i].p[k]);
+                one.hi[k] = @max(one.hi[k], verts[i].p[k]);
+            }
+        }
 
-        for (index[t..][0..3]) |i| verts[i].pane = if (known == 0) pane else known;
+        var at_pane: usize = 0;
+
+        while (at_pane < list.items.len) {
+            if (!one.touches(list.items[at_pane])) {
+                at_pane += 1;
+                continue;
+            }
+
+            const other = list.swapRemove(at_pane);
+
+            for (0..3) |k| {
+                one.lo[k] = @min(one.lo[k], other.lo[k]);
+                one.hi[k] = @max(one.hi[k], other.hi[k]);
+            }
+
+            one.first = @min(one.first, other.first);
+            at_pane = 0;
+        }
+
+        list.append(gpa, one) catch return 0;
     }
 
-    return .{ .verts = verts, .index = index, .boards = boardsOf(path, verts, index), .panes = pane };
+    std.mem.sort(Pane, list.items, {}, Pane.before);
+
+    t = 0;
+
+    while (t < index.len) : (t += 3) {
+        const p = verts[index[t]].p;
+
+        if (verts[index[t]].layer != 20) continue;
+
+        for (list.items, 0..) |one, n| {
+            const inside = for (0..3) |k| {
+                if (p[k] < one.lo[k] or p[k] > one.hi[k]) break false;
+            } else true;
+
+            if (!inside) continue;
+
+            for (index[t..][0..3]) |i| verts[i].pane = @intCast(n % 255 + 1);
+
+            break;
+        }
+    }
+
+    return @intCast(@min(list.items.len, 255));
 }
 
 fn boardsOf(path: []const u8, verts: []Vertex, index: []const u16) []Board {
@@ -249,7 +328,9 @@ fn close(name: []const u8, mid: Shape) Shape {
         var buf: [128]u8 = undefined;
         const s = shape(std.fmt.bufPrintSentinel(&buf, "props/neon/{s}.{s}.glb", .{ name, step }, 0) catch return mid) orelse continue;
 
-        if (s.index.len / 3 <= limit and shining(s) >= bright) return s;
+        const bare = s.index.len * 10 < mid.index.len * 9 or s.panes != mid.panes;
+
+        if (!bare and s.index.len / 3 <= limit and shining(s) >= bright) return s;
 
         drop(s);
     }

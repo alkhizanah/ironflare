@@ -2474,7 +2474,7 @@ fn session(ui_dir: []const u8) bool {
 
     propart.reach_scale = 1;
     // The deeper authored levels still pass the existing error limit in screen pixels.
-    propart.steps_allowed = if (assets.mobile and !race.active) 7 else 5;
+    propart.steps_allowed = if (assets.mobile and race.active) 5 else 7;
     propart.near_start = 10;
     propart.far_cap = 1e9;
 

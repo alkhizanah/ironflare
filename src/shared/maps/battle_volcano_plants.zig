@@ -386,7 +386,9 @@ fn buriedWalls() void {
             const yaw = hash(k, 4, 93) * 6.28;
             const need = lifted(kind, x, z, yaw, size) + 0.06;
 
-            if (need < 1.1) add(kind, x, z, yaw, size, @max(0.1, need), 2.6);
+            const rise: f32 = if (i < 4) table[@backingInt(kind)].max[1] * size - 0.4 else 0;
+
+            if (need < 1.1) add(kind, x, z, yaw, size, @max(0.1, need, rise), 2.6);
         }
     }
 }

@@ -489,7 +489,7 @@ pub fn draw(r: *gfx.Renderer, rect: rl.Rectangle, feet: Vec3, clock: f32, dt: f3
     r.end();
     propart.reuse_every = 1;
     propart.coarse = 1;
-    propart.steps_allowed = 5;
+    propart.steps_allowed = if (assets.mobile) 5 else 7;
     render.chunk_near = 140;
     render.chunk_things = 480;
     render.dry_skip = false;

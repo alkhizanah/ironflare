@@ -598,7 +598,7 @@ fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8, python: ?[]
             else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "cars"))
                 &.{".pc.glb"}
             else if (std.mem.eql(u8, platform, "android") and std.mem.eql(u8, name, "props"))
-                &.{ ".hd.glb", ".hd.lod.glb", ".hd.lod1.glb", ".hd.lod2.glb", ".hd.lod3.glb", ".hd.lod4.glb", ".hd.lod5.glb", ".hd.impostor.glb", ".hd.lods", "neon/layers.hd.jpg", "neon/store.hd.jpg", "neon/layers.relief.hd.jpg", "neon/layers.glow.png", "neon/fine.bin" }
+                &.{ ".hd.glb", ".hd.lod.glb", ".hd.lod1.glb", ".hd.lod2.glb", ".hd.lod3.glb", ".hd.lod4.glb", ".hd.lod5.glb", ".hd.lod6.glb", ".hd.impostor.glb", ".hd.lods", "neon/layers.hd.jpg", "neon/store.hd.jpg", "neon/layers.relief.hd.jpg", "neon/layers.glow.png", "neon/fine.bin" }
             else if (std.mem.eql(u8, name, "props"))
                 &.{"neon/layers.etc"}
             else

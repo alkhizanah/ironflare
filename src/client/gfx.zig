@@ -3669,6 +3669,7 @@ const lit_fs_grain =
     \\        vec3 axisB = flatOn ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
     \\        float px = grainDist * 0.0013;
     \\        float warm = sandstone ? 0.0 : smoothstep(0.2, 0.38, (texel.r - texel.b) / max(texel.r, 0.05)) * smoothstep(0.42, 0.56, texel.g / max(texel.r, 0.05)) * step(texel.g, texel.r);
+    \\        if (abs(tint.a * 255.0 - 253.0) < 1.5) warm = 0.0;
     \\        float pane = smoothstep(0.03, 0.12, texel.b - texel.r) * (1.0 - smoothstep(0.3, 0.45, texel.g));
     \\        float paint = 0.0;
     \\        float turn = 0.0;
@@ -3935,7 +3936,7 @@ const lit_fs_deco =
     \\        if (lay == 3.0) wuv = 1.9 * (an.x > an.z ? vec2(worldPos.z, sign(n.x) * worldPos.x) : vec2(worldPos.x, sign(n.z) * worldPos.z));
     \\#endif
     \\#endif
-    \\#if !defined(RACE_SURFACE) && !defined(GL_ES) && !defined(WEAK_CARD)
+    \\#if !defined(RACE_SURFACE) && !defined(GL_ES)
     \\        if (lay == 26.0 && an.y > 0.6 && dist < 60.0) {
     \\            float grit = texture(matLib, vec3(worldPos.xz * 1.7, 45.0)).r - 0.5;
     \\            float flake = texture(matLib, vec3(worldPos.zx * 0.31, 14.0)).r - 0.5;
@@ -7495,6 +7496,9 @@ const lit_fs_terrain_plain = "#version 330\n#define GROUND_RECEIVER" ++ lit_fs_h
     \\        alb = mix(alb, texture(terrainLib, vec3(other, l)).rgb, swap);
     \\#endif
     \\        vec4 invMean = terrainInvMean[int(l * 0.5)];
+    \\#if defined(CLIFF_ROCK) && defined(WEAK_CARD)
+    \\        if (l > 0.5 && side < 0.5) alb *= mix(1.0, 1.0 / max(dot(textureLod(terrainLib, vec3(tuv, l), 7.0).rgb * invMean.rgb, vec3(0.3333)), 0.36), 0.85);
+    \\#endif
     \\        float e = w * min(1.0, 4.78 - 4.5 * baked.g);
     \\#ifdef CRAG
     \\        e *= smoothstep(0.58, 0.82, n.y);

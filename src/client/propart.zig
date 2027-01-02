@@ -39,7 +39,7 @@ extern fn glDepthFunc(f: c_uint) void;
 
 const kind_count = props.kind_capacity;
 const max_steps = 7;
-pub var steps_allowed: usize = 5;
+pub var steps_allowed: usize = if (assets.mobile) 5 else max_steps;
 const far_level = max_steps + 1;
 const distant_level = far_level + 1;
 const grove_level = distant_level + 1;
@@ -587,18 +587,19 @@ fn drawWith(model: rl.Model, shader: rl.Shader, vbo: c_uint, start: usize, count
 }
 
 fn placementHash(p: *const Props) u64 {
-    var h = std.hash.Wyhash.init(11);
+    var sum: vishash.Mark = .{};
 
     for (&p.slots, 0..) |*slot, i| {
         if (slot.model == null or glassy(i)) continue;
 
         if (i >= undergrowth.first) break;
 
-        h.update(std.mem.asBytes(&i));
-        h.update(std.mem.sliceAsBytes(slot.spots[0..slot.count]));
+        sum.add(@floatFromInt(i * 16));
+
+        for (slot.spots[0..slot.count]) |spot| sum.addVec(spot);
     }
 
-    return h.final();
+    return sum.stamp();
 }
 
 fn seenPath(buf: []u8) [:0]const u8 {
@@ -631,7 +632,7 @@ fn loadSeen(p: *const Props, total: usize) void {
 
     Seen.layout(total);
 
-    if (head.magic != Seen.magic or head.n != Seen.n or head.count != total or head.hash != placementHash(p)) {
+    if (head.magic != Seen.magic or head.n != Seen.n or head.count != total or !vishash.Mark.same(head.hash, placementHash(p))) {
         rl.TraceLog(rl.LOG_WARNING, "%s is out of date, hidden props are drawn: run tools/pvs.sh", path.ptr);
 
         return;
@@ -1167,7 +1168,7 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, info: props.Info, b
             continue;
         }
 
-        if (k >= slot.steps.len or (k >= 5 and !deepLods(stem))) continue;
+        if (k >= slot.steps.len or (k >= 5 and assets.mobile and !deepLods(stem))) continue;
 
         const err = std.fmt.parseFloat(f32, tok) catch break;
         var path_buf: [512]u8 = undefined;

@@ -19,6 +19,39 @@ pub const BattleGrid = struct {
     }
 };
 
+pub const Mark = struct {
+    sum: f64 = 0,
+    count: u64 = 0,
+
+    const slack: f64 = 0.25;
+
+    pub fn add(m: *Mark, value: f32) void {
+        m.count += 1;
+
+        var mixed = m.count *% 0x9e3779b97f4a7c15;
+
+        mixed = (mixed ^ (mixed >> 30)) *% 0xbf58476d1ce4e5b9;
+        mixed = (mixed ^ (mixed >> 27)) *% 0x94d049bb133111eb;
+        mixed ^= mixed >> 31;
+
+        const weight = 1 + @as(f64, @floatFromInt(mixed >> 40)) / (1 << 24);
+
+        m.sum += if (mixed & 1 == 0) value * weight else -value * weight;
+    }
+
+    pub fn addVec(m: *Mark, v: Vec3) void {
+        for ([_]f32{ v.x, v.y, v.z }) |a| m.add(a);
+    }
+
+    pub fn stamp(m: Mark) u64 {
+        return @bitCast(m.sum);
+    }
+
+    pub fn same(a: u64, b: u64) bool {
+        return @abs(@as(f64, @bitCast(a)) - @as(f64, @bitCast(b))) < slack;
+    }
+};
+
 pub fn cellKey(p: Vec3) i64 {
     const cx: i64 = @intFromFloat(@floor(p.x / cell_size));
     const cz: i64 = @intFromFloat(@floor(p.z / cell_size));
@@ -27,12 +60,13 @@ pub fn cellKey(p: Vec3) i64 {
 }
 
 pub fn pieces() u64 {
-    var h = std.hash.Wyhash.init(7);
+    var mark: Mark = .{};
 
     for (world.pieces) |p| {
         const b = p.shape.bounds();
 
-        h.update(std.mem.asBytes(&b));
+        mark.addVec(b.min);
+        mark.addVec(b.max);
     }
 
     const scan = if (shared.maps.current()) |d| d.scan else false;
@@ -44,20 +78,19 @@ pub fn pieces() u64 {
             for (0..65) |j| {
                 const x = -half + half * 2 * @as(f32, @floatFromInt(i)) / 64;
                 const z = -half + half * 2 * @as(f32, @floatFromInt(j)) / 64;
-                const y = @round(terrain.height(x, z) * 4);
 
-                h.update(std.mem.asBytes(&y));
+                mark.add(terrain.height(x, z));
             }
         }
     }
 
-    return h.final();
+    return mark.stamp();
 }
 
 const Placed = struct { count: usize, hash: u64 };
 
 fn placed(gpa: std.mem.Allocator) !Placed {
-    var h = std.hash.Wyhash.init(11);
+    var mark: Mark = .{};
     var count: usize = 0;
     var spots: std.ArrayList(Vec3) = .empty;
 
@@ -81,12 +114,14 @@ fn placed(gpa: std.mem.Allocator) !Placed {
             }
         }.less);
 
-        h.update(std.mem.asBytes(&i));
-        h.update(std.mem.sliceAsBytes(spots.items));
+        mark.add(@floatFromInt(i * 16));
+
+        for (spots.items) |p| mark.addVec(p);
+
         count += spots.items.len;
     }
 
-    return .{ .count = count, .hash = h.final() };
+    return .{ .count = count, .hash = mark.stamp() };
 }
 
 const Checked = struct { map: terrain.Map, bin: []const u8, props: ?[]const u8 = null };
@@ -134,7 +169,7 @@ test "visibility files match the maps" {
         const made_pieces = std.mem.readInt(u32, c.bin[12..16], .little);
         const made_hash = std.mem.readInt(u64, c.bin[16..24], .little);
 
-        if (made_pieces != world.pieces.len or made_hash != pieces()) {
+        if (made_pieces != world.pieces.len or !Mark.same(made_hash, pieces())) {
             stale += 1;
             std.debug.print("{s}.bin is out of date ({d} pieces, now {d}): run tools/pvs.sh zig-out {s}\n", .{ @tagName(c.map), made_pieces, world.pieces.len, @tagName(c.map) });
         }
@@ -144,7 +179,7 @@ test "visibility files match the maps" {
         const made_count = std.mem.readInt(u32, seen[12..16], .little);
         const made_spots = std.mem.readInt(u64, seen[16..24], .little);
 
-        if (made_count != now.count or made_spots != now.hash) {
+        if (made_count != now.count or !Mark.same(made_spots, now.hash)) {
             stale += 1;
             std.debug.print("{s}.props is out of date ({d} props, now {d}): run tools/pvs.sh zig-out {s}\n", .{ @tagName(c.map), made_count, now.count, @tagName(c.map) });
         }

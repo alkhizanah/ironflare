@@ -705,7 +705,8 @@ fn padLayer(st: wd.Structure) ?u8 {
     return switch (st.tone) {
         .blob, .blob_soft, .tarmac => 11,
         .f_floor => if (st.max.y - st.min.y > 0.1) 1 else 5,
-        .f_grey => 1,
+        .f_grey, .f_mint => 1,
+        .tank => 15,
         else => null,
     };
 }
@@ -716,6 +717,8 @@ fn padColor(st: wd.Structure) ?api.Rgb {
             .f_floor => if (noon) .{ 156, 149, 139 } else .{ 190, 187, 181 },
             .concrete, .pot => if (noon) .{ 146, 139, 130 } else .{ 172, 169, 163 },
             .f_grey => if (noon) .{ 142, 135, 126 } else .{ 168, 165, 159 },
+            .f_mint => if (noon) .{ 158, 151, 140 } else .{ 186, 182, 172 },
+            .tank => if (noon) .{ 138, 138, 129 } else .{ 150, 156, 150 },
             else => null,
         };
     }
@@ -1090,6 +1093,12 @@ fn dress(b: *Builder, s: Side, e: K, mid: f32) void {
         } else {
             b.deco(vec(ax - 0.7, rh, az - 0.7), vec(ax + 0.7, rh + 0.25, az + 0.7), .f_grey_dark);
             b.deco(vec(ax - 0.55, rh + 0.25, az - 0.55), vec(ax + 0.55, rh + 1.6, az + 0.55), .tank);
+
+            for ([_]f32{ rh + 0.25, rh + 0.9, rh + 1.56 }) |y| b.deco(vec(ax - 0.59, y, az - 0.59), vec(ax + 0.59, y + 0.05, az + 0.59), .f_metal);
+
+            b.deco(vec(ax - 0.58, rh + 0.25, az - 0.025), vec(ax + 0.58, rh + 1.6, az + 0.025), .f_metal);
+            b.deco(vec(ax - 0.025, rh + 0.25, az - 0.58), vec(ax + 0.025, rh + 1.6, az + 0.58), .f_metal);
+            b.deco(vec(ax - 0.27, rh + 1.61, az + 0.1), vec(ax + 0.17, rh + 1.7, az + 0.46), .tank);
         }
     }
 }
@@ -2170,7 +2179,7 @@ fn avenue(b: *Builder) void {
     for ([_][2]f32{ .{ -57, 2.6 }, .{ -46, -2.7 }, .{ -20, 2.6 }, .{ 15.5, -2.7 }, .{ 60, 2.6 } }) |q| island(b, q[0], q[1]);
 
     put(b, .bench, -62, 10.4, pi);
-    put(b, .bin, -59.8, 10.6, 0);
+    put(b, .bin, -60.85, 10.6, 0);
     grow(b, .cherry, -31.5, -11.2, 0.3, 1.1);
     grow(b, .cherry, -27.8, -10.9, 2.2, 0.8);
     grow(b, .cherry, -9.6, -11.1, 4.0, 0.95);
@@ -2471,6 +2480,10 @@ const lifted = [_]Item{
     .{ .tree, -9.78, -38.78 },
     .{ .bench, -25.85, -36.85 },
     .{ .bin, -11.95, -37.1 },
+    .{ .drum, -31.538, -45.498 },
+    .{ .drum, 9.573, -30.517 },
+    .{ .manhole, -19, 3.2 },
+    .{ .manhole, 62, 3.2 },
 };
 
 const added = [_]Set{

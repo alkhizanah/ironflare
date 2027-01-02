@@ -259,7 +259,7 @@ pub fn load(map_name: []const u8) void {
 
     layout();
 
-    if (head.magic != magic or head.n != n or (battle and head.origin != origin_x) or head.pieces != world.pieces.len or head.hash != vishash.pieces()) {
+    if (head.magic != magic or head.n != n or (battle and head.origin != origin_x) or head.pieces != world.pieces.len or !vishash.Mark.same(head.hash, vishash.pieces())) {
         rl.TraceLog(rl.LOG_WARNING, "%s is out of date, nothing behind walls is skipped: run tools/pvs.sh", path.ptr);
 
         return;

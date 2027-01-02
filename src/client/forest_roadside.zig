@@ -186,8 +186,12 @@ fn pebble(b: *Builder, foot: Vec3, radius: f32, roll: *Roll) void {
 }
 
 pub fn trunk(b: *Builder, from: Vec3, to: Vec3, radius: f32, near_end: bool, far_end: bool) void {
+    stem(b, from, to, radius, near_end, far_end, -0.3);
+}
+
+fn stem(b: *Builder, from: Vec3, to: Vec3, radius: f32, near_end: bool, far_end: bool, unseen: f32) void {
     const sides: usize = switch (settings.map_detail) {
-        0 => 6,
+        0 => 8,
         1 => 8,
         else => 9,
     };
@@ -229,7 +233,9 @@ pub fn trunk(b: *Builder, from: Vec3, to: Vec3, radius: f32, near_end: bool, far
     for (0..sides) |i| {
         const j = (i + 1) % sides;
 
-        if (settings.map_detail < 2 and i == (sides * 3 - 1) / 4) continue;
+        if (settings.map_detail == 0) {
+            if (spoke[i].add(spoke[j]).normalize().dot(rise) < unseen) continue;
+        } else if (settings.map_detail < 2 and i == (sides * 3 - 1) / 4) continue;
 
         // Wrap the bark longitudinally, including the top faces where a
         // world-space projection would cut across the trunk on bends.
@@ -240,6 +246,14 @@ pub fn trunk(b: *Builder, from: Vec3, to: Vec3, radius: f32, near_end: bool, far
 
     for ([_]Vec3{ from, to }, [_]bool{ near_end, far_end }, [_]Vec3{ axis.neg(), axis }) |centre, open, facing| {
         if (!open) continue;
+
+        if (settings.map_detail == 0) {
+            b.style.layer = 12;
+
+            for (1..sides - 1) |i| b.flatUvTri(.{ centre.add(spoke[0].scale(radius)), centre.add(spoke[i].scale(radius)), centre.add(spoke[i + 1].scale(radius)) }, @splat(rgb(blend(cut, heart, 0.3), hue)), facing, .{ coords[0], coords[i], coords[i + 1] });
+
+            continue;
+        }
 
         const core = centre.add(flank.scale((age - 0.5) * radius * 0.38));
         for (0..sides) |i| {
@@ -274,7 +288,9 @@ fn woodpile(b: *Builder, s: Spot) void {
         const near = s.move(slot, -depth - jut).add(lift);
         const far = s.move(slot, depth).add(lift);
 
-        trunk(b, near, far, r, true, false);
+        const outer = row == 2 or @abs(step) >= 2 - row * 0.5;
+
+        stem(b, near, far, r, true, false, if (outer) -0.3 else -0.05);
     }
 }
 
